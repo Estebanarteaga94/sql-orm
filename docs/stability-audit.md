@@ -57,6 +57,16 @@ local `tempdb`. The current recorded evidence covers fixture setup with
 the migration script apply path. Future release candidates should rerun the
 same flow before claiming fresh validation.
 
+## SQL Server Relationship Tracking Verification
+
+The relationship tracking runtime matrix was validated against real SQL Server
+on 2026-06-20 with `SQL_ORM_TEST_CONNECTION_STRING` configured only for the
+test process. The recorded command was
+`cargo test -p sql-orm --test stage21_graph_runtime`, and all four runtime
+tests passed. The covered scenarios were dependent insert from a tracked
+relationship mutation, FK move, optional removal as `SET NULL`,
+required-removal rejection and conflicting assignment rejection.
+
 ## Rustdoc Findings
 
 Public rustdoc already marks the same stability boundaries:
@@ -76,8 +86,8 @@ items above as stable.
 
 The audited documents are consistent with the current implementation:
 
-- `README.md` lists the current limits and records the latest real SQL Server
-  validation date for `todo-app`.
+- `README.md` lists the current limits and records real SQL Server validation
+  dates for `todo-app` and relationship tracking runtime coverage.
 - `CHANGELOG.md` separates the historical `0.1.0` release from the
   `0.2.0-rc.2` pre-release surface and the post-RC hardening backlog.
 - `docs/api.md` and `docs/core-concepts.md` document deferred surfaces as

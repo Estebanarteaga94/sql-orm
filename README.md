@@ -682,6 +682,14 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 > the integration tests and smoke flow before treating a future release
 > candidate as freshly validated.
 
+> [!NOTE]
+> The relationship tracking runtime matrix was validated against a real SQL
+> Server instance on 2026-06-20 with `SQL_ORM_TEST_CONNECTION_STRING` and
+> `cargo test -p sql-orm --test stage21_graph_runtime`. The passing scenarios
+> covered dependent insert from a tracked relationship mutation, FK move,
+> optional removal as `SET NULL`, required-removal rejection and conflicting
+> assignment rejection.
+
 ---
 
 ## Local Validation
