@@ -235,10 +235,26 @@ Common query methods:
 - `all().await`
 - `first().await`
 - `count().await`
+- `exists().await` / `any().await`
+- `sum::<T>(...)`, `avg::<T>(...)`, `min::<T>(...)`, `max::<T>(...)`
+- `group_by(...)?.select_aggregate(...)`
 - `all_as::<T>().await`
 - `first_as::<T>().await`
 
 The query builder produces AST values. SQL generation belongs to `sql-orm-sqlserver`.
+
+`DbSetGroupedQuery<E>` exposes `select_aggregate`, `try_select_aggregate`,
+`having`, aggregate `order_by`, `take/limit/paginate`, `all_as` and `first_as`.
+See [aggregations](aggregations.md) for signatures and result types.
+
+`count` preserves joins and counts joined rows. Scalar aggregates and
+`exists/any` ignore projection, ordering and pagination. `first` terminals
+currently do not introduce a SQL limit, and `take/limit` require an explicit
+order. Partial selections must use `_as` materialization, although the type
+system does not yet enforce that rule. The
+[query guide](query-builder.md) records the full composition matrix and known
+validation gaps; [Etapa 30](query-construction-tasks.md)
+tracks their correction.
 
 `include::<T>(...)` and `include_as::<T>(...)` load one `belongs_to` /
 `has_one` navigation. `include_many::<T>(...)` and `include_many_as::<T>(...)`
@@ -247,6 +263,8 @@ default to a 10,000 joined-row safety limit, and reject pagination in this
 first cut. Collection includes expose `max_joined_rows(...)`,
 `unbounded_join()`, `join_strategy()`, and explicit `split_query()`; the
 split-query execution path currently returns a clear not-implemented error.
+The collection builder has no `first` terminal, and neither include builder
+can chain another include yet.
 Root policies are applied to the effective query predicate, while
 included-entity `tenant` and default `soft_delete` policies are applied to the
 include join predicate.
@@ -448,7 +466,10 @@ These are useful for tests, tooling, snapshots, and advanced diagnostics. Normal
 - SQL Server is the only backend.
 - Navigation properties currently expose metadata, explicit join inference, single-navigation eager loading for `belongs_to` / `has_one`, join-based `has_many` eager loading, and explicit `has_many` collection loading.
 - Lazy wrappers are implemented as opt-in state containers, but they never query by themselves. There is no automatic single-navigation lazy loader yet.
-- High-level typed aggregations are not available.
+- Scalar and grouped aggregations are implemented. Distinct aggregates,
+  arithmetic between aggregates and correlated subqueries remain unavailable.
+- Query construction still has type, null, pagination, projection and alias
+  validation gaps documented in [the query guide](query-builder.md).
 - Composite primary-key persistence is not complete across public CRUD and Active Record.
 - `database downgrade` does not infer reverse SQL from snapshots and does not
   read `migration.rs`; migrations without executable `down.sql` are treated as

@@ -1,20 +1,10 @@
-# Typed Aggregations Design
+# Typed Aggregations
 
-Status: Etapa 24 in progress. The neutral AST cut exists in `sql-orm-query`;
-SQL Server compilation for aggregate AST and `EXISTS` exists in
-`sql-orm-sqlserver`; scalar and grouped public `DbSetQuery` APIs are
-implemented. Return-type validation, expanded snapshots, runtime SQL Server
-tests and final public documentation are still pending. Joins configured
-explicitly before an aggregation, including fallible navigation joins with
-explicit aliases, are now covered by the public and unit-test surface.
-Ambiguous aggregate aliases and ungrouped group-key expressions are rejected
-through public builder validation where available and SQL Server compiler
-validation before SQL rendering.
-
-This document defines the public aggregation surface that Etapa 24 should
-implement on top of `DbSetQuery`. It remains a design contract for the
-remaining implementation tasks until grouped aggregates and final public docs
-land.
+Status: implemented in the local `0.2.0-rc.2` source, reviewed on 2026-10-17.
+Scalar and grouped APIs, AST compilation, alias validation and runtime test
+fixtures exist. This documentation review did not rerun SQL Server tests.
+The API below describes existing methods; pending extensions are tracked in
+[Etapa 30](query-construction-tasks.md).
 
 ## Goals
 
@@ -40,7 +30,7 @@ land.
 
 ## Scalar API
 
-`DbSetQuery<E>` keeps `count()` and adds scalar aggregate methods:
+`DbSetQuery<E>` exposes count, existence and scalar aggregate methods:
 
 ```rust
 let total_users = db.users.query().count().await?;
@@ -50,14 +40,14 @@ let has_users_alias = db.users.query().any().await?;
 let total_cents = db
     .orders
     .query()
-    .filter(Order::status.eq("paid"))
+    .filter(Order::status.eq("paid".to_owned()))
     .sum::<i64>(Order::total_cents)
     .await?;
 
-let average_cents = db
+let average_tax_rate = db
     .orders
     .query()
-    .avg::<f64>(Order::total_cents)
+    .avg::<f64>(Order::tax_rate)
     .await?;
 
 let first_created_at = db
@@ -73,10 +63,10 @@ let last_created_at = db
     .await?;
 ```
 
-Planned signatures:
+Public signatures, with the common entity policy bounds shown:
 
 ```rust
-impl<E: Entity> DbSetQuery<E> {
+impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
     pub async fn count(self) -> Result<i64, OrmError>;
     pub async fn exists(self) -> Result<bool, OrmError>;
     pub async fn any(self) -> Result<bool, OrmError>;
@@ -129,30 +119,35 @@ For grouped DTOs, use `Option<T>` fields for aggregate aliases that can be
 `row.try_get_typed::<Option<T>>("alias")?.flatten()`; `#[derive(FromRow)]`
 uses the same nullable contract for optional fields.
 
-`count()` should be reimplemented on top of the aggregate query path so it
-preserves joins and effective filters. It should ignore ordering and
-pagination, because it answers "how many rows match this query shape before
-page slicing". If a caller needs a count over a limited subquery, that remains
-outside the first cut.
+The `count()` facade accepts the driver's integer count and returns `i64`.
+A DTO reading SQL `COUNT(*)` directly should use `i32` for that alias, or a
+manual mapper accepting `SqlValue::I32` and converting it. Deriving `FromRow`
+for an `i64` DTO field does not perform that conversion automatically.
+
+`count()` is implemented on the aggregate query path. It preserves joins and
+effective filters and counts joined rows, not distinct roots. Scalar aggregate
+operations ignore projection, ordering and pagination; `exists/any` do the
+same. Counting a limited subquery or distinct roots requires capabilities
+pending in QRY-009 and QRY-010.
 
 ## Grouped API
 
 Grouped aggregates use a separate builder returned from `group_by(...)`.
-The builder must not expose `all()` or `first()` for full entities.
+The builder does not expose `all()` or `first()` for full entities.
 
 ```rust
 #[derive(Debug, FromRow)]
 struct OrderTotals {
     customer_id: i64,
-    order_count: i64,
+    order_count: i32,
     total_cents: Option<i64>,
 }
 
 let rows = db
     .orders
     .query()
-    .filter(Order::status.eq("paid"))
-    .group_by(Order::customer_id)
+    .filter(Order::status.eq("paid".to_owned()))
+    .group_by(Order::customer_id)?
     .select_aggregate((
         AggregateProjection::group_key(Order::customer_id),
         AggregateProjection::count_as("order_count"),
@@ -162,7 +157,7 @@ let rows = db
     .await?;
 ```
 
-Planned public types:
+Public types:
 
 ```rust
 pub struct DbSetGroupedQuery<E: Entity> { /* opaque */ }
@@ -191,10 +186,10 @@ pub enum AggregateExpr {
 }
 ```
 
-Planned builder shape:
+Public builder shape (signatures only):
 
 ```rust
-impl<E: Entity> DbSetQuery<E> {
+impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
     pub fn group_by<G>(self, group_by: G) -> Result<DbSetGroupedQuery<E>, OrmError>
     where
         G: GroupByExpressions;
@@ -225,10 +220,10 @@ impl<E: Entity> DbSetGroupedQuery<E> {
 }
 ```
 
-`GroupByExpressions` should mirror the existing projection ergonomics:
+`GroupByExpressions` supports the existing projection forms:
 single expression, tuple, array, and `Vec`. Empty groups are rejected early.
 
-`AggregateProjections` should mirror `SelectProjections`: single projection,
+`AggregateProjections` supports a single projection,
 tuple, array, and `Vec`.
 
 ## Projection Rules
@@ -255,25 +250,31 @@ system already has enough information without creating a proc-macro DSL.
 
 ## Having
 
-`HAVING` support should be deliberately small:
+`HAVING` compares an aggregate expression or group key with an ordinary
+expression. Use the explicit `AggregatePredicate` constructors:
 
 ```rust
 let rows = db
     .orders
     .query()
-    .group_by(Order::customer_id)
+    .group_by(Order::customer_id)?
     .select_aggregate((
         AggregateProjection::group_key(Order::customer_id),
         AggregateProjection::count_as("order_count"),
+        AggregateProjection::sum_as(Order::total_cents, "total_cents"),
     ))
-    .having(AggregateExpr::count_all().gt(1_i64))
+    .having(AggregatePredicate::gt(
+        AggregateExpr::count_all(),
+        SqlValue::I32(1),
+    ))
     .all_as::<OrderTotals>()
     .await?;
 ```
 
-The predicate shape can mirror existing `Predicate`, but it must operate over
-aggregate expressions and group keys. It should compile only to `HAVING`, not
-to `WHERE`.
+This compiles to `HAVING`. `AggregateExpr` has no `.gt(...)` method.
+The current AST cannot represent arithmetic between aggregate expressions or
+an aggregate on the right side of a `HAVING` comparison; QRY-016 adds those
+capabilities.
 
 ## Policies, Joins, and Includes
 
@@ -294,9 +295,16 @@ to `WHERE`.
 - Projection `select(...)` and grouped aggregate `select_aggregate(...)` are
   separate routes.
 
+`group_by` preserves sources, joins and effective filters but resets previous
+projection, ordering and pagination. Configure group ordering/pagination
+afterward. The grouped builder currently has no `filter` or join methods;
+configure them before grouping (QRY-015). `first_as` does not add a SQL limit
+yet (QRY-005). Multiple scalar aggregates without grouping have an AST form,
+but no equivalent high-level projection builder (QRY-016).
+
 ## SQL Server Compilation Expectations
 
-The SQL Server compiler should own all SQL rendering:
+The SQL Server compiler owns SQL rendering:
 
 - `COUNT(*) AS [count]`
 - `CASE WHEN EXISTS (...) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS [exists]`
@@ -310,15 +318,14 @@ The SQL Server compiler should own all SQL rendering:
 Parameter order must follow the same rule as existing queries: predicates and
 expressions are compiled deterministically into `@P1`, `@P2`, ...
 
-## Validation Plan
+## Validation
 
-The implementation tasks that follow this design should add:
+Existing coverage includes compiler snapshots in `sql-orm-sqlserver`, builder
+unit tests in `crates/sql-orm/src/dbset_query.rs`, public fixtures
+`query_aggregates_public_valid.rs` / `query_aggregates_public_invalid.rs`, and
+`crates/sql-orm/tests/stage24_public_aggregations.rs`.
 
-- SQL compiler snapshot tests for `COUNT`, `EXISTS`, `SUM`, `AVG`, `MIN`,
-  `MAX`, `GROUP BY`, `HAVING`, joins and parameter ordering.
-- Public `trybuild` fixtures for valid and invalid aggregation APIs from
-  `sql_orm::prelude`.
-- Optional SQL Server runtime tests for scalar aggregates and grouped DTOs.
-- Documentation updates to `docs/query-builder.md`, `docs/projections.md`,
-  `docs/api.md`, `README.md` and `CHANGELOG.md` only after executable behavior
-  lands.
+The runtime fixture requires `SQL_ORM_TEST_CONNECTION_STRING`; a skipped test
+is not runtime validation. New acceptance cases and dependencies are recorded
+in QRY-009, QRY-015 and QRY-016. Keep current behavior and proposed API examples
+distinct until their implementation and checks are complete.

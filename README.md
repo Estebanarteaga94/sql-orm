@@ -639,6 +639,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | Many-to-many navigation | Use an explicit join entity |
 | Lazy loading | No automatic I/O from field access |
 | `include_many(...).split_query()` | API exists, execution returns not implemented |
+| Query construction | Type/null/projection/alias and pagination validation gaps remain; see [current behavior](docs/query-builder.md) and [Etapa 30 tasks](docs/query-construction-tasks.md) |
 | Raw SQL filters | Tenant and soft-delete filters must be written manually |
 | `database downgrade` | Available through explicit `--target`; requires local checksums and executable `down.sql` |
 | `migration.rs` | Deferred |
@@ -658,6 +659,8 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | [Code-first guide](docs/code-first.md) | Repository guide for entities, derives, `DbContext`, and metadata |
 | [Public API](docs/api.md) | Repository guide for the public surface exported from the root crate |
 | [Query builder](docs/query-builder.md) | Repository guide for filters, ordering, pagination, joins, includes, and projections |
+| [Typed aggregations](docs/aggregations.md) | Current scalar/grouped aggregate API, result types and composition limits |
+| [Query correction tasks](docs/query-construction-tasks.md) | Agent-ready fixes and extensions with dependencies and acceptance criteria |
 | [Navigation properties](docs/navigation.md) | Repository guide for `belongs_to`, `has_one`, `has_many`, includes, and limits |
 | [Typed projections](docs/projections.md) | Repository guide for `select(...)`, `all_as::<T>()`, aliases, and DTOs |
 | [Typed raw SQL](docs/raw-sql.md) | Repository guide for `raw<T>()`, `raw_exec()`, parameters, and security |

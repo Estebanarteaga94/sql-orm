@@ -5,6 +5,11 @@ The public query builder does not build SQL directly from the root crate. It pro
 See also [Core concepts](core-concepts.md) and
 [Navigation properties](navigation.md).
 
+This guide describes the local `0.2.0-rc.2` implementation reviewed on
+2026-10-17. Corrections and extensions are tracked as QRY-001 through QRY-017
+in [the agent backlog](query-construction-tasks.md).
+Those tasks are pending; their target behavior is not available yet.
+
 ## Entry Point
 
 The normal entry point is `DbSet<T>::query()` from a derived `DbContext`.
@@ -23,6 +28,12 @@ let users = db
 ## Column Symbols
 
 `#[derive(Entity)]` generates column symbols such as `User::email` and `User::active`. These are typed references to model columns, not reads of Rust field values.
+
+The current type is `EntityColumn<E>`: it identifies the entity, but does not
+carry the field's Rust type. Predicate methods accept any `SqlTypeMapping`
+value, so a numeric column compared to a `String`, or used with `contains`, is
+not currently rejected by Rust or by the query compiler. Field-type and
+function validation is pending in QRY-007.
 
 ## Predicates
 
@@ -43,6 +54,16 @@ let predicate = User::email
 
 Values compile to SQL Server parameters (`@P1`, `@P2`, ...), not string interpolation.
 
+For string equality use an owned value, for example
+`User::email.eq(email.to_owned())`; the current `eq` bound does not accept
+`&str`. Use `is_null()` / `is_not_null()` for null checks. Currently
+`.eq(None::<i64>)` emits equality against a null parameter, which does not
+have `IS NULL` semantics; QRY-001 tracks the correction.
+
+`IN`, `NOT IN` and correlated subquery predicates are not represented in the
+current AST. `.exists().await` is a terminal operation on a query, not a
+predicate that can be embedded in another query (QRY-008 and QRY-010).
+
 ## Ordering
 
 Use `asc()` or `desc()` on generated columns:
@@ -57,12 +78,18 @@ db.users
 
 Ordering is preserved in the AST and then in compiled SQL.
 
+The ordinary `OrderBy` holds a column reference, not an arbitrary `Expr`.
+Ordering by a computed expression such as price times quantity needs QRY-014.
+Repeated `order_by` calls append criteria; use a unique tie-breaker when a
+stable page order is needed.
+
 ## Pagination and Limits
 
-Use `take(...)` or `limit(...)` for simple row limits:
+Use `take(...)` or `limit(...)` with an explicit order. Both currently compile
+through `OFFSET/FETCH`, including when the offset is zero:
 
 ```rust
-db.users.query().take(10).all().await?;
+db.users.query().order_by(User::id.asc()).take(10).all().await?;
 ```
 
 Use `PageRequest::new(page, page_size)` for explicit pages. Pages are 1-based:
@@ -77,6 +104,27 @@ db.users
 ```
 
 SQL Server pagination requires deterministic ordering.
+
+The compiler checks that an `ORDER BY` exists; it does not prove that the
+chosen columns uniquely order rows. Page 0 and page 1 both map to offset zero.
+Use positive page sizes and values within signed 64-bit bounds. The current
+page calculation can overflow and SQL parameter conversion uses an unchecked
+`u64` to `i64` cast; QRY-002 adds validation. Calling `take` or `paginate`
+again replaces the previous pagination value.
+
+## First Row
+
+`first()` returns `Result<Option<E>, OrmError>` and `first_as::<T>()` returns
+`Result<Option<T>, OrmError>`. Currently these operations do not add a SQL
+limit: the adapter selects the first result row from the compiled query.
+QRY-005 tracks limiting work in SQL. For a plain query today, an explicit
+`order_by(...).take(1).first().await` sends a bounded query.
+
+`include_many(...)` has no `first()` terminal. Calling `all().await?` and then
+`into_iter().next()` chooses one already materialized root; it does not limit
+database work. Do not place `take(1)` before a collection include: that path
+rejects pagination. QRY-011 and QRY-012 cover loading one root or a page of
+roots while preserving every included child.
 
 ## Joins And Navigation Loading
 
@@ -176,6 +224,13 @@ let customers = db
 let orders = customers[0].orders.as_slice();
 ```
 
+The filter on the `orders` alias above restricts joined rows in `WHERE`.
+It therefore selects customers with matching orders and loads only their
+matching orders. It does not mean “customers with at least one matching order,
+then load all their orders.” A separate existence predicate for that intent
+is pending in QRY-010. Neither include builder currently accepts a second
+include; independent includes are tracked in QRY-013.
+
 The collection include path uses a left join in this first cut, then groups
 joined rows by the root entity primary key before assigning `Collection<T>`.
 It rejects pagination because `OFFSET` / `FETCH` over joined rows would not
@@ -216,9 +271,37 @@ The default guidance is still to choose includes, explicit loading, joins or
 projections according to the query shape instead of relying on hidden per-row
 queries.
 
-## Count
+## Counts, Existence and Aggregations
 
-`count()` preserves the base `from` and filters. In the current state it does not carry joins, ordering, or pagination into the internal `CountQuery`; use it for base-entity counts with filters that do not depend on joined tables.
+`count()` uses the aggregate query path and preserves `FROM`, joins and
+effective filters, including root policies. It emits `COUNT(*)`: a join that
+multiplies a root into several rows increases the count. It does not count
+distinct root entities. `DISTINCT` and distinct aggregates are pending in
+QRY-009.
+
+`count`, `sum`, `avg`, `min`, `max`, `exists` and `any` ignore the previous
+projection, ordering and pagination. For example, `take(10).count()` counts
+all matching rows before slicing. `exists()` returns a boolean; `any()` is its
+alias. A count over a limited subquery is not currently supported.
+
+Scalar aggregates and grouped DTO queries are implemented. See
+[Typed aggregations](aggregations.md) for `group_by(...)?.select_aggregate(...)`,
+`HAVING`, return types and current expression limits.
+
+## Composition Across Builders
+
+| Builder | Filters and joins | Ordering and pagination | Terminals |
+| --- | --- | --- | --- |
+| `DbSetQuery<E>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first`, `_as` projections, scalar aggregates, existence |
+| `DbSetQueryIncludeOne<E, J>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first` |
+| `DbSetQueryIncludeMany<E, J>` | Yes | Column ordering; pagination rejected | `all` |
+| `DbSetGroupedQuery<E>` | Configure row filters and joins before `group_by`; `having` is available afterward | Aggregate ordering and group pagination | `all_as`, `first_as` |
+
+Entering `group_by` preserves sources, joins and effective filters, but
+discards the previous projection, ordering and pagination. Configure the
+aggregate projection and page after grouping. QRY-015 extends grouped-builder
+composition. Selecting columns or aggregate projections replaces the previous
+projection rather than appending to it.
 
 ## Projections
 
@@ -226,6 +309,13 @@ The public API supports two separate materialization paths:
 
 - `all()` and `first()` materialize full entities.
 - `select(...).all_as::<T>()` and `select(...).first_as::<T>()` materialize DTOs with `FromRow`.
+
+This distinction is not enforced by separate Rust builder types: `select`
+returns the same `DbSetQuery<E>`, so a partial selection followed by `all()`
+still compiles. Required missing fields fail during mapping; optional missing
+fields may become `None`. Use the `_as` path for partial results. An include
+configured after a selection currently replaces that selection with graph
+columns. QRY-006 adds validation against incompatible combinations.
 
 Includes and DTO projections are mutually separate routes. Use `include(...)`
 or `include_many(...)` when the result must be an entity graph with
@@ -262,6 +352,14 @@ Projection DTOs can use `#[derive(FromRow)]`; fields read aliases by field name 
 
 `DbSetQuery<T>` does not publicly expose its internal `SelectQuery`. The effective query can add mandatory runtime filters before compilation or execution, such as soft-delete visibility and tenant security filters.
 
+Advanced `query_with(SelectQuery)` and `with_select_query(...)` accept a
+replacement AST. Root policies currently refer to the entity's original table
+reference, so an aliased root can produce incorrect policy references
+(QRY-003). References to tables or aliases absent from the query are not
+generally rejected before SQL Server executes it (QRY-004). Manual joins do
+not automatically inherit the joined entity's tenant or soft-delete filters;
+include joins have the policy behavior described above.
+
 ## Limits
 
 - The public query builder does not accept arbitrary SQL fragments.
@@ -270,11 +368,21 @@ Projection DTOs can use `#[derive(FromRow)]`; fields read aliases by field name 
 - `include_many::<T>(...)` defaults to join loading with a 10,000 joined-row safety limit. Split-query loading is explicit but not implemented yet.
 - Direct `many_to_many` navigation is rejected; use an explicit join entity until relationship-update semantics are stable.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
-- Initial public projections exist, but high-level typed aggregations are not available.
+- Scalar and grouped aggregates are available; arithmetic between aggregates
+  and aggregate-to-aggregate `HAVING` comparisons are not modeled (QRY-016).
+- `SELECT DISTINCT`, distinct aggregates, list membership and correlated
+  subqueries are pending (QRY-008 through QRY-010).
+- Field-type compatibility and allowlisted function arity are not yet fully
+  validated. For example, the compiler currently accepts `LOWER()` with no
+  arguments (QRY-007).
+- `CASE`, CTEs, window functions and `UNION` have no dedicated AST support.
+  Further designs, including nested includes, are tracked in QRY-017.
 
 ## Related
 
 - Navigation properties: [navigation.md](navigation.md)
 - Projections: [projections.md](projections.md)
+- Aggregations: [aggregations.md](aggregations.md)
+- Agent implementation tasks: [query-construction-tasks.md](query-construction-tasks.md)
 - Raw SQL escape hatch: [raw-sql.md](raw-sql.md)
 - Real example queries: [examples/todo-app/src/queries.rs](../examples/todo-app/src/queries.rs)

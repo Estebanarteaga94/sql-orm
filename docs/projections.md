@@ -14,6 +14,13 @@ The projection surface is available on `DbSetQuery<E>`:
 
 `all()` and `first()` still mean “materialize the full entity `E`”. Partial selections must use the `_as` methods.
 
+This is currently a caller obligation: `select` returns the same builder and
+does not prevent `.select(E::id).all()` from compiling. Missing required
+fields fail during row mapping and missing optional fields can become `None`.
+QRY-006 in [the backlog](query-construction-tasks.md)
+adds validation before execution. `first_as` currently selects the first
+driver result without adding a SQL limit (QRY-005).
+
 ## Basic Example
 
 ```rust
@@ -112,7 +119,13 @@ let rows = db
     .query()
     .select((
         User::id,
-        SelectProjection::expr_as(User::email.lower(), "email_lower"),
+        SelectProjection::expr_as(
+            sql_orm::query::Expr::function(
+                SqlFunction::Lower,
+                vec![sql_orm::query::Expr::from(User::email)],
+            ),
+            "email_lower",
+        ),
     ))
     .all_as::<UserEmailProjection>()
     .await?;
@@ -172,6 +185,10 @@ Use `select(...).all_as::<T>()` for flat SQL DTOs. Use `include(...)` /
 build an explicit join and projection with aliases instead of expecting
 navigation wrappers to be populated.
 
+The reverse chain is currently accepted: `select(...).include(...)` replaces
+the earlier projection with the include's entity columns. Use one loading
+path consistently until the QRY-006 guard is implemented.
+
 ## FromRow Derive Limits
 
 `#[derive(FromRow)]` for projection DTOs is intentionally small:
@@ -186,11 +203,14 @@ Manual `impl FromRow` is still available for DTOs that need custom decoding logi
 
 ## Not in This Cut
 
-- High-level typed aggregation DSL.
 - Automatic table aliases.
-- Self-join support.
 - Navigation-property projection.
 - Automatic query projection generation from DTO definitions.
+- A separate Rust builder type that enforces partial-result materialization.
+- Ordering ordinary queries by arbitrary computed expressions (QRY-014).
+
+Self-joins are supported with explicit table aliases. Scalar and grouped
+aggregations are implemented in the separate [aggregation API](aggregations.md).
 
 ## Validation
 

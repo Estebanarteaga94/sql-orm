@@ -8,9 +8,17 @@ pre-release surfaces.
 
 ## [Next] - Planned
 
-Future release work is tracked in `docs/tasks.md`, currently focused on
-relationship graph persistence, composite primary key tracking, and related
-unit-of-work design.
+The versioned work packages in [query-construction-tasks.md](docs/query-construction-tasks.md)
+and local status in `docs/tasks.md` record future work. The 2026-10-17 review
+adds Etapa 30: query correctness and composition (QRY-001 to QRY-017).
+The implementation tasks remain pending; no runtime query fix is included in
+this documentation update. Earlier relationship/tracking designs retain their
+documented scope.
+
+- Corrected current query, projection and aggregation guides: join-preserving
+  counts, implemented aggregate APIs, ordering for limits and valid examples.
+- Documented known null/type/projection/alias/pagination gaps and first-row
+  behavior, with concrete agent tasks, dependencies and validation criteria.
 
 ## [0.2.0-rc.2] - 2026-05-22
 
