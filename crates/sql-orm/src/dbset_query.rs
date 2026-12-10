@@ -27,6 +27,7 @@ use std::collections::BTreeSet;
 /// generated only by the SQL Server compiler. Mandatory runtime policies such
 /// as tenant filtering and root-entity soft-delete visibility are applied when
 /// the query is compiled or executed.
+#[doc = include_str!("query_contract.md")]
 pub struct DbSetQuery<E: Entity> {
     connection: Option<SharedConnection>,
     active_tenant: Option<ActiveTenant>,

@@ -19,6 +19,8 @@ Corte del 10 de diciembre de 2026 sobre `67d9924`. Las fichas amplían las [17 t
 
 **P1 · Compatibilidad y contrato del constructor.**
 
+La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contract.md) también forman parte de la documentación Rust de `DbSetQuery`.
+
 - Dependencias: ninguna.
 - Entregable: Definir en `sql-orm` las formas entidad, grafo, DTO y grupo y sus terminales. Elegir una entrada aditiva para relaciones tipadas; conservar `.query()` y las firmas publicadas. Especificar qué se acumula, qué crea un ámbito y qué combinación devuelve error.
 - Aceptación: Matriz de llamadas antes/después para `include`, `select`, `group_by`, `take` y `first`. Fixtures de un consumidor legado y ejemplos objetivo. Incluye proyección repetida, dos ventanas y página antes de agrupar; documenta la diferencia con el comportamiento legado de QRY-015.
