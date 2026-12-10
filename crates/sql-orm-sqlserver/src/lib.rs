@@ -2,8 +2,13 @@
 
 mod compiler;
 mod migration;
+mod parameters;
 mod quoting;
 mod read_scope;
+pub use parameters::validate_raw_sql_parameters;
+
+#[cfg(feature = "static-sql")]
+pub mod static_sql;
 
 use sql_orm_core::CrateIdentity;
 

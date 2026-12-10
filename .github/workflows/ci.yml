@@ -42,6 +42,9 @@ jobs:
       - name: Run tests
         run: cargo test --workspace
 
+      - name: Test the static T-SQL corpus
+        run: cargo test --locked -p sql-orm-sqlserver --features static-sql --test static_select
+
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 

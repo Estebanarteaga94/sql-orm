@@ -12,7 +12,11 @@ readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+static-sql = ["dep:sqlparser"]
+
 [dependencies]
+sqlparser = { version = "0.55", default-features = false, features = ["std"], optional = true }
 sql-orm-core.workspace = true
 sql-orm-migrate.workspace = true
 sql-orm-query.workspace = true

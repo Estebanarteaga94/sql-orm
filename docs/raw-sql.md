@@ -216,3 +216,46 @@ Coverage includes:
 - ignored placeholder-like text in strings, delimited identifiers, and comments;
 - explicit raw SQL execution classification for retry;
 - public real SQL Server tests behind `SQL_ORM_TEST_CONNECTION_STRING`.
+
+## Offline SELECT analysis (development)
+
+SQL-001 adds `sql_orm_sqlserver::static_sql::analyze(sql, parameter_count)`
+behind the `static-sql` Cargo feature. This is the analysis stage for the
+proposed `sql!` macro. The input SQL is borrowed unchanged. Successful
+analysis returns half-open UTF-8 byte ranges into that input for each
+projection, source (including its alias), and occurrence of a parameter.
+Diagnostics distinguish syntax, unsupported constructs and parameter binding.
+Column existence, column types and result mapping belong to later stages.
+
+The initial grammar accepts one SELECT with an optional trailing semicolon:
+
+- A comma-separated projection of columns, positional parameters, unsigned
+  integer literals, SQL strings (including `N'…'`), `NULL`, or `*`. Named
+  projections and table aliases use explicit `AS`.
+- An optional FROM with one- or two-part table names and `JOIN`, `INNER JOIN`,
+  `LEFT JOIN` or `LEFT OUTER JOIN`. Each join requires an `ON` comparison.
+  WHERE and ON accept binary comparisons combined with AND.
+- Ordinary identifiers and bracket-quoted names, including escaped `]]`.
+  Use brackets for keyword names. Use LF or CRLF for line comments and plain
+  block comments. CTEs, subqueries, SELECT INTO, functions, sorting, batches
+  and writes fall outside this cut.
+
+For example, the following input takes **one** bound value:
+
+```sql
+SELECT u.[name] AS [label], o.id
+FROM dbo.users AS u
+LEFT JOIN dbo.orders AS o ON o.user_id = u.id AND o.id > @P1
+WHERE u.id = @P1
+```
+
+The analyzer uses the MSSQL tokenizer from `sqlparser` 0.55 for quoting,
+comments and source locations, with a restricted grammar for accepted reads.
+The dialect parser alone accepts a broader language, including statements
+outside the read subset. The existing raw placeholder scanner alone cannot
+check SELECT or JOIN structure. Both entry points share the positive,
+continuous `@P1..@Pn` binding and argument-count checks. The public `raw()`
+and `raw_exec()` paths retain their own statement and execution contracts.
+
+Run the [dialect corpus](../crates/sql-orm-sqlserver/tests/static_select.rs)
+with `cargo test --locked -p sql-orm-sqlserver --features static-sql --test static_select`.

@@ -1,6 +1,7 @@
 use crate::context::SharedConnection;
 use sql_orm_core::{FromRow, OrmError, SqlTypeMapping, SqlValue};
 use sql_orm_query::CompiledQuery;
+use sql_orm_sqlserver::validate_raw_sql_parameters;
 use sql_orm_tiberius::ExecuteResult;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
@@ -49,17 +50,6 @@ impl QueryHint {
         match self {
             Self::Recompile => "RECOMPILE",
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RawPlaceholderPlan {
-    max_index: usize,
-}
-
-impl RawPlaceholderPlan {
-    const fn expected_param_count(&self) -> usize {
-        self.max_index
     }
 }
 
@@ -389,149 +379,6 @@ fn render_raw_sql_with_hints(
     sql.push(')');
 
     Ok(sql)
-}
-
-pub(crate) fn validate_raw_sql_parameters(sql: &str, param_count: usize) -> Result<(), OrmError> {
-    let plan = analyze_placeholders(sql)?;
-
-    if plan.expected_param_count() != param_count {
-        return Err(OrmError::compile(format!(
-            "raw SQL parameter count mismatch: SQL expects {} parameter(s), received {}",
-            plan.expected_param_count(),
-            param_count
-        )));
-    }
-
-    Ok(())
-}
-
-fn analyze_placeholders(sql: &str) -> Result<RawPlaceholderPlan, OrmError> {
-    let bytes = sql.as_bytes();
-    let mut index = 0;
-    let mut placeholders = BTreeSet::new();
-
-    while index + 2 < bytes.len() {
-        if let Some(next_index) = skip_sql_non_code(bytes, index) {
-            index = next_index;
-            continue;
-        }
-
-        if bytes[index] == b'@' && bytes[index + 1] == b'P' && bytes[index + 2].is_ascii_digit() {
-            index += 2;
-            let start = index;
-
-            while index < bytes.len() && bytes[index].is_ascii_digit() {
-                index += 1;
-            }
-
-            let raw_index = sql[start..index].parse::<usize>().map_err(|_| {
-                OrmError::compile("raw SQL placeholder index is larger than supported")
-            })?;
-
-            if raw_index == 0 {
-                return Err(OrmError::compile("raw SQL placeholders must start at @P1"));
-            }
-
-            placeholders.insert(raw_index);
-            continue;
-        }
-
-        index += 1;
-    }
-
-    let max_index = placeholders.iter().next_back().copied().unwrap_or(0);
-    for expected in 1..=max_index {
-        if !placeholders.contains(&expected) {
-            return Err(OrmError::compile(format!(
-                "raw SQL placeholders must be continuous from @P1 to @P{}",
-                max_index
-            )));
-        }
-    }
-
-    Ok(RawPlaceholderPlan { max_index })
-}
-
-fn skip_sql_non_code(bytes: &[u8], index: usize) -> Option<usize> {
-    match bytes[index] {
-        b'\'' => Some(skip_quoted_string(bytes, index)),
-        b'[' => Some(skip_bracket_identifier(bytes, index)),
-        b'"' => Some(skip_double_quoted_identifier(bytes, index)),
-        b'-' if index + 1 < bytes.len() && bytes[index + 1] == b'-' => {
-            Some(skip_line_comment(bytes, index))
-        }
-        b'/' if index + 1 < bytes.len() && bytes[index + 1] == b'*' => {
-            Some(skip_block_comment(bytes, index))
-        }
-        _ => None,
-    }
-}
-
-fn skip_quoted_string(bytes: &[u8], mut index: usize) -> usize {
-    index += 1;
-    while index < bytes.len() {
-        if bytes[index] == b'\'' {
-            index += 1;
-            if index < bytes.len() && bytes[index] == b'\'' {
-                index += 1;
-                continue;
-            }
-            break;
-        }
-        index += 1;
-    }
-    index
-}
-
-fn skip_bracket_identifier(bytes: &[u8], mut index: usize) -> usize {
-    index += 1;
-    while index < bytes.len() {
-        if bytes[index] == b']' {
-            index += 1;
-            if index < bytes.len() && bytes[index] == b']' {
-                index += 1;
-                continue;
-            }
-            break;
-        }
-        index += 1;
-    }
-    index
-}
-
-fn skip_double_quoted_identifier(bytes: &[u8], mut index: usize) -> usize {
-    index += 1;
-    while index < bytes.len() {
-        if bytes[index] == b'"' {
-            index += 1;
-            if index < bytes.len() && bytes[index] == b'"' {
-                index += 1;
-                continue;
-            }
-            break;
-        }
-        index += 1;
-    }
-    index
-}
-
-fn skip_line_comment(bytes: &[u8], mut index: usize) -> usize {
-    index += 2;
-    while index < bytes.len() && !matches!(bytes[index], b'\n' | b'\r') {
-        index += 1;
-    }
-    index
-}
-
-fn skip_block_comment(bytes: &[u8], mut index: usize) -> usize {
-    index += 2;
-    while index + 1 < bytes.len() {
-        if bytes[index] == b'*' && bytes[index + 1] == b'/' {
-            return index + 2;
-        }
-        index += 1;
-    }
-    bytes.len()
 }
 
 fn contains_top_level_option_clause(sql: &str) -> bool {
