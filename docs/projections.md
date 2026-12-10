@@ -139,6 +139,23 @@ an `OrmError::Compile` before execution, including inside a nested expression.
 For `Expr::unsafe_function(name, args)`, the compiler checks the function
 identifier and compiles each argument. SQL Server resolves its signature.
 
+### Operand types in fluent filters
+
+When preparing a `DbSet` query, the ORM checks `WHERE` and `JOIN ON`
+predicates against the root entity and the entities supplied to typed joins
+and navigation joins. Aliases identify the source of each column. For example,
+given an integer `Payment::amount`, `.filter(Payment::amount.gt(3_i32))`
+accepts the numeric operand and `.filter(Payment::amount.contains("3"))`
+returns a compile-kind ORM error when preparing the query. This happens
+before acquiring the connection.
+
+Numeric widths can be compared, as can date and timestamp values. Text
+patterns require text operands. Explicit null equality and inequality keep
+their null-test semantics. A manual AST join without entity metadata, a
+custom SQL type, or the result of an unsafe function can have an unknown
+operand type. SQL Server resolves those types. Standalone AST compilation
+and projection or HAVING expressions do not get this predicate type check.
+
 ## Joins and Aliases
 
 Projections can select columns from explicitly joined tables. Use

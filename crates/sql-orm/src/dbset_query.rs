@@ -33,6 +33,7 @@ pub struct DbSetQuery<E: Entity> {
     active_tenant: Option<ActiveTenant>,
     tracking_registry: Option<TrackingRegistryHandle>,
     select_query: SelectQuery,
+    joined_types: crate::query_operand_types::JoinedTypes,
     visibility: SoftDeleteVisibility,
     _entity: core::marker::PhantomData<fn() -> E>,
 }
@@ -69,6 +70,7 @@ impl<E: Entity> DbSetQuery<E> {
             active_tenant,
             tracking_registry: None,
             select_query,
+            joined_types: Default::default(),
             visibility: SoftDeleteVisibility::Default,
             _entity: core::marker::PhantomData,
         }
@@ -91,6 +93,7 @@ impl<E: Entity> DbSetQuery<E> {
     /// Replaces the underlying `SelectQuery` AST while keeping this query bound
     /// to the same connection and runtime policies.
     pub fn with_select_query(mut self, select_query: SelectQuery) -> Self {
+        self.joined_types = Default::default();
         self.select_query = select_query;
         self
     }
@@ -109,12 +112,16 @@ impl<E: Entity> DbSetQuery<E> {
 
     /// Adds an explicit `INNER JOIN` to another entity.
     pub fn inner_join<J: Entity>(mut self, on: Predicate) -> Self {
+        self.joined_types
+            .bind(TableRef::for_entity::<J>(), J::metadata());
         self.select_query = self.select_query.inner_join::<J>(on);
         self
     }
 
     /// Adds an explicit `LEFT JOIN` to another entity.
     pub fn left_join<J: Entity>(mut self, on: Predicate) -> Self {
+        self.joined_types
+            .bind(TableRef::for_entity::<J>(), J::metadata());
         self.select_query = self.select_query.left_join::<J>(on);
         self
     }
@@ -530,6 +537,8 @@ impl<E: Entity> DbSetQuery<E> {
     {
         let mut query = self.select_query.clone();
 
+        self.joined_types.validate(&query, E::metadata())?;
+
         if let Some(predicate) =
             tenant_predicate_for::<E>(self.active_tenant.as_ref(), TableRef::for_entity::<E>())?
         {
@@ -558,6 +567,7 @@ impl<E: Entity> DbSetQuery<E> {
         alias: Option<&'static str>,
     ) -> Result<Self, OrmError> {
         let join = self.navigation_join::<J>(navigation, join_type, alias)?;
+        self.joined_types.bind(join.table, J::metadata());
         self.select_query = self.select_query.join(join);
         Ok(self)
     }
