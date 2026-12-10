@@ -1,4 +1,5 @@
 use crate::expr::Expr;
+use sql_orm_core::SqlValue;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Predicate {
@@ -10,6 +11,8 @@ pub enum Predicate {
     Lte(Expr, Expr),
     Like(Expr, Expr),
     LikeEscaped(Expr, Expr, char),
+    In(Expr, Vec<SqlValue>),
+    NotIn(Expr, Vec<SqlValue>),
     IsNull(Expr),
     IsNotNull(Expr),
     And(Vec<Predicate>),

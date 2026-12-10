@@ -31,6 +31,28 @@ pub trait EntityColumnPredicateExt<E: Entity> {
     where
         V: SqlTypeMapping;
 
+    /// Matches a value in the collection. An empty collection matches no rows.
+    fn is_in<V: crate::RawParam>(self, values: impl IntoIterator<Item = V>) -> Predicate
+    where
+        Self: Into<Expr>,
+    {
+        Predicate::In(
+            self.into(),
+            values.into_iter().map(V::into_sql_value).collect(),
+        )
+    }
+
+    /// Excludes values in the collection. An empty collection matches all rows.
+    fn not_in<V: crate::RawParam>(self, values: impl IntoIterator<Item = V>) -> Predicate
+    where
+        Self: Into<Expr>,
+    {
+        Predicate::NotIn(
+            self.into(),
+            values.into_iter().map(V::into_sql_value).collect(),
+        )
+    }
+
     fn is_null(self) -> Predicate;
 
     fn is_not_null(self) -> Predicate;

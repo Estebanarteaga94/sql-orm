@@ -85,7 +85,9 @@ impl_raw_param_via_sql_type_mapping!(
     uuid::Uuid,
     rust_decimal::Decimal,
     chrono::NaiveDate,
+    chrono::NaiveTime,
     chrono::NaiveDateTime,
+    chrono::DateTime<chrono::FixedOffset>,
 );
 
 impl RawParam for SqlValue {
@@ -97,6 +99,13 @@ impl RawParam for SqlValue {
 impl RawParam for &str {
     fn into_sql_value(self) -> SqlValue {
         SqlValue::String(self.to_string())
+    }
+}
+
+// Bound values are owned by the deferred query; allow iterating borrowed collections.
+impl<T: RawParam + Clone> RawParam for &T {
+    fn into_sql_value(self) -> SqlValue {
+        T::clone(self).into_sql_value()
     }
 }
 

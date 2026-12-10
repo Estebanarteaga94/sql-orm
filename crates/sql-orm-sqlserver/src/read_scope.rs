@@ -67,7 +67,7 @@ impl ReadScope {
                 self.expr(a)?;
                 self.expr(b)
             }
-            IsNull(e) | IsNotNull(e) => self.expr(e),
+            In(e, _) | NotIn(e, _) | IsNull(e) | IsNotNull(e) => self.expr(e),
             Not(p) => self.predicate(p),
             And(ps) | Or(ps) => ps.iter().try_for_each(|p| self.predicate(p)),
         }

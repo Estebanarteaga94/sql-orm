@@ -295,6 +295,15 @@ fn validate_predicate(p: &Predicate, sources: &Sources<'_>) -> Result<(), OrmErr
             }
             compatible(left, right, "comparison")
         }
+        In(expr, values) | NotIn(expr, values) => {
+            let ty = operand(expr, sources)?;
+            for value in values {
+                if !value.is_null() {
+                    compatible(ty, value_family(value), "IN list")?;
+                }
+            }
+            Ok(())
+        }
         Like(a, b) | LikeEscaped(a, b, _) => {
             require(operand(a, sources)?, &[Family::Text], "LIKE")?;
             require(operand(b, sources)?, &[Family::Text], "LIKE")

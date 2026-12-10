@@ -16,9 +16,16 @@ struct ParameterBuilder {
 }
 
 impl ParameterBuilder {
-    fn push(&mut self, value: SqlValue) -> String {
+    fn push(&mut self, value: SqlValue) -> Result<String, OrmError> {
+        // Tiberius sends the statement and its parameter declarations as two RPC arguments.
+        const MAX_BOUND_VALUES: usize = 2_100 - 2;
+        if self.params.len() >= MAX_BOUND_VALUES {
+            return Err(OrmError::compile(format!(
+                "SQL Server query exceeds the limit of {MAX_BOUND_VALUES} bound values"
+            )));
+        }
         self.params.push(value);
-        format!("@P{}", self.params.len())
+        Ok(format!("@P{}", self.params.len()))
     }
 
     fn finish_read_only(self, sql: String) -> CompiledQuery {
@@ -667,7 +674,7 @@ fn validate_group_key(expr: &Expr, group_by: &[Expr]) -> Result<(), OrmError> {
 fn compile_expr(expr: &Expr, parameters: &mut ParameterBuilder) -> Result<String, OrmError> {
     match expr {
         Expr::Column(column) => quote_column_ref(column),
-        Expr::Value(value) => Ok(parameters.push(value.clone())),
+        Expr::Value(value) => parameters.push(value.clone()),
         Expr::Binary { left, op, right } => Ok(format!(
             "({} {} {})",
             compile_expr(left, parameters)?,
@@ -751,6 +758,24 @@ fn compile_predicate(
         Predicate::Like(left, right) => compile_comparison(left, "LIKE", right, parameters),
         Predicate::LikeEscaped(left, right, escape) => {
             compile_like_escaped(left, right, *escape, parameters)
+        }
+        Predicate::In(expr, values) | Predicate::NotIn(expr, values) => {
+            let negated = matches!(predicate, Predicate::NotIn(..));
+            if values.is_empty() {
+                return Ok(if negated { "(1 = 1)" } else { "(1 = 0)" }.to_owned());
+            }
+            let left = compile_expr(expr, parameters)?;
+            let mut slots = Vec::new();
+            for value in values {
+                if value.is_null() {
+                    return Err(OrmError::compile(
+                        "IN and NOT IN lists cannot contain NULL; compose is_null() or is_not_null() explicitly",
+                    ));
+                }
+                slots.push(parameters.push(value.clone())?);
+            }
+            let operator = if negated { "NOT IN" } else { "IN" };
+            Ok(format!("({left} {operator} ({}))", slots.join(", ")))
         }
         Predicate::IsNull(expr) => Ok(format!("({} IS NULL)", compile_expr(expr, parameters)?)),
         Predicate::IsNotNull(expr) => {
@@ -944,8 +969,8 @@ fn compile_pagination(
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
     let (offset, limit) = pagination.checked_bounds()?;
-    let offset = parameters.push(SqlValue::I64(offset));
-    let limit = parameters.push(SqlValue::I64(if first { 1 } else { limit }));
+    let offset = parameters.push(SqlValue::I64(offset))?;
+    let limit = parameters.push(SqlValue::I64(if first { 1 } else { limit }))?;
 
     Ok(format!("OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"))
 }
@@ -959,7 +984,7 @@ fn compile_column_values(
 
     for value in values {
         columns.push(quote_identifier(value.column_name)?);
-        placeholders.push(parameters.push(value.value.clone()));
+        placeholders.push(parameters.push(value.value.clone())?);
     }
 
     Ok((columns.join(", "), placeholders.join(", ")))
@@ -975,7 +1000,7 @@ fn compile_assignments(
             Ok(format!(
                 "{} = {}",
                 quote_identifier(change.column_name)?,
-                parameters.push(change.value.clone()),
+                parameters.push(change.value.clone())?,
             ))
         })
         .collect::<Result<Vec<_>, OrmError>>()?;

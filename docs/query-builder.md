@@ -82,9 +82,30 @@ For string equality use an owned value, for example
 `.eq(None::<i64>)` emits equality against a null parameter, which does not
 have `IS NULL` semantics; QRY-001 tracks the correction.
 
-`IN`, `NOT IN` and correlated subquery predicates are not represented in the
-current AST. `.exists().await` is a terminal operation on a query, not a
-predicate that can be embedded in another query (QRY-008 and QRY-010).
+### List membership
+
+On the development branch, pass an array, a borrowed vector, or an iterator
+to `is_in` or `not_in`. Both work on aliased columns and compose with filters.
+
+```rust
+let rows = db.users.query()
+    .filter(User::id.is_in(&ids))
+    .filter(User::email.not_in(["archived@example.com", "O'Brien@example.com"]))
+    .all().await?;
+```
+
+Each item becomes one bound parameter, in iteration order. Empty `is_in`
+matches no rows and empty `not_in` matches all rows, including rows where the
+column is null. For nonempty lists SQL null semantics apply. A null **list
+item** produces a compile-kind ORM error before execution. To include null
+column values explicitly, use `User::id.is_in(&ids).or(User::id.is_null())`.
+
+The compiler budgets 2,098 bound values per generated statement, including
+other filters, policies and pagination. Tiberius uses two additional RPC
+arguments for the statement and parameter declarations. Multiple lists in
+the same statement share this budget. [SQL Server capacity specifications](https://learn.microsoft.com/sql/sql-server/maximum-capacity-specifications-for-sql-server)
+
+Correlated subquery predicates are tracked in QRY-010.
 
 ## Ordering
 
@@ -391,8 +412,8 @@ include joins have the policy behavior described above.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
 - Scalar and grouped aggregates are available; arithmetic between aggregates
   and aggregate-to-aggregate `HAVING` comparisons are not modeled (QRY-016).
-- `SELECT DISTINCT`, distinct aggregates, list membership and correlated
-  subqueries are pending (QRY-008 through QRY-010).
+- `SELECT DISTINCT`, distinct aggregates and correlated subqueries are pending
+  (QRY-009 and QRY-010).
 - Field-type compatibility and allowlisted function arity are not yet fully
   validated. For example, the compiler currently accepts `LOWER()` with no
   arguments (QRY-007).
