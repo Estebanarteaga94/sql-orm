@@ -277,7 +277,7 @@ a 10,000 joined-row limit. Use `max_joined_rows(...)` or `unbounded_join()`
 to configure it, or `split_query()` for batched child reads. Collection
 `first()`, `take(n)`, `limit(n)` and `paginate(page)` select ordered roots
 before loading children in batches. Use `filter_collection(...)` to restrict
-children while retaining roots. Both include builders load one navigation.
+children while retaining roots. Both include builders accept another independent navigation. A chain uses one root read and batched reads per relationship.
 Root policies are applied to the effective query predicate, while
 included-entity `tenant` and default `soft_delete` policies are applied to the
 include join predicate.

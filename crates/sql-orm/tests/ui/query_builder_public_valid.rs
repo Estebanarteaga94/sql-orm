@@ -15,6 +15,10 @@ struct User {
 
     #[orm(has_many(Order, foreign_key = user_id))]
     orders: LazyCollection<Order>,
+    #[orm(has_many(Order, foreign_key = user_id))]
+    selected_orders: LazyCollection<Order>,
+    #[orm(has_one(Profile, foreign_key = user_id))]
+    featured: LazyNavigation<Profile>,
 }
 
 #[derive(Entity, Debug, Clone)]
@@ -32,6 +36,15 @@ struct Order {
     user: LazyNavigation<User>,
 }
 
+#[derive(Entity, Debug, Clone)]
+#[orm(table = "profiles", schema = "dbo")]
+struct Profile {
+    #[orm(primary_key)]
+    id: i64,
+    #[orm(foreign_key(entity = User, column = id))]
+    user_id: i64,
+}
+
 #[derive(DbContext, Debug, Clone)]
 struct AppDbContext {
     pub users: DbSet<User>,
@@ -42,6 +55,12 @@ fn accept_query(_query: DbSetQuery<User>) {}
 
 fn main() {
     let _build_query = |db: &AppDbContext| {
+        let _qry013_graph = db.users.query()
+            .include_many::<Order>("orders").unwrap()
+            .include::<Profile>("featured").unwrap()
+            .include_many_as::<Order>("selected_orders", "chosen").unwrap()
+            .filter_included(Order::total_cents.aliased("chosen").gte(100_i64))
+            .order_by(User::id.asc()).take(1).first();
         accept_query(
             db.users
                 .query()
@@ -116,6 +135,8 @@ fn main() {
             email: "user@example.com".to_string(),
             active: true,
             orders: LazyCollection::unloaded(),
+            selected_orders: LazyCollection::unloaded(),
+            featured: LazyNavigation::unloaded(),
         };
         let _load_collection = db.users.load_collection::<Order>(&mut user, "orders");
 
@@ -124,6 +145,8 @@ fn main() {
             email: "tracked@example.com".to_string(),
             active: true,
             orders: LazyCollection::unloaded(),
+            selected_orders: LazyCollection::unloaded(),
+            featured: LazyNavigation::unloaded(),
         });
         let _load_tracked_collection =
             db.users

@@ -311,7 +311,26 @@ let orders = customers[0].orders.as_slice();
 The filter on the `orders` alias above restricts the joined rows in `WHERE`,
 so the collection contains only matching orders. To load all visible orders
 for each qualifying customer, apply `where_has::<Order>("orders", filter)?`
-and include the collection. Independent includes are tracked in QRY-013.
+and include the collection. Chain another include to load independent relationships of the same root.
+
+```rust
+let order = db.orders.query()
+    .include::<Customer>("customer")?
+    .include_many::<OrderItem>("items")?
+    .include_many_as::<Payment>("payments", "p")?
+    .filter_included(Payment::amount_cents.aliased("p").gt(0_i64))
+    .filter(Order::id.eq(order_id))
+    .first().await?;
+```
+
+The second include switches to split loading. The ORM reads the roots once,
+then reads each relationship in batches of root keys on the same connection.
+Two items and two payments produce two entries in each collection. A missing
+customer yields an empty navigation. Use `filter_included` on the most recent
+path and `where_has` to restrict roots. Paths and aliases must be unique.
+Root ordering, pagination and explicit joins remain available after a chain.
+The same single-column key and transaction isolation rules as split collection
+loading apply.
 
 For an unwindowed `all()`, the default loader groups joined rows by root
 primary key. For `first()` or a window it selects root identities before
@@ -422,6 +441,7 @@ Scalar aggregates and grouped DTO queries are implemented. See
 | `DbSetQuery<E>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first`, `_as` projections, scalar aggregates, existence |
 | `DbSetQueryIncludeOne<E, J>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first` |
 | `DbSetQueryIncludeMany<E, J>` | Yes | Root ordering, limit, take, paginate | `first/all` |
+| `DbSetQueryIncludes<E>` | Yes | Root ordering, limit, take, paginate | `first/all` |
 | `DbSetGroupedQuery<E>` | Configure row filters and joins before `group_by`; `having` is available afterward | Aggregate ordering and group pagination | `all_as`, `first_as` |
 
 Entering `group_by` preserves sources, joins and effective filters, but

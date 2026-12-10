@@ -46,7 +46,7 @@ pub use context::{
 };
 pub use dbset_query::{
     AggregateProjections, CollectionIncludeStrategy, DbSetGroupedQuery, DbSetQuery,
-    DbSetQueryIncludeMany, DbSetQueryIncludeOne, GroupByExpressions,
+    DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes, GroupByExpressions,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
@@ -955,14 +955,14 @@ pub mod prelude {
     pub use crate::{
         ActiveRecord, ActiveTenant, AggregateProjections, AuditEntity, Collection,
         CollectionIncludeStrategy, DbContext, DbContextEntitySet, DbSet, DbSetGroupedQuery,
-        DbSetQuery, DbSetQueryIncludeMany, DbSetQueryIncludeOne, EntityColumnAliasExt,
-        EntityColumnOrderExt, EntityColumnPredicateExt, EntityState, GroupByExpressions,
-        IncludeCollection, IncludeNavigation, LazyCollection, LazyNavigation, MigrationModelSource,
-        MssqlConnectionConfig, MssqlHealthCheckOptions, MssqlHealthCheckQuery,
-        MssqlOperationalOptions, MssqlParameterLogMode, MssqlPoolBackend, MssqlPoolOptions,
-        MssqlRetryOptions, MssqlSlowQueryOptions, MssqlTimeoutOptions, MssqlTracingOptions,
-        Navigation, PageRequest, PredicateCompositionExt, QueryHint, RawCommand, RawParam,
-        RawParams, RawQuery, RawSqlExecution, RelationshipCollectionChange,
+        DbSetQuery, DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes,
+        EntityColumnAliasExt, EntityColumnOrderExt, EntityColumnPredicateExt, EntityState,
+        GroupByExpressions, IncludeCollection, IncludeNavigation, LazyCollection, LazyNavigation,
+        MigrationModelSource, MssqlConnectionConfig, MssqlHealthCheckOptions,
+        MssqlHealthCheckQuery, MssqlOperationalOptions, MssqlParameterLogMode, MssqlPoolBackend,
+        MssqlPoolOptions, MssqlRetryOptions, MssqlSlowQueryOptions, MssqlTimeoutOptions,
+        MssqlTracingOptions, Navigation, PageRequest, PredicateCompositionExt, QueryHint,
+        RawCommand, RawParam, RawParams, RawQuery, RawSqlExecution, RelationshipCollectionChange,
         RelationshipNavigationChange, SelectProjections, SharedConnection, SoftDeleteContext,
         SoftDeleteEntity, SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues,
         SoftDeleteValues, TenantContext, TenantScopedEntity, Tracked, model_snapshot_from_source,

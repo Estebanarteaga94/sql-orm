@@ -344,6 +344,17 @@ has a simple primary key and the navigation local column is that primary key.
 
 ## Bounded Graph Loading
 
+Independent paths of a single root can be loaded in one chain:
+
+```rust
+let user = db.users.query().filter(User::id.eq(1_i64))
+    .include::<Profile>("profile")?
+    .include_many::<Post>("posts")?
+    .first().await?;
+```
+
+Each path reads its related rows in batches on the same physical connection.
+
 There is no automatic nested include chain yet. Load bounded graphs through
 explicit steps.
 
@@ -517,6 +528,7 @@ The runtime test creates tables named:
 - `dbo.sql_orm_nav_users`
 - `dbo.sql_orm_nav_profiles`
 - `dbo.sql_orm_nav_posts`
+- `dbo.sql_orm_nav_payments`
 
 Without `KEEP_TEST_TABLES=1`, the test drops those tables after it finishes.
 

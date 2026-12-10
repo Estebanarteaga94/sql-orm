@@ -497,7 +497,8 @@ Navigation support depends on earlier internal work:
 
 ## Limits
 
-- `include::<T>(...)` currently supports one `belongs_to` or `has_one` navigation.
+- Both include builders support chaining independent relationships of the root with batched reads.
+- `include::<T>(...)` supports one `belongs_to` or `has_one` navigation.
 - `include_many::<T>(...)` currently supports one `has_many` navigation, defaults to join loading with a 10,000 joined-row safety limit, exposes explicit `split_query()`, and uses batched reads for first and paginated roots.
 - `load_collection::<T>(...)` currently supports `has_many` collection loading for single-column root primary keys.
 - Lazy wrappers exist, but they do not query by themselves; there is no automatic single-navigation lazy loader yet.

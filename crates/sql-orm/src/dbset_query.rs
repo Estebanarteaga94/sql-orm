@@ -1,4 +1,5 @@
 mod split_collection;
+pub use split_collection::DbSetQueryIncludes;
 
 use crate::context::{ActiveTenant, SharedConnection};
 use crate::page_request::PageRequest;
@@ -308,7 +309,9 @@ impl<E: Entity> DbSetQuery<E> {
         }
 
         validate_include_projection::<E>(&self.select_query)?;
+        let include_join_index = self.select_query.joins.len();
         Ok(DbSetQueryIncludeOne {
+            include_join_index,
             query: self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))?,
             navigation,
             alias,
@@ -1030,6 +1033,7 @@ impl<E: Entity> core::fmt::Debug for DbSetGroupedQuery<E> {
 /// Query builder returned by `DbSetQuery::include::<T>(...)` for a single
 /// included navigation.
 pub struct DbSetQueryIncludeOne<E: Entity, J: Entity> {
+    include_join_index: usize,
     query: DbSetQuery<E>,
     navigation: &'static str,
     alias: &'static str,
@@ -1037,6 +1041,13 @@ pub struct DbSetQueryIncludeOne<E: Entity, J: Entity> {
 }
 
 impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
+    /// Restricts this included relationship while retaining the root.
+    pub fn filter_included(mut self, filter: Predicate) -> Self {
+        let join = &mut self.query.select_query.joins[self.include_join_index];
+        join.on = Predicate::and(vec![join.on.clone(), filter]);
+        self
+    }
+
     /// Filters roots by related rows while preserving the include's own join.
     pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity>(
         mut self,
@@ -1276,6 +1287,11 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         let join = &mut self.query.select_query.joins[self.include_join_index];
         join.on = Predicate::and(vec![join.on.clone(), filter]);
         self
+    }
+
+    /// Restricts this included relationship while retaining the root.
+    pub fn filter_included(self, filter: Predicate) -> Self {
+        self.filter_collection(filter)
     }
 
     /// Loads roots first and fetches matching children in parameter-bounded batches.

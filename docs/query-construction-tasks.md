@@ -195,6 +195,16 @@ completan la composición respetando dependencias. QRY-017 abre diseños futuros
 - Entregable: permitir dos navegaciones independientes de la raíz, singular + colección y dos colecciones, con plan de carga explícito y aliases únicos. Preservar reutilización de snapshots y evitar productos cartesianos mediante la estrategia de carga. Registrar el diseño compatible antes de cambiar tipos públicos; includes anidados quedan en QRY-017.
 - Aceptación: `qry013_` prueba orden con cliente, dos ítems y dos pagos: una raíz, un cliente, dos ítems y dos pagos, sin duplicados. Cubrir colección vacía, navegación opcional, tenant y filtros; SQL Server y fixtures públicos deben verificar la cadena completa.
 
+### Contrato de composición de QRY-013
+
+El primer include conserva su tipo público. Al añadir otro, el constructor pasa
+a representar varias navegaciones independientes de la misma raíz. La consulta
+selecciona las raíces una vez y carga cada relación en lotes de claves sobre la
+misma conexión. Cada relación conserva sus políticas de visibilidad, filtro y
+alias. Los filtros de raíz usan columnas de raíz, joins explícitos o
+`where_has`. Las rutas y los aliases de carga deben ser únicos. Las relaciones
+singulares ausentes quedan vacías y las colecciones ausentes se cargan vacías.
+
 ## QRY-014
 
 **P2 · Ordenar por expresiones.**

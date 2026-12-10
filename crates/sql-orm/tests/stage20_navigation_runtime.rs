@@ -4,6 +4,7 @@ use sql_orm::tiberius::MssqlConnection;
 
 const TEST_CONNECTION_ENV: &str = "SQL_ORM_TEST_CONNECTION_STRING";
 const KEEP_TABLES_ENV: &str = "KEEP_TEST_TABLES";
+const PAYMENTS_TABLE: &str = "dbo.sql_orm_nav_payments";
 const USERS_TABLE: &str = "dbo.sql_orm_nav_users";
 const PROFILES_TABLE: &str = "dbo.sql_orm_nav_profiles";
 const POSTS_TABLE: &str = "dbo.sql_orm_nav_posts";
@@ -19,6 +20,8 @@ struct RuntimeUser {
     profile: Navigation<RuntimeProfile>,
     #[orm(has_many(RuntimePost, foreign_key = user_id))]
     posts: Collection<RuntimePost>,
+    #[orm(has_many(RuntimePayment, foreign_key = user_id))]
+    payments: Collection<RuntimePayment>,
 }
 
 #[derive(Entity, Debug, Clone)]
@@ -45,11 +48,21 @@ struct RuntimePost {
     user: Navigation<RuntimeUser>,
 }
 
+#[derive(Entity, Debug, Clone)]
+#[orm(table = "sql_orm_nav_payments", schema = "dbo")]
+struct RuntimePayment {
+    #[orm(primary_key)]
+    id: i64,
+    #[orm(foreign_key(entity = RuntimeUser, column = id))]
+    user_id: i64,
+}
+
 #[derive(DbContext)]
 struct RuntimeNavigationDb {
     pub users: DbSet<RuntimeUser>,
     pub profiles: DbSet<RuntimeProfile>,
     pub posts: DbSet<RuntimePost>,
+    pub payments: DbSet<RuntimePayment>,
 }
 
 #[test]
@@ -59,6 +72,7 @@ fn generated_include_setters_classify_unknown_navigation_as_mapping_error() {
         name: "Ana".to_string(),
         profile: Navigation::empty(),
         posts: Collection::empty(),
+        payments: Collection::empty(),
     };
 
     let profile_error =
@@ -307,6 +321,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         );
 
         qry012_check_collection_root_windows(&db).await?;
+        qry013_check_independent_paths(&db).await?;
         Ok(())
     }
     .await;
@@ -388,6 +403,9 @@ async fn reset_navigation_tables(connection_string: &str) -> Result<(), OrmError
         ))
         .await?;
 
+    connection.execute(CompiledQuery::new(format!(
+        "CREATE TABLE {PAYMENTS_TABLE} (id BIGINT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES {USERS_TABLE}(id))"
+    ),vec![])).await?;
     Ok(())
 }
 
@@ -453,7 +471,7 @@ async fn cleanup_navigation_tables(
 }
 
 async fn drop_navigation_tables(connection: &mut MssqlConnection) -> Result<(), OrmError> {
-    for table in [POSTS_TABLE, PROFILES_TABLE, USERS_TABLE] {
+    for table in [PAYMENTS_TABLE, POSTS_TABLE, PROFILES_TABLE, USERS_TABLE] {
         connection
             .execute(CompiledQuery::new(
                 format!("IF OBJECT_ID('{table}', 'U') IS NOT NULL DROP TABLE {table}"),
@@ -762,6 +780,26 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
                 .any(|p| p.id == 100 && p.title == "edited in memory")
         );
 
+        let graph = tx
+            .users
+            .query()
+            .include_many::<RuntimePost>("posts")?
+            .include::<RuntimeProfile>("profile")?
+            .include_many::<RuntimePayment>("payments")?
+            .order_by(RuntimeUser::id.asc())
+            .first()
+            .with_subscriber(subscriber())
+            .await?
+            .unwrap();
+        assert_eq!(count.swap(0, Ordering::Relaxed), 4);
+        assert!(
+            graph
+                .posts
+                .as_slice()
+                .iter()
+                .any(|p| p.id == 100 && p.title == "edited in memory")
+        );
+
         // Leave room for exactly one parent key per child statement.
         let allowed = std::iter::repeat_n(100_i64, sql_orm::sqlserver::MAX_BOUND_VALUES - 1);
         let roots = tx
@@ -841,5 +879,41 @@ async fn qry012_check_collection_root_windows(db: &RuntimeNavigationDb) -> Resul
     assert_eq!(second.id, 4);
     assert!(second.posts.as_slice().is_empty());
     assert!(page(3)?.first().await?.is_none());
+    Ok(())
+}
+
+async fn qry013_check_independent_paths(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
+    db.raw_exec(format!(
+        "INSERT INTO {PAYMENTS_TABLE} (id,user_id) VALUES (20,1),(21,1),(22,1)"
+    ))
+    .execute()
+    .await?;
+    let users = db
+        .users
+        .query()
+        .filter(RuntimeUser::id.is_in([1_i64, 4]))
+        .include::<RuntimeProfile>("profile")?
+        .include_many::<RuntimePost>("posts")?
+        .include_many_as::<RuntimePayment>("payments", "p")?
+        .filter_included(RuntimePayment::id.aliased("p").lt(22_i64))
+        .order_by(RuntimeUser::id.asc())
+        .all()
+        .await?;
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].profile.as_ref().unwrap().id, 10);
+    let mut posts: Vec<_> = users[0]
+        .posts
+        .as_slice()
+        .iter()
+        .map(|post| post.id)
+        .collect();
+    posts.sort_unstable();
+    assert_eq!(posts, [100, 101]);
+    let mut payments: Vec<_> = users[0].payments.as_slice().iter().map(|p| p.id).collect();
+    payments.sort_unstable();
+    assert_eq!(payments, [20, 21]);
+    assert_eq!(users[1].id, 4);
+    assert!(users[1].profile.as_ref().is_none());
+    assert!(users[1].posts.as_slice().is_empty() && users[1].payments.as_slice().is_empty());
     Ok(())
 }

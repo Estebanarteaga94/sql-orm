@@ -1,3 +1,6 @@
+mod graph;
+pub use graph::DbSetQueryIncludes;
+
 use super::{
     DbSetQueryIncludeMany, PrefixedRow, apply_include_policy_filters,
     identity_mapped_navigation_value, metadata_column_expr, soft_delete_visibility_predicate_for,
@@ -50,41 +53,39 @@ impl Hash for Key {
     }
 }
 
-struct SplitRoots<E, J> {
+struct SplitRoots<E> {
     positions: HashMap<Key, usize>,
     keys: Vec<SqlValue>,
-    groups: Vec<(E, Vec<J>)>,
+    entities: Vec<E>,
 }
-impl<E, J> SplitRoots<E, J> {
+impl<E> SplitRoots<E> {
     fn new(rows: Vec<(Key, E)>) -> Self {
         let mut positions = HashMap::new();
         let mut keys = Vec::new();
-        let mut groups = Vec::new();
+        let mut entities = Vec::new();
         for (key, root) in rows {
             if let std::collections::hash_map::Entry::Vacant(slot) = positions.entry(key) {
                 keys.push(slot.key().0.clone());
-                slot.insert(groups.len());
-                groups.push((root, Vec::new()));
+                slot.insert(entities.len());
+                entities.push(root);
             }
         }
         Self {
             positions,
             keys,
-            groups,
+            entities,
         }
     }
 }
 
-struct SplitPlan {
-    roots: CompiledQuery,
+struct ChildPlan {
     children: SelectQuery,
-    root_pk: &'static str,
     child_pk: &'static str,
     key_expr: Expr,
     batch_size: usize,
 }
 
-impl SplitPlan {
+impl ChildPlan {
     fn child_batch(&self, keys: &[SqlValue]) -> SelectQuery {
         self.children
             .clone()
@@ -115,46 +116,27 @@ fn split_keys(
     Ok((root_pk, child_pk))
 }
 
-impl<E, J> DbSetQueryIncludeMany<E, J>
-where
-    E: Entity + SoftDeleteEntity + TenantScopedEntity,
-    J: Entity + SoftDeleteEntity + TenantScopedEntity,
-{
+impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> super::DbSetQuery<E> {
     fn apply_split_root_policies(&self, mut query: SelectQuery) -> Result<SelectQuery, OrmError> {
         let table = query.from;
-        if let Some(p) = tenant_predicate_for::<E>(self.query.active_tenant.as_ref(), table)? {
+        if let Some(p) = tenant_predicate_for::<E>(self.active_tenant.as_ref(), table)? {
             query = query.filter(p);
         }
-        if let Some(p) = soft_delete_visibility_predicate_for::<E>(table, self.query.visibility)? {
+        if let Some(p) = soft_delete_visibility_predicate_for::<E>(table, self.visibility)? {
             query = query.filter(p);
         }
         Ok(query)
     }
 
-    fn split_plan(&self, first: bool) -> Result<SplitPlan, OrmError> {
+    fn prepare_roots(
+        &self,
+        root_query: SelectQuery,
+        root_pk: &'static str,
+        first: bool,
+    ) -> Result<CompiledQuery, OrmError> {
         let root = E::metadata();
-        let child = J::metadata();
-        let nav = root
-            .navigation(self.navigation)
-            .ok_or_else(|| OrmError::compile("split collection navigation missing"))?;
-        let (root_pk, child_pk) = split_keys(root, child, nav)?;
-        let mut roots = self.apply_split_root_policies(self.query.select_query.clone())?;
-        let mut join = roots.joins.remove(self.include_join_index);
+        let mut roots = self.apply_split_root_policies(root_query)?;
         let table = roots.from;
-        if table == join.table
-            || roots.joins.iter().any(|j| {
-                j.table
-                    .alias
-                    .is_some_and(|a| a.eq_ignore_ascii_case(self.alias))
-            })
-            || table
-                .alias
-                .is_some_and(|a| a.eq_ignore_ascii_case(self.alias))
-        {
-            return Err(OrmError::compile(
-                "split collection requires a unique include alias",
-            ));
-        }
         roots.projection = root
             .columns
             .iter()
@@ -186,7 +168,7 @@ where
             // Restrict the root set by membership, so extra matching join rows
             // cannot consume slots in TOP or OFFSET/FETCH.
             if !roots.joins.is_empty() {
-                self.query.joined_types.validate_filters(
+                self.joined_types.validate_filters(
                     table,
                     &roots.joins,
                     roots.predicate.as_ref(),
@@ -202,7 +184,23 @@ where
                 roots.predicate = Some(matching.contains(key_expr.clone(), key_expr.clone()));
             }
         }
-        let roots = self.query.compile_rows(&roots, first)?;
+        self.compile_rows(&roots, first)
+    }
+
+    fn prepare_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        &self,
+        navigation: &'static str,
+        alias: &'static str,
+        mut join: sql_orm_query::Join,
+    ) -> Result<ChildPlan, OrmError> {
+        let root = E::metadata();
+        let child = J::metadata();
+        let nav = root
+            .navigation(navigation)
+            .ok_or_else(|| OrmError::compile("split navigation missing"))?;
+        let (root_pk, child_pk) = split_keys(root, child, nav)?;
+        let table = self.select_query.from;
+        let key_expr = metadata_column_expr(root, table, root_pk)?;
         // Return the parent's canonical PK alongside each child. SQL Server performs
         // the relationship comparison with the database's key types and collation.
         join.join_type = JoinType::Inner;
@@ -223,81 +221,34 @@ where
             ));
         }
         children = self.apply_split_root_policies(children)?;
-        children = apply_include_policy_filters::<J>(
-            children,
-            self.query.active_tenant.as_ref(),
-            self.alias,
-        )?;
-        let base = self.query.joined_types.compile_select(&children)?;
+        children = apply_include_policy_filters::<J>(children, self.active_tenant.as_ref(), alias)?;
+        let base = self.joined_types.compile_select(&children)?;
         let batch_size = MAX_BOUND_VALUES - base.params.len();
         if batch_size == 0 {
             return Err(OrmError::compile(
                 "split collection filters leave no parameter for parent keys",
             ));
         }
-        Ok(SplitPlan {
-            roots,
+        Ok(ChildPlan {
             children,
-            root_pk,
             child_pk,
             key_expr,
             batch_size,
         })
     }
+}
 
+impl<
+    E: Entity + SoftDeleteEntity + TenantScopedEntity,
+    J: Entity + SoftDeleteEntity + TenantScopedEntity,
+> DbSetQueryIncludeMany<E, J>
+{
     pub(super) async fn load_split(self, first: bool) -> Result<Vec<E>, OrmError>
     where
-        E: FromRow + IncludeCollection<J> + Send,
-        J: FromRow + Clone + Send + Sync + 'static,
+        E: FromRow + IncludeCollection<J>,
+        J: FromRow + Clone,
     {
-        let plan = self.split_plan(first)?;
-        let shared = self.query.require_connection()?;
-        let mut conn = shared.lock().await?;
-        let rows = conn
-            .fetch_all_with(plan.roots.clone(), |row| {
-                Ok((
-                    Key::new(row.get_required(plan.root_pk)?)?,
-                    E::from_row(&row)?,
-                ))
-            })
-            .await?;
-        let mut roots = SplitRoots::new(rows);
-        for batch in roots.keys.chunks(plan.batch_size) {
-            let query = self
-                .query
-                .joined_types
-                .compile_select(&plan.child_batch(batch))?;
-            let children = conn
-                .fetch_all_with(query, |row| {
-                    let parent = Key::new(row.get_required("parent_key")?)?;
-                    let child = PrefixedRow {
-                        row: &row,
-                        prefix: "child__".to_owned(),
-                    };
-                    let value = identity_mapped_navigation_value(
-                        self.query.tracking_registry.as_ref(),
-                        Some(child.get_required(plan.child_pk)?),
-                        J::from_row(&child)?,
-                    );
-                    Ok((parent, value))
-                })
-                .await?;
-            for (parent, value) in children {
-                let index = roots.positions.get(&parent).ok_or_else(|| {
-                    OrmError::mapping("unexpected parent key in split collection batch")
-                })?;
-                roots.groups[*index].1.push(value);
-            }
-        }
-        drop(conn);
-        roots
-            .groups
-            .into_iter()
-            .map(|(mut root, values)| {
-                root.set_included_collection(self.navigation, values)?;
-                Ok(root)
-            })
-            .collect()
+        self.into_graph()?.load(first).await
     }
 }
 
@@ -345,6 +296,8 @@ mod tests {
         id: i64,
         #[orm(has_many(Child,foreign_key=parent_id))]
         children: Collection<Child>,
+        #[orm(has_one(Child,foreign_key=parent_id))]
+        featured: Navigation<Child>,
     }
     #[derive(Entity, Clone, Debug)]
     #[orm(table = "children", schema = "dbo", tenant = Tenant, soft_delete = Deleted)]
@@ -353,6 +306,49 @@ mod tests {
         id: i64,
         #[orm(foreign_key(entity=Parent,column=id))]
         parent_id: i64,
+    }
+
+    #[test]
+    fn qry013_independent_plans_scope_aliases_policies_and_filters() {
+        let set = DbSet::<Parent>::disconnected();
+        let graph = set
+            .query()
+            .with_active_tenant_for_test(crate::context::ActiveTenant {
+                column_name: "tenant_id",
+                value: SqlValue::I64(7),
+            })
+            .include_many::<Child>("children")
+            .unwrap()
+            .filter_collection(Child::id.aliased("children").gt(4_i64))
+            .include_as::<Child>("featured", "one")
+            .unwrap();
+        let plan = graph.prepare(true).unwrap();
+        assert!(!plan.roots.sql.contains("JOIN"));
+        assert_eq!(plan.roots.params, [SqlValue::I64(7)]);
+        assert_eq!(plan.children.len(), 2);
+        for (i, alias) in ["children", "one"].iter().enumerate() {
+            let stmt = sql_orm_sqlserver::ReadOperandTypes::for_entity::<Parent>()
+                .compile_select(&plan.children[i].child_batch(&[SqlValue::I64(1)]))
+                .unwrap();
+            assert_eq!(stmt.sql.matches("JOIN").count(), 1);
+            assert!(
+                stmt.sql
+                    .contains(&format!("[{alias}].[deleted_at] IS NULL"))
+            );
+            assert!(stmt.sql.contains(&format!("[{alias}].[tenant_id] = @P")));
+            assert_eq!(stmt.params.contains(&SqlValue::I64(4)), i == 0);
+        }
+        let duplicates = || set.query().include_many::<Child>("children").unwrap();
+        assert!(
+            duplicates()
+                .include_many_as::<Child>("children", "other")
+                .is_err()
+        );
+        assert!(
+            duplicates()
+                .include_as::<Child>("featured", "CHILDREN")
+                .is_err()
+        );
     }
 
     #[test]
@@ -367,14 +363,15 @@ mod tests {
             .include_many_as::<Child>("children", "c")
             .unwrap()
             .split_query();
-        let plan = loader.split_plan(false).unwrap();
+        let loader = loader.into_graph().unwrap();
+        let plan = loader.prepare(false).unwrap();
         assert_eq!(plan.roots.params, [SqlValue::I64(7)]);
         assert!(plan.roots.sql.contains("[p].[deleted_at] IS NULL"));
         assert!(plan.roots.sql.contains("[p].[tenant_id] = @P1"));
         let child = loader
             .query
             .joined_types
-            .compile_select(&plan.child_batch(&[SqlValue::I64(9)]))
+            .compile_select(&plan.children[0].child_batch(&[SqlValue::I64(9)]))
             .unwrap();
         assert!(child.sql.contains("[c].[deleted_at] IS NULL"));
         assert!(child.sql.contains("[p].[deleted_at] IS NULL"));
@@ -384,7 +381,7 @@ mod tests {
             child.params,
             [SqlValue::I64(7), SqlValue::I64(7), SqlValue::I64(9)]
         );
-        assert_eq!(plan.batch_size, MAX_BOUND_VALUES - 2);
+        assert_eq!(plan.children[0].batch_size, MAX_BOUND_VALUES - 2);
     }
     #[test]
     fn qry011_rejects_composite_root_child_and_relationship_keys() {
@@ -415,17 +412,14 @@ mod tests {
     #[test]
     fn qry011_batches_unique_keys_in_first_seen_order_and_skips_empty_roots() {
         let rows = [9, 2, 9, 1].map(|n| (Key::new(SqlValue::I64(n)).unwrap(), n));
-        let roots = SplitRoots::<_, Line>::new(Vec::from(rows));
+        let roots = SplitRoots::<_>::new(Vec::from(rows));
         assert_eq!(
             roots.keys,
             [SqlValue::I64(9), SqlValue::I64(2), SqlValue::I64(1)]
         );
-        assert_eq!(
-            roots.groups.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
-            [9, 2, 1]
-        );
+        assert_eq!(roots.entities, [9, 2, 1]);
         assert_eq!(roots.keys.chunks(2).count(), 2);
-        let empty = SplitRoots::<Invoice, Line>::new(Vec::new());
+        let empty = SplitRoots::<Invoice>::new(Vec::new());
         assert_eq!(empty.keys.chunks(2).count(), 0);
     }
 
@@ -441,17 +435,18 @@ mod tests {
             .split_query()
             .filter_collection(Line::id.aliased("included").is_in([11_i64, 12]))
             .order_by(Invoice::id.desc());
-        let plan = loader.split_plan(false).unwrap();
+        let loader = loader.into_graph().unwrap();
+        let plan = loader.prepare(false).unwrap();
         assert!(plan.roots.sql.contains("EXISTS ("));
         assert!(plan.roots.sql.ends_with("[id] DESC"));
         assert!(!plan.roots.sql.contains("[included]"));
         assert_eq!(plan.roots.params, [SqlValue::I64(11)]);
-        assert_eq!(plan.batch_size, MAX_BOUND_VALUES - 2);
-        let keys = vec![SqlValue::I64(1); plan.batch_size];
+        assert_eq!(plan.children[0].batch_size, MAX_BOUND_VALUES - 2);
+        let keys = vec![SqlValue::I64(1); plan.children[0].batch_size];
         let batch = loader
             .query
             .joined_types
-            .compile_select(&plan.child_batch(&keys))
+            .compile_select(&plan.children[0].child_batch(&keys))
             .unwrap();
         assert!(batch.sql.contains("[included].[id] IN (@P1, @P2)"));
         assert!(batch.sql.contains("[dbo].[invoices].[id] IN (@P3,"));
@@ -463,7 +458,9 @@ mod tests {
             .include_many::<Line>("lines")
             .unwrap()
             .filter(Line::id.aliased("lines").eq(3_i64))
-            .split_plan(false);
+            .into_graph()
+            .unwrap()
+            .prepare(false);
         assert!(
             invalid
                 .err()
@@ -487,7 +484,8 @@ mod tests {
             .unwrap()
             .order_by(Invoice::priority.desc())
             .paginate(PageRequest::new(2, 3));
-        let page = loader.split_plan(false).unwrap();
+        let loader = loader.into_graph().unwrap();
+        let page = loader.prepare(false).unwrap();
         assert!(
             page.roots
                 .sql
@@ -504,7 +502,7 @@ mod tests {
             page.roots.params,
             [SqlValue::I64(11), SqlValue::I64(3), SqlValue::I64(3)]
         );
-        let first = loader.split_plan(true).unwrap();
+        let first = loader.prepare(true).unwrap();
         assert_eq!(
             first.roots.params,
             [SqlValue::I64(11), SqlValue::I64(3), SqlValue::I64(1)]
@@ -512,7 +510,7 @@ mod tests {
         let children = loader
             .query
             .joined_types
-            .compile_select(&first.child_batch(&[SqlValue::I64(7)]))
+            .compile_select(&first.children[0].child_batch(&[SqlValue::I64(7)]))
             .unwrap();
         assert!(
             !children.sql.contains("OFFSET")
@@ -526,7 +524,9 @@ mod tests {
             .paginate(PageRequest::new(2, 3))
             .include_many::<Line>("lines")
             .unwrap()
-            .split_plan(false)
+            .into_graph()
+            .unwrap()
+            .prepare(false)
             .unwrap();
         assert_eq!(before_include.roots, page.roots);
     }
@@ -535,7 +535,7 @@ mod tests {
     fn qry012_first_defaults_to_primary_key_and_validates_window_before_io() {
         let set = DbSet::<Invoice>::disconnected();
         let loader = || set.query().include_many::<Line>("lines").unwrap();
-        let plan = loader().split_plan(true).unwrap();
+        let plan = loader().into_graph().unwrap().prepare(true).unwrap();
         assert!(plan.roots.sql.starts_with("SELECT TOP (1)"));
         assert!(
             plan.roots
@@ -544,7 +544,9 @@ mod tests {
         );
         let ordered = loader()
             .order_by(Invoice::id.desc())
-            .split_plan(true)
+            .into_graph()
+            .unwrap()
+            .prepare(true)
             .unwrap();
         assert!(
             ordered
@@ -555,7 +557,9 @@ mod tests {
         assert!(
             loader()
                 .take(0)
-                .split_plan(true)
+                .into_graph()
+                .unwrap()
+                .prepare(true)
                 .err()
                 .unwrap()
                 .message()
@@ -565,7 +569,9 @@ mod tests {
             loader()
                 .order_by(Line::id.aliased("lines").asc())
                 .take(1)
-                .split_plan(false)
+                .into_graph()
+                .unwrap()
+                .prepare(false)
                 .err()
                 .unwrap()
                 .message()
