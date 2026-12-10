@@ -51,7 +51,7 @@ pub use dbset_query::{
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
 pub use query_alias::{AliasedEntityColumn, EntityColumnAliasExt};
-pub use query_order::EntityColumnOrderExt;
+pub use query_order::{EntityColumnOrderExt, ScalarExprExt};
 pub use query_predicates::EntityColumnPredicateExt;
 pub use query_projection::SelectProjections;
 pub use raw_sql::{QueryHint, RawCommand, RawParam, RawParams, RawQuery, RawSqlExecution};
@@ -948,6 +948,7 @@ pub fn model_snapshot_json_from_source<S: MigrationModelSource>() -> Result<Stri
 
 pub mod prelude {
     pub use crate::AliasedEntityColumn;
+    pub use crate::ScalarExprExt;
     #[cfg(feature = "pool-bb8")]
     pub use crate::connect_shared_from_pool;
     #[cfg(feature = "static-sql")]

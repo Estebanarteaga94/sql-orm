@@ -110,6 +110,9 @@ impl ReadOperandTypes {
         for p in &query.projection {
             operand(&p.expr, &sources)?;
         }
+        for order in &query.order_by {
+            operand(&order.expr, &sources)?;
+        }
         Ok(())
     }
 

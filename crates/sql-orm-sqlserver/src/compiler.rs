@@ -1,12 +1,10 @@
-use crate::quoting::{
-    quote_column_ref, quote_identifier, quote_table_ref, quote_table_reference, quote_table_source,
-};
+use crate::quoting::{quote_column_ref, quote_identifier, quote_table_ref, quote_table_source};
 use sql_orm_core::{ColumnMetadata, ColumnValue, EntityMetadata, OrmError, SqlValue};
 use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
     BinaryOp, CompiledQuery, CountQuery, DeleteQuery, ExistsQuery, Expr, InsertQuery, Join,
-    JoinType, OrderBy, Pagination, Predicate, Query, SelectProjection, SelectQuery, SortDirection,
-    UnaryOp, UpdateQuery,
+    JoinType, Pagination, Predicate, Query, SelectProjection, SelectQuery, SortDirection, UnaryOp,
+    UpdateQuery,
 };
 use std::collections::BTreeSet;
 
@@ -79,13 +77,8 @@ impl crate::SqlServerCompiler {
         for p in &query.projection {
             scope.expr(&p.expr)?;
         }
-        for o in &query.order_by {
-            scope.table(o.table)?;
-            if distinct && !query.projection.is_empty() && !query.projection.iter().any(|p|
-                matches!(&p.expr, Expr::Column(c) if c.table == o.table && c.column_name == o.column_name)
-            ) {
-                return Err(OrmError::compile(format!("SELECT DISTINCT requires ORDER BY column {}.{} in the projection", o.table.reference_name(), o.column_name)));
-            }
+        for order in &query.order_by {
+            scope.expr(&order.expr)?;
         }
         let mut parameters = ParameterBuilder::default();
         let projection = compile_projection(&query.projection, &mut parameters)?;
@@ -109,7 +102,7 @@ impl crate::SqlServerCompiler {
 
         if !query.order_by.is_empty() {
             sql.push_str(" ORDER BY ");
-            sql.push_str(&compile_order_by(&query.order_by)?);
+            sql.push_str(&compile_order_by(query, distinct, &mut parameters)?);
         }
 
         if let Some(pagination) = query.pagination {
@@ -981,23 +974,61 @@ fn compile_logical(
     Ok(format!("({})", compiled.join(&format!(" {operator} "))))
 }
 
-fn compile_order_by(order_by: &[OrderBy]) -> Result<String, OrmError> {
-    let parts = order_by
-        .iter()
-        .map(|order| {
-            Ok(format!(
-                "{}.{} {}",
-                quote_table_reference(&order.table)?,
-                quote_identifier(order.column_name)?,
-                match order.direction {
-                    SortDirection::Asc => "ASC",
-                    SortDirection::Desc => "DESC",
-                },
-            ))
-        })
-        .collect::<Result<Vec<_>, OrmError>>()?;
-
+fn compile_order_by(
+    query: &SelectQuery,
+    distinct: bool,
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    let mut parts = Vec::with_capacity(query.order_by.len());
+    for order in &query.order_by {
+        if matches!(order.expr, Expr::Value(_)) {
+            return Err(OrmError::compile(
+                "ORDER BY requires a column or computed expression",
+            ));
+        }
+        let expression = if distinct {
+            compile_distinct_order(&order.expr, &query.projection, parameters)?
+        } else {
+            compile_expr(&order.expr, parameters)?
+        };
+        let direction = match order.direction {
+            SortDirection::Asc => "ASC",
+            SortDirection::Desc => "DESC",
+        };
+        parts.push(format!("{expression} {direction}"));
+    }
     Ok(parts.join(", "))
+}
+
+fn compile_distinct_order(
+    expr: &Expr,
+    projection: &[SelectProjection],
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    if let Expr::Column(column) = expr {
+        let selected = projection.is_empty()
+            || projection.iter().any(|item| {
+                matches!(&item.expr, Expr::Column(other)
+                if column.table == other.table && column.column_name == other.column_name)
+            });
+        if selected {
+            return compile_expr(expr, parameters);
+        }
+        return Err(OrmError::compile(format!(
+            "SELECT DISTINCT requires ORDER BY column {}.{} in the projection",
+            column.table.reference_name(),
+            column.column_name
+        )));
+    }
+    // A repeated bound value would receive a different SQL Server parameter.
+    // Refer to the projected expression by its one-based position instead.
+    projection
+        .iter()
+        .position(|item| &item.expr == expr)
+        .map(|index| (index + 1).to_string())
+        .ok_or_else(|| {
+            OrmError::compile("SELECT DISTINCT requires the ORDER BY expression in the projection")
+        })
 }
 
 fn compile_aggregate_order_by(

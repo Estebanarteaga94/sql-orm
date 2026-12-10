@@ -1,4 +1,4 @@
-use crate::expr::{ColumnRef, TableRef};
+use crate::expr::{ColumnRef, Expr, TableRef};
 use sql_orm_core::{Entity, EntityColumn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,5 +35,52 @@ impl OrderBy {
             column_ref.column_name,
             SortDirection::Desc,
         )
+    }
+}
+
+/// Scalar expression and direction of one SELECT ordering criterion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SortExpr {
+    pub expr: Expr,
+    pub direction: SortDirection,
+}
+
+impl From<OrderBy> for SortExpr {
+    fn from(order: OrderBy) -> Self {
+        Self {
+            expr: Expr::Column(ColumnRef::new(
+                order.table,
+                order.column_name,
+                order.column_name,
+            )),
+            direction: order.direction,
+        }
+    }
+}
+
+impl PartialEq<OrderBy> for SortExpr {
+    fn eq(&self, other: &OrderBy) -> bool {
+        self == &Self::from(*other)
+    }
+}
+
+impl PartialEq<SortExpr> for OrderBy {
+    fn eq(&self, other: &SortExpr) -> bool {
+        other == self
+    }
+}
+
+impl Expr {
+    pub fn asc(self) -> SortExpr {
+        SortExpr {
+            expr: self,
+            direction: SortDirection::Asc,
+        }
+    }
+    pub fn desc(self) -> SortExpr {
+        SortExpr {
+            expr: self,
+            direction: SortDirection::Desc,
+        }
     }
 }

@@ -152,10 +152,29 @@ db.users
 
 Ordering is preserved in the AST and then in compiled SQL.
 
-The ordinary `OrderBy` holds a column reference, not an arbitrary `Expr`.
-Ordering by a computed expression such as price times quantity needs QRY-014.
-Repeated `order_by` calls append criteria; use a unique tie-breaker when a
-stable page order is needed.
+A SELECT accepts scalar expressions alongside mapped columns. Each call
+appends one criterion. Import `sql_orm::prelude::*` for the column helpers.
+
+```rust
+let lines = db.lines.query()
+    .order_by(Line::price.times(Line::quantity).desc())
+    .order_by(Line::name.lower().asc())
+    .order_by(Line::id.asc())
+    .paginate(PageRequest::new(2, 20))
+    .all().await?;
+```
+
+Use `.asc()` or `.desc()` on any existing scalar `Expr`. Aliased columns
+work in the same expressions. For a collection page, all columns in the
+ordering expression must belong to the root. With `distinct()`, explicitly
+project a computed sort expression so SQL Server can order by that projected
+item, including when it contains bound parameters.
+
+The public column descriptor `OrderBy` keeps its fields, constructors and
+column shortcuts. Builder calls accept it directly. Code constructing
+`SelectQuery.order_by` as a vector now stores `SortExpr` and can convert an
+existing descriptor with `order.into()`. Each entry exposes `expr` and
+`direction`. Grouped queries continue to use `AggregateOrderBy`.
 
 ## Pagination and Limits
 
@@ -438,8 +457,8 @@ Scalar aggregates and grouped DTO queries are implemented. See
 
 | Builder | Filters and joins | Ordering and pagination | Terminals |
 | --- | --- | --- | --- |
-| `DbSetQuery<E>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first`, `_as` projections, scalar aggregates, existence |
-| `DbSetQueryIncludeOne<E, J>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first` |
+| `DbSetQuery<E>` | Yes | Scalar expression ordering, `take/limit/paginate` | `all`, `first`, `_as` projections, scalar aggregates, existence |
+| `DbSetQueryIncludeOne<E, J>` | Yes | Scalar expression ordering, `take/limit/paginate` | `all`, `first` |
 | `DbSetQueryIncludeMany<E, J>` | Yes | Root ordering, limit, take, paginate | `first/all` |
 | `DbSetQueryIncludes<E>` | Yes | Root ordering, limit, take, paginate | `first/all` |
 | `DbSetGroupedQuery<E>` | Configure row filters and joins before `group_by`; `having` is available afterward | Aggregate ordering and group pagination | `all_as`, `first_as` |

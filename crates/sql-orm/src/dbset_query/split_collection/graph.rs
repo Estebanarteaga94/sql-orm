@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     DbSetQuery, DbSetQueryIncludeOne, IncludeNavigation, PageRequest, TrackingRegistryHandle,
 };
-use sql_orm_query::{Join, OrderBy};
+use sql_orm_query::{Join, SortExpr};
 use sql_orm_tiberius::MssqlRow;
 
 /// Loads independent navigations of a common root using one batched read per path
@@ -199,7 +199,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self.query = self.query.where_missing::<J>(nav, predicate)?;
         Ok(self)
     }
-    pub fn order_by(mut self, order: OrderBy) -> Self {
+    pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
         self.query = self.query.order_by(order);
         self
     }

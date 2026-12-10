@@ -149,21 +149,23 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> super::DbSetQuery<E> {
             .collect();
         let key_expr = metadata_column_expr(root, table, root_pk)?;
         if first || roots.pagination.is_some() {
-            if roots.order_by.iter().any(|order| order.table != table) {
-                return Err(OrmError::compile(
-                    "collection root windows require ordering by root columns",
-                ));
+            for order in &roots.order_by {
+                order.expr.try_for_each_column(&mut |column| {
+                    if column.table == table {
+                        Ok(())
+                    } else {
+                        Err(OrmError::compile(
+                            "collection root windows require ordering by root columns",
+                        ))
+                    }
+                })?;
             }
             if !roots
                 .order_by
                 .iter()
-                .any(|order| order.column_name == root_pk)
+                .any(|order| matches!(&order.expr, Expr::Column(c) if c.column_name == root_pk))
             {
-                roots.order_by.push(sql_orm_query::OrderBy::new(
-                    table,
-                    root_pk,
-                    sql_orm_query::SortDirection::Asc,
-                ));
+                roots.order_by.push(key_expr.clone().asc());
             }
             // Restrict the root set by membership, so extra matching join rows
             // cannot consume slots in TOP or OFFSET/FETCH.
@@ -529,6 +531,32 @@ mod tests {
             .prepare(false)
             .unwrap();
         assert_eq!(before_include.roots, page.roots);
+    }
+
+    #[test]
+    fn qry014_root_window_validates_nested_sources_and_appends_primary_key() {
+        let set = DbSet::<Invoice>::disconnected();
+        let loader = || {
+            set.query()
+                .include_many::<Line>("lines")
+                .unwrap()
+                .into_graph()
+                .unwrap()
+        };
+        let plan = loader()
+            .order_by(Invoice::priority.times(Invoice::id).desc())
+            .prepare(true)
+            .unwrap();
+        assert!(plan.roots.sql.ends_with("ORDER BY ([dbo].[invoices].[priority] * [dbo].[invoices].[id]) DESC, [dbo].[invoices].[id] ASC"));
+        assert!(
+            loader()
+                .order_by(Invoice::priority.times(Line::id).desc())
+                .prepare(true)
+                .err()
+                .unwrap()
+                .message()
+                .contains("ordering by root columns")
+        );
     }
 
     #[test]

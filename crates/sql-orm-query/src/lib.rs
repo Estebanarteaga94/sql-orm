@@ -20,7 +20,7 @@ pub use delete::DeleteQuery;
 pub use expr::{BinaryOp, ColumnRef, Expr, SqlFunction, TableRef, UnaryOp};
 pub use insert::InsertQuery;
 pub use join::{Join, JoinType};
-pub use order::{OrderBy, SortDirection};
+pub use order::{OrderBy, SortDirection, SortExpr};
 pub use pagination::Pagination;
 pub use predicate::{Predicate, Subquery};
 pub use select::{CountQuery, ExistsQuery, SelectProjection, SelectQuery};

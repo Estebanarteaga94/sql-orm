@@ -171,6 +171,25 @@ pub enum Expr {
 }
 
 impl Expr {
+    /// Visits the columns of a scalar expression, stopping at the first error.
+    pub fn try_for_each_column<T>(
+        &self,
+        visit: &mut impl FnMut(&ColumnRef) -> Result<(), T>,
+    ) -> Result<(), T> {
+        match self {
+            Self::Column(column) => visit(column),
+            Self::Value(_) => Ok(()),
+            Self::Unary { expr, .. } => expr.try_for_each_column(visit),
+            Self::Binary { left, right, .. } => {
+                left.try_for_each_column(visit)?;
+                right.try_for_each_column(visit)
+            }
+            Self::Function { args, .. } | Self::UnsafeFunction { args, .. } => args
+                .iter()
+                .try_for_each(|arg| arg.try_for_each_column(visit)),
+        }
+    }
+
     pub fn column<E: Entity>(column: EntityColumn<E>) -> Self {
         Self::Column(column.into())
     }

@@ -322,6 +322,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
 
         qry012_check_collection_root_windows(&db).await?;
         qry013_check_independent_paths(&db).await?;
+        qry014_check_expression_order(&db).await?;
         Ok(())
     }
     .await;
@@ -915,5 +916,73 @@ async fn qry013_check_independent_paths(db: &RuntimeNavigationDb) -> Result<(), 
     assert_eq!(users[1].id, 4);
     assert!(users[1].profile.as_ref().is_none());
     assert!(users[1].posts.as_slice().is_empty() && users[1].payments.as_slice().is_empty());
+    Ok(())
+}
+
+#[test]
+fn qry014_compiles_order_expressions_in_scope_and_parameter_order() {
+    use sql_orm::query::{Pagination, SelectProjection, SelectQuery};
+    use sql_orm::sqlserver::ReadOperandTypes;
+    let types = ReadOperandTypes::for_entity::<RuntimePost>();
+    let weighted = RuntimePost::id
+        .times(RuntimePost::user_id)
+        .times(SqlValue::I64(2));
+    let query = SelectQuery::from_entity::<RuntimePost>()
+        .filter(RuntimePost::id.lt(100_i64))
+        .order_by(weighted.clone().desc())
+        .order_by(RuntimePost::title.lower().asc())
+        .order_by(RuntimePost::id.asc())
+        .paginate(Pagination::new(1, 2));
+    let compiled = types.compile_select(&query).unwrap();
+    assert!(compiled.sql.ends_with("ORDER BY (([dbo].[sql_orm_nav_posts].[id] * [dbo].[sql_orm_nav_posts].[user_id]) * @P2) DESC, LOWER([dbo].[sql_orm_nav_posts].[title]) ASC, [dbo].[sql_orm_nav_posts].[id] ASC OFFSET @P3 ROWS FETCH NEXT @P4 ROWS ONLY"));
+    assert_eq!(
+        compiled.params,
+        [
+            SqlValue::I64(100),
+            SqlValue::I64(2),
+            SqlValue::I64(1),
+            SqlValue::I64(2)
+        ]
+    );
+
+    let distinct = SelectQuery::from_entity::<RuntimePost>()
+        .select([SelectProjection::expr_as(weighted.clone(), "score")])
+        .order_by(weighted.desc());
+    let compiled = types.compile_distinct_select(&distinct).unwrap();
+    assert!(compiled.sql.ends_with("ORDER BY 1 DESC"));
+    assert_eq!(compiled.params, [SqlValue::I64(2)]);
+    assert!(
+        types
+            .compile_distinct_select(&distinct.order_by(RuntimePost::title.lower().asc()))
+            .is_err()
+    );
+    let query = SelectQuery::from_entity::<RuntimePost>();
+    assert!(
+        types
+            .compile_select(&query.clone().order_by(RuntimePost::id.lower().asc()))
+            .is_err()
+    );
+    assert!(
+        types
+            .compile_select(&query.order_by(RuntimeUser::name.lower().desc()))
+            .unwrap_err()
+            .message()
+            .contains("outside the query scope")
+    );
+}
+
+async fn qry014_check_expression_order(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
+    db.raw_exec(format!("INSERT INTO {POSTS_TABLE} (id,user_id,title) VALUES (6,1,'ALPHA'),(3,2,'alpha'),(4,2,'Zoo'),(2,3,'zeta'),(1,1,'Beta')")).execute().await?;
+    let rows = db
+        .posts
+        .query()
+        .filter(RuntimePost::id.lt(100_i64))
+        .order_by(RuntimePost::id.times(RuntimePost::user_id).desc())
+        .order_by(RuntimePost::title.lower().asc())
+        .order_by(RuntimePost::id.asc())
+        .paginate(PageRequest::new(2, 2))
+        .all()
+        .await?;
+    assert_eq!(rows.iter().map(|p| p.id).collect::<Vec<_>>(), [6, 2]);
     Ok(())
 }

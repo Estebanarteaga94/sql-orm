@@ -58,18 +58,7 @@ impl ReadScope {
     }
 
     pub(crate) fn expr(&self, expr: &Expr) -> Result<(), OrmError> {
-        match expr {
-            Expr::Column(col) => self.table(col.table),
-            Expr::Value(_) => Ok(()),
-            Expr::Unary { expr, .. } => self.expr(expr),
-            Expr::Binary { left, right, .. } => {
-                self.expr(left)?;
-                self.expr(right)
-            }
-            Expr::Function { args, .. } | Expr::UnsafeFunction { args, .. } => {
-                args.iter().try_for_each(|e| self.expr(e))
-            }
-        }
+        expr.try_for_each_column(&mut |column| self.table(column.table))
     }
 
     pub(crate) fn predicate(&self, p: &Predicate) -> Result<(), OrmError> {

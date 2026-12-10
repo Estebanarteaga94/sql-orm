@@ -17,8 +17,8 @@ use sql_orm_core::{
 };
 use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
-    ColumnRef, ExistsQuery, Expr, Join, JoinType, OrderBy, Pagination, Predicate, SelectProjection,
-    SelectQuery, TableRef,
+    ColumnRef, ExistsQuery, Expr, Join, JoinType, Pagination, Predicate, SelectProjection,
+    SelectQuery, SortExpr, TableRef,
 };
 use sql_orm_sqlserver::{ReadOperandTypes, SqlServerCompiler};
 use std::collections::BTreeSet;
@@ -365,7 +365,7 @@ impl<E: Entity> DbSetQuery<E> {
     }
 
     /// Adds an ordering expression.
-    pub fn order_by(mut self, order: OrderBy) -> Self {
+    pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
         self.select_query = self.select_query.order_by(order);
         self
     }
@@ -1089,7 +1089,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
     }
 
     /// Adds an ordering expression after configuring the include.
-    pub fn order_by(mut self, order: OrderBy) -> Self {
+    pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
         self.query = self.query.order_by(order);
         self
     }
@@ -1251,7 +1251,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
     }
 
     /// Adds an ordering expression after configuring the collection include.
-    pub fn order_by(mut self, order: OrderBy) -> Self {
+    pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
         self.query = self.query.order_by(order);
         self
     }
