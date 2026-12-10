@@ -363,7 +363,7 @@ impl<E: Entity> DbSetQuery<E> {
     where
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
-        let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
+        let compiled = SqlServerCompiler::compile_select_first(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -387,7 +387,7 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
         T: FromRow + Send,
     {
-        let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
+        let compiled = SqlServerCompiler::compile_select_first(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -827,7 +827,7 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     where
         T: FromRow + Send,
     {
-        let compiled = SqlServerCompiler::compile_aggregate(&self.aggregate_query)?;
+        let compiled = SqlServerCompiler::compile_aggregate_first(&self.aggregate_query)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -987,7 +987,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         let navigation = self.navigation;
         let alias = self.alias;
         let tracking_registry = self.query.tracking_registry.clone();
-        let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
+        let compiled = SqlServerCompiler::compile_select_first(&self.effective_select_query()?)?;
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection

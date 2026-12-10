@@ -44,6 +44,15 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_select(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, false)
+    }
+
+    /// Compiles the first result row, preserving any existing page offset.
+    pub fn compile_select_first(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, true)
+    }
+
+    fn compile_select_rows(query: &SelectQuery, first: bool) -> Result<CompiledQuery, OrmError> {
         let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
         if let Some(p) = &query.predicate {
             scope.predicate(p)?;
@@ -56,8 +65,13 @@ impl crate::SqlServerCompiler {
         }
         let mut parameters = ParameterBuilder::default();
         let projection = compile_projection(&query.projection, &mut parameters)?;
+        let top = if first && query.pagination.is_none() {
+            "TOP (1) "
+        } else {
+            ""
+        };
         let mut sql = format!(
-            "SELECT {projection} FROM {}",
+            "SELECT {top}{projection} FROM {}",
             quote_table_source(&query.from)?
         );
         sql.push_str(&compile_joins(&query.joins, &mut parameters)?);
@@ -81,7 +95,7 @@ impl crate::SqlServerCompiler {
             }
 
             sql.push(' ');
-            sql.push_str(&compile_pagination(pagination, &mut parameters)?);
+            sql.push_str(&compile_pagination(pagination, first, &mut parameters)?);
         }
 
         Ok(parameters.finish_read_only(sql))
@@ -200,6 +214,18 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_aggregate(query: &AggregateQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_aggregate_rows(query, false)
+    }
+
+    /// Compiles the first result row, preserving any existing page offset.
+    pub fn compile_aggregate_first(query: &AggregateQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_aggregate_rows(query, true)
+    }
+
+    fn compile_aggregate_rows(
+        query: &AggregateQuery,
+        first: bool,
+    ) -> Result<CompiledQuery, OrmError> {
         validate_aggregate_query(query)?;
 
         let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
@@ -221,8 +247,13 @@ impl crate::SqlServerCompiler {
         let mut parameters = ParameterBuilder::default();
         let projection =
             compile_aggregate_projection(&query.projection, &query.group_by, &mut parameters)?;
+        let top = if first && query.pagination.is_none() {
+            "TOP (1) "
+        } else {
+            ""
+        };
         let mut sql = format!(
-            "SELECT {projection} FROM {}",
+            "SELECT {top}{projection} FROM {}",
             quote_table_source(&query.from)?
         );
         sql.push_str(&compile_joins(&query.joins, &mut parameters)?);
@@ -261,7 +292,7 @@ impl crate::SqlServerCompiler {
             }
 
             sql.push(' ');
-            sql.push_str(&compile_pagination(pagination, &mut parameters)?);
+            sql.push_str(&compile_pagination(pagination, first, &mut parameters)?);
         }
 
         Ok(parameters.finish_read_only(sql))
@@ -903,11 +934,12 @@ fn compile_aggregate_order_by(
 
 fn compile_pagination(
     pagination: Pagination,
+    first: bool,
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
     let (offset, limit) = pagination.checked_bounds()?;
     let offset = parameters.push(SqlValue::I64(offset));
-    let limit = parameters.push(SqlValue::I64(limit));
+    let limit = parameters.push(SqlValue::I64(if first { 1 } else { limit }));
 
     Ok(format!("OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"))
 }

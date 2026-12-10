@@ -116,10 +116,9 @@ again replaces the previous pagination value.
 ## First Row
 
 `first()` returns `Result<Option<E>, OrmError>` and `first_as::<T>()` returns
-`Result<Option<T>, OrmError>`. Currently these operations do not add a SQL
-limit: the adapter selects the first result row from the compiled query.
-QRY-005 tracks limiting work in SQL. For a plain query today, an explicit
-`order_by(...).take(1).first().await` sends a bounded query.
+`Result<Option<T>, OrmError>`. The local development compiler emits `TOP (1)` for a
+query without pagination. On a valid ordered page it preserves the offset and
+fetches at most one row. Supply an explicit order when the chosen row matters.
 
 `include_many(...)` has no `first()` terminal. Calling `all().await?` and then
 `into_iter().next()` chooses one already materialized root; it does not limit

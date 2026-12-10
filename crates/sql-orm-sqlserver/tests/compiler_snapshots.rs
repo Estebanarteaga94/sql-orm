@@ -587,3 +587,53 @@ fn qry004_join_predicate_can_only_see_declared_sources() {
     let error = SqlServerCompiler::compile_select(&forward).unwrap_err();
     assert!(error.message().contains("reference b"));
 }
+
+#[test]
+fn qry005_first_limits_entity_and_projected_rows_preserving_offset() {
+    let query = SelectQuery::from_entity::<Customer>()
+        .select([Expr::from(Customer::id)])
+        .filter(Predicate::eq(
+            Expr::from(Customer::active),
+            Expr::value(SqlValue::Bool(true)),
+        ));
+    let unordered = SqlServerCompiler::compile_select_first(&query).unwrap();
+    assert!(unordered.sql.starts_with("SELECT TOP (1) "));
+    assert!(!unordered.sql.contains("ORDER BY"));
+    let ordered = query.order_by(OrderBy::asc(Customer::id));
+    let single = SqlServerCompiler::compile_select_first(&ordered).unwrap();
+    assert!(single.sql.contains("ORDER BY"));
+    let page = ordered.clone().paginate(Pagination::page(3, 10));
+    let first = SqlServerCompiler::compile_select_first(&page).unwrap();
+    let all = SqlServerCompiler::compile_select(&page).unwrap();
+    assert_eq!(first.sql, all.sql);
+    assert_eq!(
+        first.params,
+        [SqlValue::Bool(true), SqlValue::I64(20), SqlValue::I64(1)]
+    );
+    assert_eq!(all.params.last(), Some(&SqlValue::I64(10)));
+    for limit in [0, u64::MAX] {
+        assert!(
+            SqlServerCompiler::compile_select_first(
+                &ordered.clone().paginate(Pagination::new(0, limit))
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn qry005_first_limits_groups_after_grouping() {
+    let groups = AggregateQuery::from_entity::<Order>()
+        .group_by([Expr::from(Order::customer_id)])
+        .project([AggregateProjection::count_as("orders")])
+        .order_by(AggregateOrderBy::desc(AggregateExpr::count_all()));
+    let first = SqlServerCompiler::compile_aggregate_first(&groups).unwrap();
+    assert!(first.sql.starts_with("SELECT TOP (1) COUNT(*)"));
+    assert!(first.sql.contains("GROUP BY"));
+    assert!(first.sql.contains("ORDER BY COUNT(*) DESC"));
+    let paged =
+        SqlServerCompiler::compile_aggregate_first(&groups.paginate(Pagination::page(2, 5)))
+            .unwrap();
+    assert!(!paged.sql.contains("TOP"));
+    assert_eq!(paged.params, [SqlValue::I64(5), SqlValue::I64(1)]);
+}

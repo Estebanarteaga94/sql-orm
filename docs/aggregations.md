@@ -297,8 +297,7 @@ capabilities.
 `group_by` preserves sources, joins and effective filters but resets previous
 projection, ordering and pagination. Configure group ordering/pagination
 afterward. The grouped builder currently has no `filter` or join methods;
-configure them before grouping (QRY-015). `first_as` does not add a SQL limit
-yet (QRY-005). Multiple scalar aggregates without grouping have an AST form,
+configure them before grouping (QRY-015). The local grouped `first_as` limits the result to one group in SQL, preserving any page offset. Multiple scalar aggregates without grouping have an AST form,
 but no equivalent high-level projection builder (QRY-016).
 
 ## SQL Server Compilation Expectations

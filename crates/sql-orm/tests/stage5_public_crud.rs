@@ -81,6 +81,50 @@ struct CombinedTrackedCrudDb {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn qry005_first_returns_none_or_the_first_row_of_the_requested_page() -> Result<(), OrmError>
+{
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = public_crud_fixture_lock().await;
+    reset_test_table(&connection).await?;
+    let result = async {
+        let db = PublicCrudDb::connect(&connection).await?;
+        assert!(db.users.query().first().await?.is_none());
+        for name in ["a", "b", "c"] {
+            db.users
+                .insert(NewPublicCrudUser {
+                    name: name.into(),
+                    active: true,
+                })
+                .await?;
+        }
+        let ordered = db.users.query().order_by(PublicCrudUser::name.asc());
+        assert_eq!(ordered.clone().first().await?.unwrap().name, "a");
+        assert_eq!(
+            ordered
+                .clone()
+                .paginate(PageRequest::new(2, 2))
+                .first()
+                .await?
+                .unwrap()
+                .name,
+            "c"
+        );
+        assert!(
+            ordered
+                .paginate(PageRequest::new(3, 2))
+                .first()
+                .await?
+                .is_none()
+        );
+        Ok(())
+    }
+    .await;
+    cleanup_test_table(&connection, keep_test_tables()).await?;
+    result
+}
+
+#[tokio::test]
 async fn public_dbset_crud_api_roundtrips_against_real_sql_server() -> Result<(), OrmError> {
     let Some(connection_string) = test_connection_string() else {
         eprintln!("skipping public CRUD integration test because {TEST_CONNECTION_ENV} is not set");

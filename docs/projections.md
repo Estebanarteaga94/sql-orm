@@ -18,8 +18,7 @@ This is currently a caller obligation: `select` returns the same builder and
 does not prevent `.select(E::id).all()` from compiling. Missing required
 fields fail during row mapping and missing optional fields can become `None`.
 QRY-006 in [the backlog](query-construction-tasks.md)
-adds validation before execution. `first_as` currently selects the first
-driver result without adding a SQL limit (QRY-005).
+adds validation before execution. In the local development version, `first_as` limits the projection to one row in SQL.
 
 ## Basic Example
 
