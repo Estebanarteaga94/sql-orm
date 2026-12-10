@@ -14,11 +14,14 @@ The projection surface is available on `DbSetQuery<E>`:
 
 `all()` and `first()` still mean “materialize the full entity `E`”. Partial selections must use the `_as` methods.
 
-This is currently a caller obligation: `select` returns the same builder and
-does not prevent `.select(E::id).all()` from compiling. Missing required
-fields fail during row mapping and missing optional fields can become `None`.
-QRY-006 in [the backlog](query-construction-tasks.md)
-adds validation before execution. In the local development version, `first_as` limits the projection to one row in SQL.
+An explicit entity projection must include every persisted column of the root
+table under its mapped SQL name, including nullable columns. For example,
+`users.query().select(User::id).first().await` returns a query compilation
+error before acquiring a connection if the entity also maps `email`.
+Use `first_as::<UserId>()` with an `id`-only DTO for this query. A computed
+expression or joined column aliased as `email` cannot supply the root's
+`email`. A complete selection can reorder the columns. The local development
+version limits `first_as` to one row in SQL.
 
 ## Basic Example
 
@@ -184,9 +187,10 @@ Use `select(...).all_as::<T>()` for flat SQL DTOs. Use `include(...)` /
 build an explicit join and projection with aliases instead of expecting
 navigation wrappers to be populated.
 
-The reverse chain is currently accepted: `select(...).include(...)` replaces
-the earlier projection with the include's entity columns. Use one loading
-path consistently until the QRY-006 guard is implemented.
+Both include builders accept a preceding selection of exactly the mapped root
+columns. They check it when the include is added, then expand it with the
+related entity columns. A partial selection or an extra projected value
+returns an error at the include call.
 
 ## FromRow Derive Limits
 
@@ -205,7 +209,7 @@ Manual `impl FromRow` is still available for DTOs that need custom decoding logi
 - Automatic table aliases.
 - Navigation-property projection.
 - Automatic query projection generation from DTO definitions.
-- A separate Rust builder type that enforces partial-result materialization.
+- A future projected-query type could expose only DTO terminals after partial selections. Introducing it requires a migration plan for callers that currently obtain `DbSetQuery<E>` from `select`.
 - Ordering ordinary queries by arbitrary computed expressions (QRY-014).
 
 Self-joins are supported with explicit table aliases. Scalar and grouped

@@ -1839,6 +1839,91 @@ mod tests {
         version: Vec<u8>,
     }
 
+    #[tokio::test]
+    async fn qry006_entity_terminals_require_original_columns_including_nullable_fields() {
+        let users = DbSet::<DerivedUser>::disconnected();
+        let required = || {
+            [
+                DerivedUser::id,
+                DerivedUser::email,
+                DerivedUser::created_by,
+                DerivedUser::version,
+            ]
+        };
+        let error = users.query().select(required()).all().await.unwrap_err();
+        assert_eq!(error.kind(), super::core::OrmErrorKind::Compile);
+        assert!(error.message().contains("display_name"));
+
+        let error = users
+            .query()
+            .select(DerivedUser::id)
+            .first()
+            .await
+            .unwrap_err();
+        assert!(error.message().contains("email"));
+        assert!(error.message().contains("all_as or first_as"));
+
+        for replacement in [
+            SelectProjection::expr_as(Expr::from(DerivedUser::display_name), "nickname"),
+            SelectProjection::expr_as(Expr::from(DerivedUser::email), "display_name"),
+            SelectProjection::expr_as(Expr::Value(SqlValue::Null), "display_name"),
+        ] {
+            let mut columns = required().into_select_projections();
+            columns.push(replacement);
+            let error = users.query().select(columns).first().await.unwrap_err();
+            assert!(
+                error
+                    .message()
+                    .contains("requires root column `display_name`")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn qry006_complete_entity_and_partial_dto_reach_the_connection() {
+        #[derive(Debug, super::macros::FromRow)]
+        struct IdOnly {
+            #[allow(dead_code)]
+            id: i64,
+        }
+
+        let users = DbSet::<DerivedUser>::disconnected();
+        let complete = (
+            DerivedUser::version,
+            DerivedUser::created_by,
+            DerivedUser::email,
+            DerivedUser::display_name,
+            DerivedUser::id,
+        );
+        for error in [
+            users
+                .query()
+                .select(complete.clone())
+                .all()
+                .await
+                .unwrap_err(),
+            users.query().select(complete).first().await.unwrap_err(),
+            users
+                .query()
+                .select(DerivedUser::id)
+                .all_as::<IdOnly>()
+                .await
+                .unwrap_err(),
+            users
+                .query()
+                .select(DerivedUser::id)
+                .first_as::<IdOnly>()
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(
+                error
+                    .message()
+                    .contains("requires an initialized shared connection")
+            );
+        }
+    }
+
     #[allow(dead_code)]
     #[derive(Entity, Debug, Clone)]
     struct AuditEntry {

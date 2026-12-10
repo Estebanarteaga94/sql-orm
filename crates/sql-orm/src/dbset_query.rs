@@ -1,7 +1,9 @@
 use crate::context::{ActiveTenant, SharedConnection};
 use crate::page_request::PageRequest;
 use crate::query_alias::AliasedEntityColumn;
-use crate::query_projection::SelectProjections;
+use crate::query_projection::{
+    SelectProjections, validate_entity_projection, validate_include_projection,
+};
 use crate::{
     IncludeCollection, IncludeNavigation, SoftDeleteEntity, TenantScopedEntity,
     TrackingRegistryHandle,
@@ -196,6 +198,7 @@ impl<E: Entity> DbSetQuery<E> {
             )));
         }
 
+        validate_include_projection::<E>(&self.select_query)?;
         Ok(DbSetQueryIncludeOne {
             query: self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))?,
             navigation,
@@ -239,6 +242,7 @@ impl<E: Entity> DbSetQuery<E> {
             )));
         }
 
+        validate_include_projection::<E>(&self.select_query)?;
         Ok(DbSetQueryIncludeMany {
             query: self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))?,
             navigation,
@@ -352,6 +356,7 @@ impl<E: Entity> DbSetQuery<E> {
     where
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
+        validate_entity_projection::<E>(&self.select_query)?;
         let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
@@ -363,6 +368,7 @@ impl<E: Entity> DbSetQuery<E> {
     where
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
+        validate_entity_projection::<E>(&self.select_query)?;
         let compiled = SqlServerCompiler::compile_select_first(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
@@ -2760,6 +2766,42 @@ mod tests {
             error
                 .message()
                 .contains("targets `sales.navigation_targets`")
+        );
+    }
+
+    #[test]
+    fn qry006_includes_validate_the_selection_before_expanding_it() {
+        let children = DbSet::<NavigationTarget>::disconnected();
+        let error = children
+            .query()
+            .select(NavigationTarget::id)
+            .include::<NavigationRoot>("owner")
+            .err()
+            .expect("partial root");
+        assert!(error.message().contains("owner_id"));
+        let complete = children
+            .query()
+            .select((NavigationTarget::owner_id, NavigationTarget::id))
+            .include::<NavigationRoot>("owner")
+            .unwrap();
+        assert_eq!(complete.select_query().unwrap().projection.len(), 3);
+
+        let parents = DbSet::<NavigationRoot>::disconnected();
+        const ROOT_ID: EntityColumn<NavigationRoot> = EntityColumn::new("id", "id");
+        let extra = SelectProjection::expr_as(Expr::from(ROOT_ID), "second_id");
+        let error = parents
+            .query()
+            .select((ROOT_ID, extra))
+            .include_many::<NavigationTarget>("orders")
+            .err()
+            .expect("extra projection");
+        assert!(error.message().contains("discard extra projected columns"));
+        assert!(
+            parents
+                .query()
+                .select(ROOT_ID)
+                .include_many::<NavigationTarget>("orders")
+                .is_ok()
         );
     }
 

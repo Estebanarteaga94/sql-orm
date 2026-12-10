@@ -310,12 +310,12 @@ The public API supports two separate materialization paths:
 - `all()` and `first()` materialize full entities.
 - `select(...).all_as::<T>()` and `select(...).first_as::<T>()` materialize DTOs with `FromRow`.
 
-This distinction is not enforced by separate Rust builder types: `select`
-returns the same `DbSetQuery<E>`, so a partial selection followed by `all()`
-still compiles. Required missing fields fail during mapping; optional missing
-fields may become `None`. Use the `_as` path for partial results. An include
-configured after a selection currently replaces that selection with graph
-columns. QRY-006 adds validation against incompatible combinations.
+After an explicit `select`, the entity terminals check that every mapped
+column, including nullable columns, comes from the root table under its SQL
+column name. Columns may appear in any order. A missing, renamed or substituted
+column produces a query compilation error before a connection is acquired.
+Use the DTO terminals for these shapes. An include accepts an explicit
+selection of exactly the root columns before adding its navigation columns.
 
 Includes and DTO projections are mutually separate routes. Use `include(...)`
 or `include_many(...)` when the result must be an entity graph with
