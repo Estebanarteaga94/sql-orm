@@ -1235,6 +1235,7 @@ dependencies = [
  "bb8",
  "chrono",
  "futures-io",
+ "futures-util",
  "rust_decimal",
  "sql-orm-core",
  "sql-orm-query",

@@ -7,6 +7,7 @@ use crate::telemetry::{QueryTrace, classify_sql, trace_query};
 use crate::transaction::MssqlTransaction;
 use async_trait::async_trait;
 use futures_io::{AsyncRead, AsyncWrite};
+use futures_util::{TryStream, TryStreamExt};
 use sql_orm_core::{FromRow, OrmError};
 use sql_orm_query::{CompiledQuery, QueryExecution};
 use std::time::Duration;
@@ -236,6 +237,21 @@ where
     where
         F: FnMut(MssqlRow<'_>) -> Result<T, OrmError> + Send,
     {
+        self.fetch_all_with_row_limit(query, None, map).await
+    }
+
+    /// Reads the first result set, rejecting a row beyond the limit before mapping.
+    /// On overflow the stream is dropped. Tiberius drains outstanding packets
+    /// before sending the next request on this client.
+    pub async fn fetch_all_with_row_limit<T, F>(
+        &mut self,
+        query: CompiledQuery,
+        limit: Option<usize>,
+        map: F,
+    ) -> Result<Vec<T>, OrmError>
+    where
+        F: FnMut(MssqlRow<'_>) -> Result<T, OrmError> + Send,
+    {
         let tracing_options = self.tracing_options();
         let slow_query_options = self.slow_query_options();
         let retry_options = self.retry_options();
@@ -252,6 +268,7 @@ where
                     server_addr: &server_addr,
                     timeout: query_timeout,
                 },
+                limit,
                 map,
             )
             .await
@@ -498,6 +515,7 @@ async fn fetch_all_compiled_with<S, T, F>(
     client: &mut Client<S>,
     query: CompiledQuery,
     options: QueryExecutionOptions<'_>,
+    limit: Option<usize>,
     mut map: F,
 ) -> Result<Vec<T>, OrmError>
 where
@@ -518,15 +536,20 @@ where
         );
 
         match trace_query(options.tracing, options.slow_query, trace, async {
-            prepared
-                .query_driver(client)
-                .await?
-                .into_first_result()
-                .await
+            let stream = prepared.query_driver(client).await?;
+            match limit {
+                Some(max_rows) => {
+                    let rows = stream
+                        .into_row_stream()
+                        .try_filter(|row| std::future::ready(row.result_index() == 0));
+                    collect_bounded(rows, max_rows).await
+                }
+                None => stream.into_first_result().await.map(Ok),
+            }
         })
         .await
         {
-            Ok(rows) => break rows,
+            Ok(rows) => break rows?,
             Err(error)
                 if retryable_query
                     && attempt < options.retry.max_retries
@@ -558,6 +581,26 @@ where
     };
 
     rows.iter().map(|row| map(MssqlRow::new(row))).collect()
+}
+
+// Keep each attempt's buffer private until the driver finishes successfully.
+async fn collect_bounded<S>(
+    mut rows: S,
+    limit: usize,
+) -> Result<Result<Vec<S::Ok>, OrmError>, S::Error>
+where
+    S: TryStream + Unpin,
+{
+    let mut accepted = Vec::new();
+    while let Some(row) = rows.try_next().await? {
+        if accepted.len() == limit {
+            return Ok(Err(OrmError::compile(format!(
+                "query exceeded the configured limit of {limit} rows"
+            ))));
+        }
+        accepted.push(row);
+    }
+    Ok(Ok(accepted))
 }
 
 fn is_retryable_read_query(query: &CompiledQuery, retry_options: MssqlRetryOptions) -> bool {
@@ -593,6 +636,30 @@ mod tests {
     impl FromRow for TestRowModel {
         fn from_row<R: Row>(_row: &R) -> Result<Self, OrmError> {
             Ok(Self)
+        }
+    }
+
+    #[tokio::test]
+    async fn val002_bounded_reader_stops_on_the_first_excess_row() {
+        for (available, limit, observed, succeeds) in [
+            (0, 0, 0, true),
+            (1, 0, 1, false),
+            (2, 2, 2, true),
+            (3, 2, 3, false),
+            (100, 2, 3, false),
+        ] {
+            let mut reads = 0;
+            let stream = futures_util::stream::iter((0..available).map(|n| {
+                reads += 1;
+                Ok::<_, ()>(n)
+            }));
+            let result = super::collect_bounded(stream, limit).await.unwrap();
+            assert_eq!(reads, observed);
+            if succeeds {
+                assert_eq!(result.unwrap(), (0..available).collect::<Vec<_>>());
+            } else {
+                assert!(result.unwrap_err().message().contains("configured limit"));
+            }
         }
     }
 

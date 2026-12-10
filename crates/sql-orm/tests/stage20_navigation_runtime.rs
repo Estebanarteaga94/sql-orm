@@ -163,6 +163,16 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         assert_eq!(post_user.id, 1);
         assert_eq!(post_user.name, "Ana");
 
+        let overflow = db
+            .users
+            .query()
+            .include_many::<RuntimePost>("posts")?
+            .max_joined_rows(2)
+            .all()
+            .await
+            .unwrap_err();
+        assert!(overflow.message().contains("configured limit of 2"));
+
         let users_with_posts = db
             .users
             .query()
@@ -188,6 +198,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
             .users
             .query()
             .include_many_as::<RuntimePost>("posts", "posts")?
+            .max_joined_rows(3)
             .order_by(RuntimeUser::id.asc())
             .all()
             .await?;

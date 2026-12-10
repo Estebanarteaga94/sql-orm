@@ -291,7 +291,10 @@ The current collection include implementation:
 Pagination is rejected for this join-based path because SQL Server pagination
 over joined rows does not produce stable pages of root entities.
 
-The default safety limit is 10,000 joined rows before grouping. Use:
+The default limit is 10,000 joined rows. The reader buffers up to the limit.
+If another row arrives, it drops the stream and returns an error before mapping
+entities or attaching collections. Tiberius drains pending response packets
+before issuing the next request on that connection. Options include:
 
 - `max_joined_rows(n)` to set a known bound.
 - `unbounded_join()` to explicitly accept an unbounded joined result.

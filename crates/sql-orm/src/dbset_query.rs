@@ -1143,12 +1143,11 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         let rows = connection
-            .fetch_all_with(compiled, move |row| {
+            .fetch_all_with_row_limit(compiled, self.join_row_limit, move |row| {
                 materialize_include_many_row::<E, J>(&row, alias)
             })
             .await?;
 
-        enforce_include_many_join_row_limit(rows.len(), self.join_row_limit)?;
         group_include_many_rows::<E, J>(rows, navigation, tracking_registry.as_ref())
     }
 
@@ -1516,23 +1515,6 @@ where
     registry.current_snapshot_for_key::<J>(key).unwrap_or(value)
 }
 
-fn enforce_include_many_join_row_limit(
-    row_count: usize,
-    limit: Option<usize>,
-) -> Result<(), OrmError> {
-    let Some(limit) = limit else {
-        return Ok(());
-    };
-
-    if row_count > limit {
-        return Err(OrmError::compile(format!(
-            "include_many join produced {row_count} rows, exceeding the configured limit of {limit}; use max_joined_rows(...), unbounded_join(), or wait for split-query collection loading"
-        )));
-    }
-
-    Ok(())
-}
-
 struct PrefixedRow<'a, R: Row + ?Sized> {
     row: &'a R,
     prefix: String,
@@ -1670,8 +1652,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        DbSetQuery, enforce_include_many_join_row_limit, identity_mapped_navigation_value,
-        tenant_value_matches_column_type, validate_aggregate_projection_aliases,
+        DbSetQuery, identity_mapped_navigation_value, tenant_value_matches_column_type,
+        validate_aggregate_projection_aliases,
     };
     use crate::context::{ActiveTenant, DbSet};
     use crate::page_request::PageRequest;
@@ -3134,19 +3116,6 @@ mod tests {
                 .message()
                 .contains("split-query loading is not implemented yet")
         );
-    }
-
-    #[test]
-    fn include_many_join_row_limit_reports_clear_error() {
-        let error = enforce_include_many_join_row_limit(11, Some(10)).unwrap_err();
-
-        assert!(error.message().contains("produced 11 rows"));
-        assert!(error.message().contains("configured limit of 10"));
-    }
-
-    #[test]
-    fn include_many_join_row_limit_allows_explicit_unbounded_join() {
-        enforce_include_many_join_row_limit(usize::MAX, None).unwrap();
     }
 
     #[test]
