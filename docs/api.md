@@ -189,7 +189,7 @@ Relevant limits:
 - Registry-owned snapshots are also used when `save_changes()` accepts no-op
   modifications or synchronizes persisted rows, so those paths do not require
   the original wrapper to remain alive.
-- Navigation wrapper mutations are graph update commands only for the validated
+- On the development branch after rc.2, navigation wrapper mutations are graph update commands only for the validated
   simple-FK tracking slice: dependent insert, FK move and optional removal as
   `SET NULL`. Required removals without explicit dependent delete, conflicting
   assignments, direct many-to-many and composite relationship shapes are
@@ -203,6 +203,20 @@ Relevant limits:
 The current inventory of deferred and blocked public surfaces is tracked in
 [Stability audit](stability-audit.md). The criteria used to stabilize tracking are tracked in
 [Tracking stability criteria](tracking-stability.md).
+
+## When writes occur
+
+| Application operation | SQL and tracking effect |
+| --- | --- |
+| `db.users.update(id, changes).await?` | Executes the update during this call. Inside `db.transaction(...)`, the outer commit or rollback determines whether the change persists. |
+| `db.users.find_tracked(id).await?`, then change the user's name and call `db.save_changes().await?` | Loading reads and registers the user. Editing changes the in-memory snapshot. Saving writes an effective change and reuses the active transaction, or opens its own. This explicit single-key contract is stable since rc.1. |
+| `db.users.query().include_many::<Order>("orders")?.all().await?` | Reads users and attaches their orders. A matching registered snapshot can be reused. Loading alone registers zero new entities and queues zero writes. In rc.2, persist an edited dependent explicitly. |
+
+On the development branch after rc.2, explicit relationship mutations on tracked
+wrappers participate in the next `save_changes()`. The simple-FK cases cover
+a dependent moving to another parent, insertion of a new dependent, and removal
+of an optional relationship by setting the FK to NULL. A required removal needs
+an explicit delete. [Version history](../CHANGELOG.md#unreleased)
 
 ## Query Builder
 

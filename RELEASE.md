@@ -1,6 +1,6 @@
 # Release Checklist
 
-This workspace is published as an experimental `0.1.0` multi-crate release.
+The latest tag in this checkout is `v0.2.0-rc.2`. Before preparing another release, compare the candidate commit with the previous tag and review the [unreleased changes](CHANGELOG.md#unreleased).
 
 ## Preflight
 
@@ -40,7 +40,6 @@ If crates.io index propagation is slow, wait briefly and retry the next crate.
 
 ## Release Notes
 
-- `0.1.0` is experimental.
-- SQL Server is the only supported backend.
-- `Tracked<T>` and `save_changes()` remain experimental.
-- Pooled transactions and `database downgrade` are not yet supported.
+- SQL Server is the supported backend. In rc.1 and rc.2, explicit single-primary-key tracking and `save_changes()` are stable. Relationship mutations listed under Unreleased require a later commit.
+- For `pool-bb8`, verify commit and rollback on the pinned connection. [Transaction guarantees](docs/transactions.md#pool-support)
+- For the CLI, verify both the downgrade script and the explicit `--execute` path using a reversible migration and matching checksums. [Migration guide](docs/migrations.md)

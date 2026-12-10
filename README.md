@@ -93,9 +93,9 @@ Use `sql-orm` if you want:
 > SQL Server is currently the only supported backend.
 
 > [!WARNING]
-> This project is currently published as the `0.2.0-rc.2` pre-release. The
-> release candidate includes the documented hardening work and keeps explicit
-> limits listed in [Current Limits](#current-limits).
+> This project is currently published as the `0.2.0-rc.2` pre-release. That version supports explicit
+> single-key tracking, pooled transactions and migration downgrade. Features added
+> after the tag are listed under [Unreleased](CHANGELOG.md#unreleased).
 
 ---
 
@@ -635,7 +635,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | `save_changes()` | Stable for explicit single-primary-key tracking |
 | Composite primary keys | Metadata exists, public persistence support is limited |
 | Tracking ownership | Pending `Added`, `Modified`, and `Deleted` work is registry-owned after wrapper drop/consume; detached loaded identities can reattach to registry snapshots; one live tracked handle per persisted identity is allowed per context |
-| Relationship graph persistence | Supported for the validated simple-FK subset: dependent insert from tracked relationship mutation, FK move, optional removal as `SET NULL`, required removal rejection, and assignment conflict detection |
+| Relationship graph persistence | In rc.2, persist dependents explicitly. The development branch adds tracked dependent inserts, FK moves and optional removal via `SET NULL` for simple foreign keys. See [when writes occur](docs/api.md#when-writes-occur). |
 | Many-to-many navigation | Use an explicit join entity |
 | Lazy loading | No automatic I/O from field access |
 | `include_many(...).split_query()` | API exists, execution returns not implemented |
@@ -686,7 +686,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 > candidate as freshly validated.
 
 > [!NOTE]
-> The relationship tracking runtime matrix was validated against a real SQL
+> The post-rc.2 relationship tracking runtime matrix was validated against a real SQL
 > Server instance on 2026-06-20 with `SQL_ORM_TEST_CONNECTION_STRING` and
 > `cargo test -p sql-orm --test stage21_graph_runtime`. The passing scenarios
 > covered dependent insert from a tracked relationship mutation, FK move,

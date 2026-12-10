@@ -29,12 +29,10 @@ explicit single-primary-key tracking. The current implementation keeps pending
 `Added`, `Modified` and `Deleted` work in registry-owned snapshots after a
 wrapper is dropped or consumed, marks `Modified` on mutable access before later
 structural no-op detection, supports persistence through the existing simple-PK
-CRUD routes, and does not track navigation graphs or relationship changes.
-CRUD routes. Navigation loading still does not register loaded graphs
-automatically, but the runtime now has a validated simple-FK relationship
-persistence slice for tracked wrapper mutations: dependent insert, FK move,
-optional removal as `SET NULL`, required removal rejection and conflicting
-assignment rejection.
+CRUD routes. Includes can reuse tracked snapshots. Loading a relationship leaves
+previously untracked entities unregistered. After rc.2, explicit mutations on
+tracked wrappers gained support for simple-FK dependent inserts, FK moves and
+optional removals. [Persistence examples](api.md#when-writes-occur)
 
 ## Deferred Or Blocked Surfaces
 
