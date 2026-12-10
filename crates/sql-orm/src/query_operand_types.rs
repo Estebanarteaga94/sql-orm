@@ -203,3 +203,39 @@ async fn qry007_validates_group_keys_aggregates_having_and_ordering() {
         .unwrap();
     assert_eq!(error.kind(), OrmErrorKind::Execution);
 }
+
+#[tokio::test]
+async fn qry009_row_terminals_check_distinct_order_but_scalar_terminals_discard_it() {
+    let set = DbSet::<Payment>::disconnected();
+    let query = || {
+        set.query()
+            .distinct()
+            .select(Payment::id)
+            .order_by(Payment::amount.asc())
+            .take(1)
+    };
+    let error = query().first_as::<Payment>().await.err().unwrap();
+    assert_eq!(error.kind(), OrmErrorKind::Compile);
+    assert!(
+        error
+            .message()
+            .contains("SELECT DISTINCT requires ORDER BY")
+    );
+    // Reaching the disconnected executor shows that preparation discarded the row window.
+    assert_eq!(
+        query().count().await.unwrap_err().kind(),
+        OrmErrorKind::Execution
+    );
+    assert_eq!(
+        query()
+            .count_distinct(Payment::id)
+            .await
+            .unwrap_err()
+            .kind(),
+        OrmErrorKind::Execution
+    );
+    assert_eq!(
+        query().exists().await.unwrap_err().kind(),
+        OrmErrorKind::Execution
+    );
+}

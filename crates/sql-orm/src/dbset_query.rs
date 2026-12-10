@@ -33,6 +33,7 @@ pub struct DbSetQuery<E: Entity> {
     active_tenant: Option<ActiveTenant>,
     tracking_registry: Option<TrackingRegistryHandle>,
     select_query: SelectQuery,
+    distinct: bool,
     joined_types: ReadOperandTypes,
     visibility: SoftDeleteVisibility,
     _entity: core::marker::PhantomData<fn() -> E>,
@@ -70,6 +71,7 @@ impl<E: Entity> DbSetQuery<E> {
             active_tenant,
             tracking_registry: None,
             select_query,
+            distinct: false,
             joined_types: ReadOperandTypes::for_entity::<E>(),
             visibility: SoftDeleteVisibility::Default,
             _entity: core::marker::PhantomData,
@@ -96,6 +98,25 @@ impl<E: Entity> DbSetQuery<E> {
         self.joined_types = ReadOperandTypes::for_entity::<E>();
         self.select_query = select_query;
         self
+    }
+
+    /// Returns each distinct projected row once.
+    pub fn distinct(mut self) -> Self {
+        self.distinct = true;
+        self
+    }
+
+    fn compile_rows(
+        &self,
+        query: &SelectQuery,
+        first: bool,
+    ) -> Result<sql_orm_query::CompiledQuery, OrmError> {
+        match (self.distinct, first) {
+            (true, true) => self.joined_types.compile_distinct_select_first(query),
+            (true, false) => self.joined_types.compile_distinct_select(query),
+            (false, true) => self.joined_types.compile_select_first(query),
+            (false, false) => self.joined_types.compile_select(query),
+        }
     }
 
     /// Adds a predicate to the query.
@@ -369,9 +390,7 @@ impl<E: Entity> DbSetQuery<E> {
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
         validate_entity_projection::<E>(&self.select_query)?;
-        let compiled = self
-            .joined_types
-            .compile_select(&self.effective_select_query()?)?;
+        let compiled = self.compile_rows(&self.effective_select_query()?, false)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_all(compiled).await
@@ -383,9 +402,7 @@ impl<E: Entity> DbSetQuery<E> {
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
         validate_entity_projection::<E>(&self.select_query)?;
-        let compiled = self
-            .joined_types
-            .compile_select_first(&self.effective_select_query()?)?;
+        let compiled = self.compile_rows(&self.effective_select_query()?, true)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -397,9 +414,7 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
         T: FromRow + Send,
     {
-        let compiled = self
-            .joined_types
-            .compile_select(&self.effective_select_query()?)?;
+        let compiled = self.compile_rows(&self.effective_select_query()?, false)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_all(compiled).await
@@ -411,9 +426,7 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
         T: FromRow + Send,
     {
-        let compiled = self
-            .joined_types
-            .compile_select_first(&self.effective_select_query()?)?;
+        let compiled = self.compile_rows(&self.effective_select_query()?, true)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -424,8 +437,24 @@ impl<E: Entity> DbSetQuery<E> {
     where
         E: SoftDeleteEntity + TenantScopedEntity,
     {
+        self.execute_count(AggregateExpr::CountAll).await
+    }
+
+    /// Counts distinct non-null values of one expression before pagination.
+    pub async fn count_distinct(self, expr: impl Into<Expr>) -> Result<i64, OrmError>
+    where
+        E: SoftDeleteEntity + TenantScopedEntity,
+    {
+        self.execute_count(AggregateExpr::count_distinct(expr))
+            .await
+    }
+
+    async fn execute_count(self, expr: AggregateExpr) -> Result<i64, OrmError>
+    where
+        E: SoftDeleteEntity + TenantScopedEntity,
+    {
         let compiled = self.joined_types.compile_aggregate(
-            &self.scalar_aggregate_query(AggregateProjection::count_as("count"))?,
+            &self.scalar_aggregate_query(AggregateProjection::expr_as(expr, "count"))?,
         )?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
@@ -927,6 +956,12 @@ pub struct DbSetQueryIncludeOne<E: Entity, J: Entity> {
 }
 
 impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
+    /// Returns each distinct projected join row once before materialization.
+    pub fn distinct(mut self) -> Self {
+        self.query = self.query.distinct();
+        self
+    }
+
     /// Adds a predicate after configuring the include.
     pub fn filter(mut self, predicate: Predicate) -> Self {
         self.query = self.query.filter(predicate);
@@ -1004,8 +1039,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         let tracking_registry = self.query.tracking_registry.clone();
         let compiled = self
             .query
-            .joined_types
-            .compile_select(&self.effective_select_query()?)?;
+            .compile_rows(&self.effective_select_query()?, false)?;
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection
@@ -1027,8 +1061,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         let tracking_registry = self.query.tracking_registry.clone();
         let compiled = self
             .query
-            .joined_types
-            .compile_select_first(&self.effective_select_query()?)?;
+            .compile_rows(&self.effective_select_query()?, true)?;
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection
@@ -1074,6 +1107,12 @@ pub struct DbSetQueryIncludeMany<E: Entity, J: Entity> {
 }
 
 impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
+    /// Returns each distinct projected join row once before materialization.
+    pub fn distinct(mut self) -> Self {
+        self.query = self.query.distinct();
+        self
+    }
+
     /// Adds a predicate after configuring the collection include.
     pub fn filter(mut self, predicate: Predicate) -> Self {
         self.query = self.query.filter(predicate);
@@ -1175,8 +1214,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         let tracking_registry = self.query.tracking_registry.clone();
         let compiled = self
             .query
-            .joined_types
-            .compile_select(&self.effective_select_query()?)?;
+            .compile_rows(&self.effective_select_query()?, false)?;
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         let rows = connection

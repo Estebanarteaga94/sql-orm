@@ -10,6 +10,7 @@ pub enum AggregateExpr {
     GroupKey(Expr),
     CountAll,
     Count(Expr),
+    CountDistinct(Expr),
     Sum(Expr),
     Avg(Expr),
     Min(Expr),
@@ -27,6 +28,10 @@ impl AggregateExpr {
 
     pub fn count(expr: impl Into<Expr>) -> Self {
         Self::Count(expr.into())
+    }
+
+    pub fn count_distinct(expr: impl Into<Expr>) -> Self {
+        Self::CountDistinct(expr.into())
     }
 
     pub fn sum(expr: impl Into<Expr>) -> Self {
@@ -74,6 +79,10 @@ impl AggregateProjection {
 
     pub fn count_as(alias: &'static str) -> Self {
         Self::expr_as(AggregateExpr::CountAll, alias)
+    }
+
+    pub fn count_distinct_as(expr: impl Into<Expr>, alias: &'static str) -> Self {
+        Self::expr_as(AggregateExpr::count_distinct(expr), alias)
     }
 
     pub fn sum_as(expr: impl Into<Expr>, alias: &'static str) -> Self {

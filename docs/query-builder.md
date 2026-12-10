@@ -316,16 +316,29 @@ queries.
 
 ## Counts, Existence and Aggregations
 
-`count()` uses the aggregate query path and preserves `FROM`, joins and
-effective filters, including root policies. It emits `COUNT(*)`: a join that
-multiplies a root into several rows increases the count. It does not count
-distinct root entities. `DISTINCT` and distinct aggregates are pending in
-QRY-009.
+On the development branch, `.distinct()` returns each projected row once.
+Call it before or after `.select(...)`. When using an explicit projection,
+each `ORDER BY` column must appear in that projection from the same source
+or join alias. The ORM checks this before execution. An include applies
+distinctness to the full row of root and related columns.
 
-`count`, `sum`, `avg`, `min`, `max`, `exists` and `any` ignore the previous
-projection, ordering and pagination. For example, `take(10).count()` counts
-all matching rows before slicing. `exists()` returns a boolean; `any()` is its
-alias. A count over a limited subquery is not currently supported.
+```rust
+let joined = db.users.query().try_inner_join_navigation::<Post>("posts")?;
+let row_count = joined.clone().take(1).count().await?;
+let author_count = joined.clone().count_distinct(User::id).await?;
+let authors = joined.select(User::id).distinct().order_by(User::id.asc())
+    .all_as::<UserId>().await?;
+```
+
+With two authors and three matching posts, `row_count` is 3, `author_count`
+is 2 and the DTO query returns two rows. `count()` counts joined rows even
+after `.distinct()`. `count_distinct(expr)` counts the non-null distinct
+values of one expression and returns zero for an empty input. Its Rust
+signature accepts one expression. For multiple columns, `.select((a, b)).distinct()`
+returns distinct pairs. Counting those pairs in a subquery remains pending.
+
+Scalar aggregates and `exists()/any()` preserve joins, filters and root
+policies and discard prior projection, ordering, distinctness and pagination.
 
 Scalar aggregates and grouped DTO queries are implemented. See
 [Typed aggregations](aggregations.md) for `group_by(...)?.select_aggregate(...)`,
@@ -412,8 +425,7 @@ include joins have the policy behavior described above.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
 - Scalar and grouped aggregates are available; arithmetic between aggregates
   and aggregate-to-aggregate `HAVING` comparisons are not modeled (QRY-016).
-- `SELECT DISTINCT`, distinct aggregates and correlated subqueries are pending
-  (QRY-009 and QRY-010).
+- Correlated subqueries are pending (QRY-010).
 - Field-type compatibility and allowlisted function arity are not yet fully
   validated. For example, the compiler currently accepts `LOWER()` with no
   arguments (QRY-007).

@@ -25,7 +25,7 @@ The API below describes existing methods; pending extensions are tracked in
   aggregate queries.
 - Do not infer hidden joins from navigation properties for aggregations. Joins
   remain explicit or use the existing fallible navigation join helpers.
-- Do not implement window functions, rollups, cubes, distinct aggregates, or
+- Do not implement window functions, rollups, cubes, or
   provider-specific advanced aggregate syntax in the first cut.
 
 ## Scalar API
@@ -34,6 +34,7 @@ The API below describes existing methods; pending extensions are tracked in
 
 ```rust
 let total_users = db.users.query().count().await?;
+let customer_count = db.orders.query().count_distinct(Order::customer_id).await?;
 let has_users = db.users.query().exists().await?;
 let has_users_alias = db.users.query().any().await?;
 
@@ -127,8 +128,11 @@ for an `i64` DTO field does not perform that conversion automatically.
 `count()` is implemented on the aggregate query path. It preserves joins and
 effective filters and counts joined rows, not distinct roots. Scalar aggregate
 operations ignore projection, ordering and pagination; `exists/any` do the
-same. Counting a limited subquery or distinct roots requires capabilities
-pending in QRY-009 and QRY-010.
+same. On the development branch, `count_distinct(expr)` counts the distinct
+non-null values of one expression, including a root key after a join.
+For a grouped result, use `AggregateProjection::count_distinct_as(expr, "total")`.
+A grouped DTO maps the SQL Server count to `i32`, as with `COUNT(*)`.
+Counts over limited subqueries or distinct multi-column projections remain pending.
 
 ## Grouped API
 

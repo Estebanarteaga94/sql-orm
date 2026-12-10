@@ -78,6 +78,7 @@ pub enum QueryExecution {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Query {
     Select(SelectQuery),
+    SelectDistinct(SelectQuery),
     Aggregate(Box<AggregateQuery>),
     Exists(Box<ExistsQuery>),
     Insert(InsertQuery),

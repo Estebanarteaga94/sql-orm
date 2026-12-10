@@ -75,6 +75,19 @@ impl ReadOperandTypes {
         SqlServerCompiler::compile_select_first(query)
     }
 
+    pub fn compile_distinct_select(&self, query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        self.validate_select(query)?;
+        SqlServerCompiler::compile_distinct_select(query)
+    }
+
+    pub fn compile_distinct_select_first(
+        &self,
+        query: &SelectQuery,
+    ) -> Result<CompiledQuery, OrmError> {
+        self.validate_select(query)?;
+        SqlServerCompiler::compile_distinct_select_first(query)
+    }
+
     /// Compiles all aggregate rows after checking operand types.
     pub fn compile_aggregate(&self, query: &AggregateQuery) -> Result<CompiledQuery, OrmError> {
         self.validate_aggregate(query)?;
@@ -124,7 +137,7 @@ fn aggregate(expr: &AggregateExpr, sources: &Sources<'_>) -> Result<Option<Famil
     use AggregateExpr::*;
     match expr {
         CountAll => Ok(Some(Family::Numeric)),
-        Count(e) => {
+        Count(e) | CountDistinct(e) => {
             operand(e, sources)?;
             Ok(Some(Family::Numeric))
         }

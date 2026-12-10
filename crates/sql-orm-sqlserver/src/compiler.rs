@@ -41,6 +41,7 @@ impl crate::SqlServerCompiler {
     pub fn compile_query(query: &Query) -> Result<CompiledQuery, OrmError> {
         match query {
             Query::Select(query) => Self::compile_select(query),
+            Query::SelectDistinct(query) => Self::compile_distinct_select(query),
             Query::Aggregate(query) => Self::compile_aggregate(query),
             Query::Exists(query) => Self::compile_exists(query),
             Query::Insert(query) => Self::compile_insert(query),
@@ -51,15 +52,27 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_select(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
-        Self::compile_select_rows(query, false)
+        Self::compile_select_rows(query, false, false)
     }
 
     /// Compiles the first result row, preserving any existing page offset.
     pub fn compile_select_first(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
-        Self::compile_select_rows(query, true)
+        Self::compile_select_rows(query, true, false)
     }
 
-    fn compile_select_rows(query: &SelectQuery, first: bool) -> Result<CompiledQuery, OrmError> {
+    pub fn compile_distinct_select(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, false, true)
+    }
+
+    pub fn compile_distinct_select_first(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, true, true)
+    }
+
+    fn compile_select_rows(
+        query: &SelectQuery,
+        first: bool,
+        distinct: bool,
+    ) -> Result<CompiledQuery, OrmError> {
         let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
         if let Some(p) = &query.predicate {
             scope.predicate(p)?;
@@ -69,6 +82,11 @@ impl crate::SqlServerCompiler {
         }
         for o in &query.order_by {
             scope.table(o.table)?;
+            if distinct && !query.projection.is_empty() && !query.projection.iter().any(|p|
+                matches!(&p.expr, Expr::Column(c) if c.table == o.table && c.column_name == o.column_name)
+            ) {
+                return Err(OrmError::compile(format!("SELECT DISTINCT requires ORDER BY column {}.{} in the projection", o.table.reference_name(), o.column_name)));
+            }
         }
         let mut parameters = ParameterBuilder::default();
         let projection = compile_projection(&query.projection, &mut parameters)?;
@@ -77,8 +95,9 @@ impl crate::SqlServerCompiler {
         } else {
             ""
         };
+        let quantifier = if distinct { "DISTINCT " } else { "" };
         let mut sql = format!(
-            "SELECT {top}{projection} FROM {}",
+            "SELECT {quantifier}{top}{projection} FROM {}",
             quote_table_source(&query.from)?
         );
         sql.push_str(&compile_joins(&query.joins, &mut parameters)?);
@@ -573,6 +592,7 @@ fn validate_aggregate_expr(expr: &AggregateExpr, group_by: &[Expr]) -> Result<()
         AggregateExpr::GroupKey(expr) => validate_group_key(expr, group_by),
         AggregateExpr::CountAll
         | AggregateExpr::Count(_)
+        | AggregateExpr::CountDistinct(_)
         | AggregateExpr::Sum(_)
         | AggregateExpr::Avg(_)
         | AggregateExpr::Min(_)
@@ -653,6 +673,10 @@ fn compile_aggregate_expr(
             compile_expr(expr, parameters)
         }
         AggregateExpr::CountAll => Ok("COUNT(*)".to_string()),
+        AggregateExpr::CountDistinct(expr) => Ok(format!(
+            "COUNT(DISTINCT {})",
+            compile_expr(expr, parameters)?
+        )),
         AggregateExpr::Count(expr) => Ok(format!("COUNT({})", compile_expr(expr, parameters)?)),
         AggregateExpr::Sum(expr) => Ok(format!("SUM({})", compile_expr(expr, parameters)?)),
         AggregateExpr::Avg(expr) => Ok(format!("AVG({})", compile_expr(expr, parameters)?)),

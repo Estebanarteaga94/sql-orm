@@ -77,7 +77,9 @@ impl ReadScope {
         use AggregateExpr::*;
         match e {
             CountAll => Ok(()),
-            GroupKey(e) | Count(e) | Sum(e) | Avg(e) | Min(e) | Max(e) => self.expr(e),
+            GroupKey(e) | Count(e) | CountDistinct(e) | Sum(e) | Avg(e) | Min(e) | Max(e) => {
+                self.expr(e)
+            }
         }
     }
 

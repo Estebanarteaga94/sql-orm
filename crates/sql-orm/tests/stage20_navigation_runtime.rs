@@ -107,6 +107,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
 
     let result = async {
         let db = RuntimeNavigationDb::connect(&connection_string).await?;
+        qry009_check_join_cardinality(&db).await?;
 
         let user_with_profile = db
             .users
@@ -459,4 +460,126 @@ async fn drop_navigation_tables(connection: &mut MssqlConnection) -> Result<(), 
     }
 
     Ok(())
+}
+
+#[derive(Debug, FromRow)]
+struct DistinctUserId {
+    id: i64,
+}
+
+// Uses the existing navigation fixture: two users, three posts, and one profile.
+async fn qry009_check_join_cardinality(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
+    let joined = db
+        .users
+        .query()
+        .try_inner_join_navigation::<RuntimePost>("posts")?;
+    assert_eq!(
+        joined
+            .clone()
+            .select(RuntimeUser::id)
+            .distinct()
+            .take(1)
+            .count()
+            .await?,
+        3
+    );
+    assert_eq!(
+        joined
+            .clone()
+            .take(1)
+            .count_distinct(RuntimeUser::id)
+            .await?,
+        2
+    );
+    let ids = joined
+        .clone()
+        .distinct()
+        .select(RuntimeUser::id)
+        .order_by(RuntimeUser::id.asc())
+        .all_as::<DistinctUserId>()
+        .await?;
+    assert_eq!(ids.iter().map(|row| row.id).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(
+        joined
+            .filter(RuntimeUser::id.eq(-1_i64))
+            .count_distinct(RuntimeUser::id)
+            .await?,
+        0
+    );
+    let profiles = db
+        .users
+        .query()
+        .try_left_join_navigation::<RuntimeProfile>("profile")?;
+    assert_eq!(
+        profiles.clone().count_distinct(RuntimeProfile::id).await?,
+        1
+    );
+    assert_eq!(
+        profiles
+            .filter(RuntimeUser::id.eq(2_i64))
+            .count_distinct(RuntimeProfile::id)
+            .await?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn qry009_distinct_requires_projected_order_columns_and_preserves_first_and_pagination() {
+    use sql_orm::query::{Pagination, Query, SelectProjection, SelectQuery};
+    use sql_orm::sqlserver::SqlServerCompiler;
+    let projected = SelectQuery::from_entity_as::<RuntimeUser>("u")
+        .select([SelectProjection::expr_as(
+            RuntimeUser::id.aliased("u").into(),
+            "user_id",
+        )])
+        .order_by(RuntimeUser::id.aliased("u").asc());
+    let compiled =
+        SqlServerCompiler::compile_query(&Query::SelectDistinct(projected.clone())).unwrap();
+    assert!(
+        compiled
+            .sql
+            .starts_with("SELECT DISTINCT [u].[id] AS [user_id]")
+    );
+    let first = SqlServerCompiler::compile_distinct_select_first(&projected).unwrap();
+    assert!(first.sql.starts_with("SELECT DISTINCT TOP (1) "));
+    let paged = projected.clone().paginate(Pagination::new(4, 2));
+    let first = SqlServerCompiler::compile_distinct_select_first(&paged).unwrap();
+    assert!(!first.sql.contains("TOP"));
+    assert_eq!(first.params, [SqlValue::I64(4), SqlValue::I64(1)]);
+    let invalid = projected.order_by(RuntimeUser::name.aliased("u").asc());
+    assert!(
+        SqlServerCompiler::compile_distinct_select(&invalid)
+            .unwrap_err()
+            .message()
+            .contains("ORDER BY column u.name")
+    );
+    assert!(SqlServerCompiler::compile_select(&invalid).is_ok());
+}
+
+#[test]
+fn qry009_grouped_count_distinct_uses_one_expression_and_preserves_bind_order() {
+    use sql_orm::query::{AggregateExpr, AggregatePredicate, AggregateProjection, AggregateQuery};
+    use sql_orm::sqlserver::SqlServerCompiler;
+    let grouped = AggregateQuery::from_entity::<RuntimePost>()
+        .group_by([RuntimePost::user_id])
+        .project([AggregateProjection::count_distinct_as(
+            RuntimePost::title,
+            "titles",
+        )])
+        .filter(RuntimePost::id.gt(10_i64))
+        .having(AggregatePredicate::gt(
+            AggregateExpr::count_distinct(RuntimePost::title),
+            SqlValue::I32(1),
+        ));
+    let compiled = SqlServerCompiler::compile_aggregate(&grouped).unwrap();
+    assert_eq!(
+        compiled
+            .sql
+            .matches("COUNT(DISTINCT [dbo].[sql_orm_nav_posts].[title])")
+            .count(),
+        2
+    );
+    assert!(compiled.sql.ends_with(" > @P2)"));
+    assert_eq!(compiled.params, [SqlValue::I64(10), SqlValue::I32(1)]);
 }
