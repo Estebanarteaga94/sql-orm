@@ -580,14 +580,58 @@ fn validate_aggregate_projection(
 
 fn validate_aggregate_expr(expr: &AggregateExpr, group_by: &[Expr]) -> Result<(), OrmError> {
     match expr {
+        AggregateExpr::Binary { left, right, .. } => {
+            validate_aggregate_expr(left, group_by)?;
+            validate_aggregate_expr(right, group_by)
+        }
         AggregateExpr::GroupKey(expr) => validate_group_key(expr, group_by),
-        AggregateExpr::CountAll
-        | AggregateExpr::Count(_)
-        | AggregateExpr::CountDistinct(_)
-        | AggregateExpr::Sum(_)
-        | AggregateExpr::Avg(_)
-        | AggregateExpr::Min(_)
-        | AggregateExpr::Max(_) => Ok(()),
+        AggregateExpr::CountAll => Ok(()),
+        AggregateExpr::Count(arg)
+        | AggregateExpr::CountDistinct(arg)
+        | AggregateExpr::Sum(arg)
+        | AggregateExpr::Avg(arg)
+        | AggregateExpr::Min(arg)
+        | AggregateExpr::Max(arg) => validate_aggregate_argument(arg),
+    }
+}
+
+// Typed aggregate constructors accept only row expressions. Check built-in aggregates
+// supplied via the explicit unsafe function escape hatch as well.
+fn validate_aggregate_argument(expr: &Expr) -> Result<(), OrmError> {
+    match expr {
+        Expr::Column(_) | Expr::Value(_) => Ok(()),
+        Expr::Binary { left, right, .. } => {
+            validate_aggregate_argument(left)?;
+            validate_aggregate_argument(right)
+        }
+        Expr::Unary { expr, .. } => validate_aggregate_argument(expr),
+        Expr::UnsafeFunction { name, .. }
+            if matches!(
+                name.to_ascii_uppercase().as_str(),
+                "AVG"
+                    | "CHECKSUM_AGG"
+                    | "COUNT"
+                    | "COUNT_BIG"
+                    | "GROUPING"
+                    | "GROUPING_ID"
+                    | "MAX"
+                    | "MIN"
+                    | "STDEV"
+                    | "STDEVP"
+                    | "STRING_AGG"
+                    | "SUM"
+                    | "VAR"
+                    | "VARP"
+                    | "APPROX_COUNT_DISTINCT"
+            ) =>
+        {
+            Err(OrmError::compile(
+                "nested aggregate functions are not valid aggregate arguments",
+            ))
+        }
+        Expr::Function { args, .. } | Expr::UnsafeFunction { args, .. } => {
+            args.iter().try_for_each(validate_aggregate_argument)
+        }
     }
 }
 
@@ -596,6 +640,10 @@ fn validate_aggregate_predicate(
     group_by: &[Expr],
 ) -> Result<(), OrmError> {
     match predicate {
+        AggregatePredicate::Compare(left, _, right) => {
+            validate_aggregate_expr(left, group_by)?;
+            validate_aggregate_expr(right, group_by)
+        }
         AggregatePredicate::Eq(left, right)
         | AggregatePredicate::Ne(left, right)
         | AggregatePredicate::Gt(left, right)
@@ -659,6 +707,15 @@ fn compile_aggregate_expr(
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
     match expr {
+        AggregateExpr::Binary { left, op, right } => {
+            let left = compile_aggregate_expr(left, group_by, parameters)?;
+            let right = compile_aggregate_expr(right, group_by, parameters)?;
+            if *op == BinaryOp::Divide {
+                Ok(format!("({left} / NULLIF({right}, 0))"))
+            } else {
+                Ok(format!("({left} {} {right})", compile_binary_op(*op)))
+            }
+        }
         AggregateExpr::GroupKey(expr) => {
             validate_group_key(expr, group_by)?;
             compile_expr(expr, parameters)
@@ -848,6 +905,22 @@ fn compile_aggregate_predicate(
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
     match predicate {
+        AggregatePredicate::Compare(left, op, right) => {
+            use sql_orm_query::AggregateComparison::*;
+            let operator = match op {
+                Eq => "=",
+                Ne => "<>",
+                Gt => ">",
+                Gte => ">=",
+                Lt => "<",
+                Lte => "<=",
+            };
+            Ok(format!(
+                "({} {operator} {})",
+                compile_aggregate_expr(left, group_by, parameters)?,
+                compile_aggregate_expr(right, group_by, parameters)?
+            ))
+        }
         AggregatePredicate::Eq(left, right) => {
             compile_aggregate_comparison(left, "=", right, group_by, parameters)
         }

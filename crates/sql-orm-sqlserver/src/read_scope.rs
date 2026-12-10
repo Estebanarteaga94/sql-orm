@@ -110,6 +110,10 @@ impl ReadScope {
     pub(crate) fn aggregate(&self, e: &AggregateExpr) -> Result<(), OrmError> {
         use AggregateExpr::*;
         match e {
+            Binary { left, right, .. } => {
+                self.aggregate(left)?;
+                self.aggregate(right)
+            }
             CountAll => Ok(()),
             GroupKey(e) | Count(e) | CountDistinct(e) | Sum(e) | Avg(e) | Min(e) | Max(e) => {
                 self.expr(e)
@@ -120,6 +124,10 @@ impl ReadScope {
     pub(crate) fn having(&self, p: &AggregatePredicate) -> Result<(), OrmError> {
         use AggregatePredicate::*;
         match p {
+            Compare(left, _, right) => {
+                self.aggregate(left)?;
+                self.aggregate(right)
+            }
             Eq(a, b) | Ne(a, b) | Gt(a, b) | Gte(a, b) | Lt(a, b) | Lte(a, b) => {
                 self.aggregate(a)?;
                 self.expr(b)

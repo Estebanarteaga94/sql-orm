@@ -180,9 +180,11 @@ pub struct AggregateProjection {
 }
 
 pub enum AggregateExpr {
+    Binary { left: Box<Self>, op: BinaryOp, right: Box<Self> },
     GroupKey(Expr),
     CountAll,
     Count(Expr),
+    CountDistinct(Expr),
     Sum(Expr),
     Avg(Expr),
     Min(Expr),
@@ -194,6 +196,9 @@ Public builder shape (signatures only):
 
 ```rust
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
+    pub fn select_aggregate<P: AggregateProjections>(self, projection: P)
+        -> Result<DbSetGroupedQuery<E>, OrmError>;
+
     pub fn group_by<G>(self, group_by: G) -> Result<DbSetGroupedQuery<E>, OrmError>
     where
         G: GroupByExpressions;
@@ -275,10 +280,39 @@ let rows = db
     .await?;
 ```
 
-This compiles to `HAVING`. `AggregateExpr` has no `.gt(...)` method.
-The current AST cannot represent arithmetic between aggregate expressions or
-an aggregate on the right side of a `HAVING` comparison; QRY-016 adds those
-capabilities.
+### Computed totals and ungrouped reports
+
+Use Rust arithmetic operators on `AggregateExpr` and assign each projected
+result its DTO column name. Call `select_aggregate` directly on the root query
+to fetch the totals together in one SELECT.
+
+```rust
+let sales = AggregateExpr::sum(Order::sales_cents);
+let costs = AggregateExpr::sum(Order::cost_cents);
+let report = db.orders.query()
+    .filter(Order::active.eq(true))
+    .select_aggregate((
+        AggregateProjection::count_as("orders"),
+        sales.clone().alias("sales"),
+        (sales.clone() - costs.clone()).alias("profit"),
+    ))?
+    .first_as::<SalesReport>().await?;
+```
+
+For a per-customer report, call `group_by(Order::customer_id)?` before
+projecting. Add `.having(sales.gt(costs))` to return profitable groups.
+Comparisons also accept bound values such as `SqlValue::I64(1000)`.
+Aggregate expressions can be used in aggregate ordering.
+
+An ungrouped aggregate over empty input produces one row before any HAVING or
+pagination. COUNT returns zero. SUM returns NULL for empty or all-NULL input.
+Arithmetic propagates NULL. Aggregate division compiles to
+`numerator / NULLIF(denominator, 0)`, so a zero denominator also yields NULL.
+Use nullable DTO fields for these results. SQL Server determines arithmetic
+types: summing BIGINT produces BIGINT and dividing integer totals truncates
+the fractional part. COUNT(*) yields INT. Arithmetic between aggregates
+requires numeric operands. An aggregate function takes a row expression;
+combine two aggregate results with an operator.
 
 ## Policies, Joins, and Includes
 
@@ -324,8 +358,7 @@ This returns users with at least two positive-value orders. The DTO maps
 conditions on optional joined rows in the join's `on` predicate when roots
 without matches should be retained.
 
-The local grouped `first_as` limits the result to one group in SQL, preserving any page offset. Multiple scalar aggregates without grouping have an AST form,
-but no equivalent high-level projection builder (QRY-016).
+The local grouped `first_as` limits the result to one group in SQL, preserving any page offset.
 
 ## SQL Server Compilation Expectations
 

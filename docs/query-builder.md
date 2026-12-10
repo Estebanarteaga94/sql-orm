@@ -532,8 +532,8 @@ include joins have the policy behavior described above.
 - `include_many::<T>(...)` defaults to join loading with a 10,000 joined-row safety limit. Use `split_query()` for batched collection reads.
 - Direct `many_to_many` navigation is rejected; use an explicit join entity until relationship-update semantics are stable.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
-- Scalar and grouped aggregates are available; arithmetic between aggregates
-  and aggregate-to-aggregate `HAVING` comparisons are not modeled (QRY-016).
+- Use `select_aggregate(...)?` for multiple totals in one SELECT. Aggregate arithmetic
+  and comparisons such as `.having(sales.gt(costs))` are supported.
 - Predicate subqueries support existence and single-expression membership.
 - Field-type compatibility and allowlisted function arity are not yet fully
   validated. For example, the compiler currently accepts `LOWER()` with no

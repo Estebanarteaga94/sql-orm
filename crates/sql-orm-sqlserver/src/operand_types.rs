@@ -139,6 +139,19 @@ impl ReadOperandTypes {
 fn aggregate(expr: &AggregateExpr, sources: &Sources<'_>) -> Result<Option<Family>, OrmError> {
     use AggregateExpr::*;
     match expr {
+        Binary { left, right, .. } => {
+            require(
+                aggregate(left, sources)?,
+                &[Family::Numeric],
+                "aggregate arithmetic",
+            )?;
+            require(
+                aggregate(right, sources)?,
+                &[Family::Numeric],
+                "aggregate arithmetic",
+            )?;
+            Ok(Some(Family::Numeric))
+        }
         CountAll => Ok(Some(Family::Numeric)),
         Count(e) | CountDistinct(e) => {
             operand(e, sources)?;
@@ -163,6 +176,7 @@ fn aggregate(expr: &AggregateExpr, sources: &Sources<'_>) -> Result<Option<Famil
 fn having(p: &AggregatePredicate, sources: &Sources<'_>) -> Result<(), OrmError> {
     use AggregatePredicate::*;
     match p {
+        Compare(a, _, b) => compatible(aggregate(a, sources)?, aggregate(b, sources)?, "HAVING"),
         Eq(a, b) | Ne(a, b) | Lt(a, b) | Lte(a, b) | Gt(a, b) | Gte(a, b) => {
             compatible(aggregate(a, sources)?, operand(b, sources)?, "HAVING")
         }

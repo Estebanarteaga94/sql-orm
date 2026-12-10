@@ -12,6 +12,7 @@ struct AggregateOrder {
     id: i64,
     customer_id: i64,
     total_cents: i64,
+    cost_cents: Option<i64>,
     tax_rate: f64,
     active: bool,
 }
@@ -59,6 +60,7 @@ async fn public_aggregation_api_roundtrips_against_real_sql_server() -> Result<(
 
     let result = async {
         seed_rows(&db).await?;
+        qry016_check_reports(&db).await?;
 
         let active_count = db
             .orders
@@ -185,16 +187,16 @@ fn assert_float_eq(actual: f64, expected: f64) {
 }
 
 async fn seed_rows(db: &AggregateDb) -> Result<(), OrmError> {
-    for (customer_id, total_cents, tax_rate, active) in [
-        (10_i64, 1_000_i64, 0.1_f64, true),
-        (10, 2_000, 0.2, true),
-        (20, 1_500, 0.3, true),
-        (30, 9_000, 0.4, false),
+    for (customer_id, total_cents, cost_cents, tax_rate, active) in [
+        (10_i64, 1_000_i64, Some(600_i64), 0.1_f64, true),
+        (10, 2_000, Some(1000), 0.2, true),
+        (20, 1_500, Some(2000), 0.3, true),
+        (30, 9_000, None, 0.4, false),
     ] {
         db.raw_exec(format!(
-            "INSERT INTO {TEST_TABLE_NAME} (customer_id, total_cents, tax_rate, active) VALUES (@P1, @P2, @P3, @P4)"
+            "INSERT INTO {TEST_TABLE_NAME} (customer_id, total_cents, cost_cents, tax_rate, active) VALUES (@P1, @P2, @P3, @P4, @P5)"
         ))
-        .params((customer_id, total_cents, tax_rate, active))
+        .params((customer_id, total_cents, cost_cents, tax_rate, active))
         .execute()
         .await?;
     }
@@ -241,6 +243,7 @@ async fn reset_test_table(db: &AggregateDb) -> Result<(), OrmError> {
             id BIGINT IDENTITY(1,1) PRIMARY KEY,\
             customer_id BIGINT NOT NULL,\
             total_cents BIGINT NOT NULL,\
+            cost_cents BIGINT NULL,\
             tax_rate FLOAT NOT NULL,\
             active BIT NOT NULL\
         )"
@@ -263,4 +266,148 @@ async fn cleanup_test_table(db: &AggregateDb, keep_tables: bool) -> Result<(), O
     .await?;
 
     Ok(())
+}
+
+#[derive(Debug, PartialEq, FromRow)]
+struct Margin {
+    orders: i32,
+    sales: Option<i64>,
+    profit: Option<i64>,
+    ratio: Option<i64>,
+    zero_ratio: Option<i64>,
+}
+
+fn margin_projection() -> [AggregateProjection; 5] {
+    let sales = AggregateExpr::sum(AggregateOrder::total_cents);
+    let costs = AggregateExpr::sum(AggregateOrder::cost_cents);
+    [
+        AggregateProjection::count_as("orders"),
+        sales.clone().alias("sales"),
+        (sales.clone() - costs.clone()).alias("profit"),
+        (sales.clone() / costs.clone()).alias("ratio"),
+        (sales / (costs.clone() - costs)).alias("zero_ratio"),
+    ]
+}
+
+async fn qry016_check_reports(db: &AggregateDb) -> Result<(), OrmError> {
+    let summary = |predicate| {
+        db.orders
+            .query()
+            .filter(predicate)
+            .select_aggregate(margin_projection())
+    };
+    let active = summary(AggregateOrder::active.eq(true))?
+        .all_as::<Margin>()
+        .await?;
+    assert_eq!(
+        active,
+        [Margin {
+            orders: 3,
+            sales: Some(4500),
+            profit: Some(900),
+            ratio: Some(1),
+            zero_ratio: None
+        }]
+    );
+    let empty = summary(AggregateOrder::total_cents.gt(10_000_i64))?
+        .all_as::<Margin>()
+        .await?;
+    assert_eq!(
+        empty,
+        [Margin {
+            orders: 0,
+            sales: None,
+            profit: None,
+            ratio: None,
+            zero_ratio: None
+        }]
+    );
+    let nulls = summary(AggregateOrder::customer_id.eq(30_i64))?
+        .all_as::<Margin>()
+        .await?;
+    assert_eq!(
+        nulls,
+        [Margin {
+            orders: 1,
+            sales: Some(9000),
+            profit: None,
+            ratio: None,
+            zero_ratio: None
+        }]
+    );
+    let profitable = db
+        .orders
+        .query()
+        .group_by(AggregateOrder::customer_id)?
+        .select_aggregate(margin_projection())
+        .having(
+            AggregateExpr::sum(AggregateOrder::total_cents)
+                .gt(AggregateExpr::sum(AggregateOrder::cost_cents)),
+        )
+        .all_as::<Margin>()
+        .await?;
+    assert_eq!(
+        profitable,
+        [Margin {
+            orders: 2,
+            sales: Some(3000),
+            profit: Some(1400),
+            ratio: Some(1),
+            zero_ratio: None
+        }]
+    );
+    Ok(())
+}
+
+#[test]
+fn qry016_compiles_summary_and_grouped_comparisons() {
+    use sql_orm::query::{AggregateQuery, Expr};
+    use sql_orm::sqlserver::ReadOperandTypes;
+    let types = ReadOperandTypes::for_entity::<AggregateOrder>();
+    let summary = AggregateQuery::from_entity::<AggregateOrder>()
+        .project(margin_projection())
+        .filter(AggregateOrder::active.eq(true));
+    let stmt = types.compile_aggregate(&summary).unwrap();
+    assert!(stmt.sql.contains("COUNT(*) AS [orders]"));
+    assert!(stmt.sql.contains(" / NULLIF("));
+    assert!(!stmt.sql.contains("GROUP BY"));
+    assert_eq!(stmt.params, [SqlValue::Bool(true)]);
+    let sales = AggregateExpr::sum(AggregateOrder::total_cents);
+    let costs = AggregateExpr::sum(AggregateOrder::cost_cents);
+    let grouped = summary
+        .clone()
+        .group_by([AggregateOrder::customer_id])
+        .having(sales.clone().gt(costs.clone()))
+        .order_by(AggregateOrderBy::desc(
+            (sales.clone() + costs.clone()) * AggregateExpr::count_all(),
+        ));
+    let stmt = types.compile_aggregate(&grouped).unwrap();
+    assert!(stmt.sql.contains("HAVING (SUM([dbo].[sql_orm_public_aggregations].[total_cents]) > SUM([dbo].[sql_orm_public_aggregations].[cost_cents]))"));
+    assert!(stmt.sql.contains(") * COUNT(*)) DESC"));
+    let bad_key = summary
+        .clone()
+        .having(costs.gt(sales.clone() - AggregateExpr::group_key(AggregateOrder::id)));
+    assert!(
+        types
+            .compile_aggregate(&bad_key)
+            .unwrap_err()
+            .message()
+            .contains("GROUP BY")
+    );
+    let bad_type = summary
+        .clone()
+        .project([(sales.clone() - AggregateExpr::group_key(AggregateOrder::active)).alias("bad")])
+        .group_by([AggregateOrder::active]);
+    assert!(types.compile_aggregate(&bad_type).is_err());
+    let nested = AggregateExpr::avg(Expr::unsafe_function(
+        "sUm",
+        vec![AggregateOrder::total_cents.into()],
+    ));
+    assert!(
+        types
+            .compile_aggregate(&summary.project([nested.alias("bad")]))
+            .unwrap_err()
+            .message()
+            .contains("nested aggregate")
+    );
 }

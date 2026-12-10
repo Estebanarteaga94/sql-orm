@@ -251,6 +251,7 @@ Common query methods:
 - `count().await`
 - `exists().await` / `any().await`
 - `sum::<T>(...)`, `avg::<T>(...)`, `min::<T>(...)`, `max::<T>(...)`
+- `select_aggregate(...)?` for a single report over the filtered rows
 - `group_by(...)?.select_aggregate(...)`
 - `all_as::<T>().await`
 - `first_as::<T>().await`
@@ -480,8 +481,8 @@ These are useful for tests, tooling, snapshots, and advanced diagnostics. Normal
 - SQL Server is the only backend.
 - Navigation properties currently expose metadata, explicit join inference, single-navigation eager loading for `belongs_to` / `has_one`, join-based `has_many` eager loading, and explicit `has_many` collection loading.
 - Lazy wrappers are implemented as opt-in state containers, but they never query by themselves. There is no automatic single-navigation lazy loader yet.
-- Scalar and grouped aggregations are implemented. Distinct aggregates,
-  arithmetic between aggregates and correlated subqueries remain unavailable.
+- Scalar and grouped reports support aggregate arithmetic, aggregate comparisons in `having`,
+  and `COUNT(DISTINCT expression)`.
 - Query construction still has type, null, pagination, projection and alias
   validation gaps documented in [the query guide](query-builder.md).
 - Composite primary-key persistence is not complete across public CRUD and Active Record.

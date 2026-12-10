@@ -411,7 +411,7 @@ impl<E: Entity> DbSetQuery<E> {
     ///
     /// The returned builder materializes DTOs through `all_as::<T>()` and
     /// `first_as::<T>()`; it does not expose full-entity materialization.
-    pub fn group_by<G>(mut self, group_by: G) -> Result<DbSetGroupedQuery<E>, OrmError>
+    pub fn group_by<G>(self, group_by: G) -> Result<DbSetGroupedQuery<E>, OrmError>
     where
         E: SoftDeleteEntity + TenantScopedEntity,
         G: GroupByExpressions,
@@ -423,6 +423,25 @@ impl<E: Entity> DbSetQuery<E> {
             ));
         }
 
+        self.aggregate_builder(group_by)
+    }
+
+    /// Projects multiple aggregates over the filtered input as one ungrouped report.
+    pub fn select_aggregate<P: AggregateProjections>(
+        self,
+        projection: P,
+    ) -> Result<DbSetGroupedQuery<E>, OrmError>
+    where
+        E: SoftDeleteEntity + TenantScopedEntity,
+    {
+        self.aggregate_builder(Vec::new())?
+            .try_select_aggregate(projection)
+    }
+
+    fn aggregate_builder(mut self, group_by: Vec<Expr>) -> Result<DbSetGroupedQuery<E>, OrmError>
+    where
+        E: SoftDeleteEntity + TenantScopedEntity,
+    {
         // Keep user filters ahead of mandatory policies regardless of when filter() is called.
         let predicate = self.select_query.predicate.take();
         let effective = self.effective_select_query()?;
@@ -4020,6 +4039,41 @@ mod tests {
         assert_eq!(compile(before), report);
         assert_eq!(report.params, [4, 90, 42].map(SqlValue::I64));
         assert_eq!(report.sql.matches("[tenant_id] = ").count(), 1);
+    }
+
+    #[test]
+    fn qry016_scalar_projection_keeps_filters_and_binds_having_after_root_policy() {
+        use crate::EntityColumnPredicateExt;
+        let set = DbSet::<TenantEntity>::disconnected();
+        let query = set
+            .query()
+            .with_active_tenant_for_test(ActiveTenant {
+                column_name: "tenant_id",
+                value: SqlValue::I64(42),
+            })
+            .filter(TenantEntity::tenant_id.gt(3_i64))
+            .take(1)
+            .select_aggregate((
+                AggregateProjection::count_as("count"),
+                AggregateExpr::sum(TenantEntity::tenant_id).alias("total"),
+            ))
+            .unwrap()
+            .having(AggregateExpr::count_all().gt(SqlValue::I32(2)))
+            .aggregate_query();
+        let compiled = SqlServerCompiler::compile_aggregate(&query).unwrap();
+        assert!(!compiled.sql.contains("GROUP BY") && !compiled.sql.contains("OFFSET"));
+        assert_eq!(
+            compiled.params,
+            [SqlValue::I64(3), SqlValue::I64(42), SqlValue::I32(2)]
+        );
+        assert!(
+            set.query()
+                .select_aggregate((
+                    AggregateProjection::count_as("duplicate"),
+                    AggregateProjection::count_as("duplicate")
+                ))
+                .is_err()
+        );
     }
 
     #[test]

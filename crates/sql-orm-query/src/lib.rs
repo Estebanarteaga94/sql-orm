@@ -14,7 +14,8 @@ mod update;
 use sql_orm_core::{CrateIdentity, SqlValue};
 
 pub use aggregate::{
-    AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
+    AggregateComparison, AggregateExpr, AggregateOperand, AggregateOrderBy, AggregatePredicate,
+    AggregateProjection, AggregateQuery,
 };
 pub use delete::DeleteQuery;
 pub use expr::{BinaryOp, ColumnRef, Expr, SqlFunction, TableRef, UnaryOp};
