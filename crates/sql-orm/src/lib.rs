@@ -22,6 +22,7 @@ mod query_projection;
 mod raw_sql;
 mod soft_delete_runtime;
 mod tracking;
+mod typed_fields;
 
 pub use sql_orm_core as core;
 pub use sql_orm_macros as macros;
@@ -59,7 +60,10 @@ pub use soft_delete_runtime::{
     SoftDeleteContext, SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues,
     SoftDeleteValues,
 };
-pub use sql_orm_core::{EntityMetadata, NavigationKind, NavigationMetadata};
+pub use sql_orm_core::{
+    EntityFields, EntityMetadata, Field, NavigationKind, NavigationMetadata, Relation, ToMany,
+    ToOne,
+};
 pub use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, QueryExecution,
     SqlFunction,
@@ -78,6 +82,7 @@ pub use tracking::{
     TrackedEntityRegistration, TrackingRegistry, TrackingRegistryHandle,
     save_changes_operation_plan,
 };
+pub use typed_fields::{FieldOperand, FieldPredicateExt, NullableFieldExt, TextFieldExt};
 
 /// Provides entity metadata for code-first migration snapshot generation.
 ///
@@ -948,7 +953,6 @@ pub fn model_snapshot_json_from_source<S: MigrationModelSource>() -> Result<Stri
 
 pub mod prelude {
     pub use crate::AliasedEntityColumn;
-    pub use crate::ScalarExprExt;
     #[cfg(feature = "pool-bb8")]
     pub use crate::connect_shared_from_pool;
     #[cfg(feature = "static-sql")]
@@ -972,6 +976,10 @@ pub mod prelude {
     pub use crate::{
         AuditContext, AuditOperation, AuditProvider, AuditRequestValues, AuditValues,
         resolve_audit_values,
+    };
+    pub use crate::{
+        EntityFields, Field, FieldPredicateExt, NullableFieldExt, Relation, ScalarExprExt,
+        TextFieldExt, ToMany, ToOne,
     };
     #[cfg(feature = "pool-bb8")]
     pub use crate::{MssqlPool, MssqlPoolBuilder, MssqlPooledConnection};

@@ -1,4 +1,11 @@
 #[test]
+fn typed_fields_ui() {
+    let tests = trybuild::TestCases::new();
+    tests.pass("tests/ui/typed_fields_valid.rs");
+    tests.compile_fail("tests/ui/typed_fields_invalid.rs");
+}
+
+#[test]
 fn entity_derive_ui() {
     let tests = trybuild::TestCases::new();
 

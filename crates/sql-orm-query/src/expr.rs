@@ -1,4 +1,4 @@
-use sql_orm_core::{Entity, EntityColumn, SqlValue};
+use sql_orm_core::{Entity, EntityColumn, Field, SqlValue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableRef {
@@ -100,6 +100,26 @@ impl ColumnRef {
             rust_field: self.rust_field,
             column_name: self.column_name,
         }
+    }
+}
+
+impl<E: Entity, T> From<Field<E, T>> for ColumnRef {
+    fn from(field: Field<E, T>) -> Self {
+        let table = match field.alias() {
+            Some(alias) => TableRef::for_entity_as::<E>(alias),
+            None => TableRef::for_entity::<E>(),
+        };
+        Self::new(
+            table,
+            field.column().rust_field(),
+            field.column().column_name(),
+        )
+    }
+}
+
+impl<E: Entity, T> From<Field<E, T>> for Expr {
+    fn from(field: Field<E, T>) -> Self {
+        Self::Column(field.into())
     }
 }
 

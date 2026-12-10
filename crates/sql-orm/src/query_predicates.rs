@@ -116,36 +116,15 @@ impl<E: Entity> EntityColumnPredicateExt<E> for EntityColumn<E> {
     }
 
     fn contains(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "%")
     }
 
     fn starts_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "", "%")
     }
 
     fn ends_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "")
     }
 }
 
@@ -201,37 +180,25 @@ impl<E: Entity> EntityColumnPredicateExt<E> for AliasedEntityColumn<E> {
     }
 
     fn contains(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "%")
     }
 
     fn starts_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "", "%")
     }
 
     fn ends_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "")
     }
+}
+
+pub(crate) fn like_literal(column: Expr, value: String, prefix: &str, suffix: &str) -> Predicate {
+    let escaped = escape_like_literal(value);
+    Predicate::like_escaped(
+        column,
+        Expr::value(SqlValue::String(format!("{prefix}{escaped}{suffix}"))),
+        LIKE_ESCAPE_CHAR,
+    )
 }
 
 fn escape_like_literal(value: impl AsRef<str>) -> String {

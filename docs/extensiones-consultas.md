@@ -13,11 +13,25 @@ QRY-017 documenta seis capacidades futuras. Los nombres de tipos y métodos que 
 | Ventanas | Se pueden ordenar y paginar filas y grupos. | Diferir hasta necesitar un ranking o acumulado dentro de cada partición. |
 | `UNION` | Una consulta ya puede proyectar un DTO y aplicar `DISTINCT`. | Diferir hasta necesitar combinar dos proyecciones compatibles en un único resultado paginado. |
 
-Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. Con esa base, la siguiente entrega es API-002. Las rutas anidadas siguen en API-004, después de exponer las relaciones tipadas en API-003. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
+Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. API-002 ya expone campos y relaciones tipados en el checkout de desarrollo. Las rutas anidadas siguen en API-004, después de incorporar estos descriptores a la carga de relaciones en API-003. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
 
 ## Columnas con tipo de campo
 
-**Caso.** En un filtro de facturas, Rust debería aceptar texto prestado para el nombre del cliente y señalar el uso de una operación de texto sobre un importe. La propuesta añade un descriptor `Field<E, T>` que conserva el tipo del campo, incluida su nulabilidad. El derive lo expondría en un espacio propio, por ejemplo `Invoice::fields().amount`. El acceso actual `Invoice::amount` conserva su tipo y sus firmas. Un alias conserva también `E` y `T`.
+En el checkout de desarrollo, `#[derive(Entity)]` genera un descriptor `Field<E, T>` para cada columna y un `Relation<Origen, Destino, Cardinalidad>` para cada navegación. Con `sql_orm::prelude::*`, ambos están disponibles en `Entidad::fields()`. Si ya existe una columna llamada `fields`, se accede mediante `<Entidad as EntityFields>::fields()`.
+
+Por ejemplo, para buscar facturas por importe y por nombre del cliente se puede encadenar el mismo constructor hasta la ejecución. El argumento `nombre` puede ser un `&str`. El derive toma el nombre SQL y la clave foránea de los campos declarados en las entidades.
+
+```rust,ignore
+let factura = Invoice::fields();
+let cliente = Customer::fields();
+let filas = db.invoices.query()
+    .filter(factura.amount.gt(importe_minimo))
+    .where_has_relation(factura.customer, cliente.name.starts_with(nombre))?
+    .order_by(factura.id.asc())
+    .all().await?;
+```
+
+`where_has_relation` infiere el destino y también está disponible después de incluir una o varias relaciones. `aliased("c")` conserva el tipo del campo. Los campos `Option<T>` admiten `is_null()`, `is_not_null()` y comparaciones con `None` o con un valor de tipo `T`. Los símbolos existentes como `Invoice::id` se pueden usar en la misma cadena.
 
 | Entrega de API-002 | Criterio verificable |
 | --- | --- |
@@ -33,10 +47,12 @@ Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server
 Ejemplo de la **sintaxis propuesta**. La ruta indica que `product` parte de un ítem. El filtro de existencia selecciona los pedidos, y la carga de ítems conserva también los ítems visibles que no cumplen ese filtro.
 
 ```rust,ignore
+let pedido = Order::fields();
+let item = Item::fields();
 let pedidos = db.orders.query()
-    .where_has::<Item>("items", Item::quantity.gt(5_i64))?
-    .with(Order::items.then(Item::product))
-    .with(Order::payments)
+    .where_has_relation(pedido.items, item.quantity.gt(5_i64))?
+    .with(pedido.items.then(item.product))
+    .with(pedido.payments)
     .order_by(Order::id.asc())
     .paginate(page)
     .all().await?;

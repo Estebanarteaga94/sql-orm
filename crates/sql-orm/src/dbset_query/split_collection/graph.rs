@@ -226,6 +226,15 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self.query = self.query.only_deleted();
         self
     }
+    /// Filters by a generated relation, inferring its target from the descriptor.
+    pub fn where_has_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+        self,
+        relation: crate::Relation<E, J, C>,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        self.where_has::<J>(relation.name(), filter)
+    }
+
     pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
         mut self,
         nav: &'static str,

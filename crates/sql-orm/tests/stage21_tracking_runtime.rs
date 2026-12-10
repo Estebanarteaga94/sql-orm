@@ -100,7 +100,11 @@ async fn qry003_aliased_reads_preserve_tenant_isolation_and_visibility() -> Resu
         for (tenant_id, expected, total) in [(7, "visible", 2), (8, "other", 1)] {
             let scoped = db.with_tenant(RuntimeTenant {tenant_id});
             let query = scoped.users.query_with(sql_orm::query::SelectQuery::from_entity_as::<TrackedPolicyUser>("r"));
-            let rows = query.clone().all().await?;
+            let typed = query.clone().filter(TrackedPolicyUser::fields().name.aliased("r").eq(expected));
+            let legacy = query.clone().filter(TrackedPolicyUser::name.aliased("r").eq(expected.to_owned()));
+            assert_eq!(typed.all().await?, legacy.all().await?);
+            let visible = query.clone().filter(TrackedPolicyUser::fields().name.aliased("r").is_in(["visible", "deleted", "other"]));
+            let rows = visible.all().await?;
             assert_eq!(rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), vec![expected]);
             assert_eq!(query.with_deleted().count().await?, total);
         }

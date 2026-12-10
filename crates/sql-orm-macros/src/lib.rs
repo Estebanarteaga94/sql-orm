@@ -469,6 +469,9 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
 
     let mut columns = Vec::new();
     let mut column_symbols = Vec::new();
+    let descriptor = format_ident!("__SqlOrmFieldsFor{}", ident);
+    let mut typed_fields = Vec::new();
+    let mut field_initializers = Vec::new();
     let mut primary_key_columns = Vec::new();
     let mut primary_key_value_expr = None;
     let mut persist_mode_expr = None;
@@ -515,6 +518,15 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                 self.#field_ident = persisted.#field_ident;
             });
 
+            let cardinality = match navigation.kind {
+                NavigationKindConfig::HasMany => quote!(::sql_orm::core::ToMany),
+                _ => quote!(::sql_orm::core::ToOne),
+            };
+            typed_fields.push(
+                quote!(pub #field_ident: ::sql_orm::core::Relation<#ident, #target, #cardinality>),
+            );
+            field_initializers
+                .push(quote!(#field_ident: ::sql_orm::core::Relation::new(#rust_field)));
             navigations.push(PendingNavigation {
                 rust_field,
                 kind: navigation.kind,
@@ -653,6 +665,10 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             }
         });
 
+        let field_ty = &field.ty;
+        typed_fields.push(quote!(pub #field_ident: ::sql_orm::core::Field<#ident, #field_ty>));
+        field_initializers
+            .push(quote!(#field_ident: ::sql_orm::core::Field::new(&#ident::#field_ident)));
         column_symbols.push(quote! {
             pub const #field_ident: ::sql_orm::core::EntityColumn<#ident> =
                 ::sql_orm::core::EntityColumn::new(#rust_field, #column_name);
@@ -1361,6 +1377,16 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         #tenant_context_bound_check
 
         #metadata_static
+
+        const _: () = {
+            pub struct #descriptor { #(#typed_fields,)* }
+            impl ::sql_orm::core::EntityFields for #ident {
+                type Fields = #descriptor;
+                fn fields() -> Self::Fields {
+                    #descriptor { #(#field_initializers,)* }
+                }
+            }
+        };
 
         #[allow(non_upper_case_globals)]
         impl #ident {

@@ -7,6 +7,13 @@ their `.query()` calls and published signatures. The proposed typed relation
 entry is `.with(Relation)`. It can infer the target and cardinality from the
 descriptor while keeping `include::<Target>("name")?` callable as written.
 
+With the prelude imported, `Order::fields()` exposes each mapped column with its
+Rust type and each navigation with its source, target and cardinality. For
+example, `query.where_has_relation(Order::fields().customer, Customer::fields().name.eq(name))?`
+accepts a borrowed `&str`. It returns the same builder shape, including when
+used after a single or collection include. Typed comparisons share the SQL
+compiler and parameter binding path with existing column predicates.
+
 | Call | Current builder | Target composition |
 | --- | --- | --- |
 | Include a relationship | Singular `include` returns a graph builder with `first/all`. Collection `include_many` returns a builder with `first/all`. Both can chain further independent root navigations through batched reads. Repeated paths and aliases are rejected. | `with` preserves entity terminals, filters, ordering and root pagination. Paths accumulate. Identical paths load once. Conflicting settings identify the path in the error. |

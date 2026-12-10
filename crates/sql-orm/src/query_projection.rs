@@ -70,6 +70,12 @@ impl SelectProjections for Expr {
     }
 }
 
+impl<E: Entity, T> SelectProjections for crate::Field<E, T> {
+    fn into_select_projections(self) -> Vec<SelectProjection> {
+        vec![self.into()]
+    }
+}
+
 impl<E> SelectProjections for EntityColumn<E>
 where
     E: Entity,

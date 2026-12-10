@@ -144,6 +144,15 @@ impl<E: Entity> DbSetQuery<E> {
         Ok(sub)
     }
 
+    /// Filters by a generated relation, inferring its target from the descriptor.
+    pub fn where_has_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+        self,
+        relation: crate::Relation<E, J, C>,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        self.where_has::<J>(relation.name(), filter)
+    }
+
     /// Keeps roots with a matching related row, independently of any include.
     pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
         self,
@@ -814,6 +823,12 @@ impl GroupByExpressions for Expr {
     }
 }
 
+impl<E: Entity, T> GroupByExpressions for crate::Field<E, T> {
+    fn into_group_by_expressions(self) -> Vec<Expr> {
+        vec![self.into()]
+    }
+}
+
 impl<E> GroupByExpressions for EntityColumn<E>
 where
     E: Entity,
@@ -1179,6 +1194,15 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         self
     }
 
+    /// Filters by a generated relation, inferring its target from the descriptor.
+    pub fn where_has_relation<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+        self,
+        relation: crate::Relation<E, K, C>,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        self.where_has::<K>(relation.name(), filter)
+    }
+
     /// Filters roots by related rows while preserving the include's own join.
     pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity>(
         mut self,
@@ -1341,6 +1365,15 @@ pub struct DbSetQueryIncludeMany<E: Entity, J: Entity> {
 }
 
 impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
+    /// Filters by a generated relation, inferring its target from the descriptor.
+    pub fn where_has_relation<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+        self,
+        relation: crate::Relation<E, K, C>,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        self.where_has::<K>(relation.name(), filter)
+    }
+
     /// Filters roots by related rows while preserving the include's own join.
     pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity>(
         mut self,

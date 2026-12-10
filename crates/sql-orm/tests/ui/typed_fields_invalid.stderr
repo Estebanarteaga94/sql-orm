@@ -1,0 +1,49 @@
+error[E0308]: mismatched types
+  --> tests/ui/typed_fields_invalid.rs:20:38
+   |
+20 |     let _ = query.where_has_relation(Article::fields().author, Author::fields().id.eq(1));
+   |                   ------------------ ^^^^^^^^^^^^^^^^^^^^^^^^ expected `Relation<Author, _, _>`, found `Relation<Article, Author, ToOne>`
+   |                   |
+   |                   arguments to this method are incorrect
+   |
+   = note: expected struct `Relation<Author, _, _>`
+              found struct `Relation<Article, Author, ToOne>`
+note: method defined here
+  --> src/dbset_query.rs
+   |
+   |     pub fn where_has_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+   |            ^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `contains` found for struct `sql_orm::Field<E, T>` in the current scope
+  --> tests/ui/typed_fields_invalid.rs:25:16
+   |
+25 |     let _ = id.contains("1");
+   |                ^^^^^^^^ method not found in `sql_orm::Field<Article, i64>`
+
+error[E0277]: the trait bound `&str: FieldOperand<i64>` is not satisfied
+  --> tests/ui/typed_fields_invalid.rs:26:19
+   |
+26 |     let _ = id.eq("1");
+   |                -- ^^^ the trait `FieldOperand<i64>` is not implemented for `&str`
+   |                |
+   |                required by a bound introduced by this call
+   |
+help: `&str` implements trait `FieldOperand<T>`
+  --> src/typed_fields.rs
+   |
+   | impl FieldOperand<String> for &str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FieldOperand<std::string::String>`
+...
+   | impl FieldOperand<Option<String>> for &str {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FieldOperand<Option<std::string::String>>`
+note: required by a bound in `sql_orm::FieldPredicateExt::eq`
+  --> src/typed_fields.rs
+   |
+   |     fn eq(self, value: impl FieldOperand<T>) -> Predicate {
+   |                             ^^^^^^^^^^^^^^^ required by this bound in `FieldPredicateExt::eq`
+
+error[E0599]: no method named `is_null` found for struct `sql_orm::Field<E, T>` in the current scope
+  --> tests/ui/typed_fields_invalid.rs:27:16
+   |
+27 |     let _ = id.is_null();
+   |                ^^^^^^^ method not found in `sql_orm::Field<Article, i64>`

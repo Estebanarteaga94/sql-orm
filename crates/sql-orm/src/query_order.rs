@@ -29,6 +29,17 @@ impl<E: Entity> EntityColumnOrderExt<E> for EntityColumn<E> {
     }
 }
 
+impl<E: Entity, T> EntityColumnOrderExt<E> for crate::Field<E, T> {
+    fn asc(self) -> OrderBy {
+        let column = sql_orm_query::ColumnRef::from(self);
+        OrderBy::new(column.table, column.column_name, SortDirection::Asc)
+    }
+    fn desc(self) -> OrderBy {
+        let column = sql_orm_query::ColumnRef::from(self);
+        OrderBy::new(column.table, column.column_name, SortDirection::Desc)
+    }
+}
+
 impl<E: Entity> EntityColumnOrderExt<E> for AliasedEntityColumn<E> {
     fn asc(self) -> OrderBy {
         let column = self.column_ref();

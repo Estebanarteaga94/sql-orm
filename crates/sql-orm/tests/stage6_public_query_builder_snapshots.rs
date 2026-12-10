@@ -40,6 +40,18 @@ fn public_query_builder_snapshot_preserves_sql_and_parameter_order() {
     )
     .unwrap();
 
+    let fields = SnapshotUser::fields();
+    let typed = sql_orm::query::SelectQuery::from_entity::<SnapshotUser>()
+        .filter(
+            fields
+                .active
+                .eq(true)
+                .and(fields.email.contains("@example.com")),
+        )
+        .order_by(fields.email.desc())
+        .paginate(PageRequest::new(2, 20).to_pagination());
+    assert_eq!(SqlServerCompiler::compile_select(&typed).unwrap(), compiled);
+
     assert_snapshot!(
         "public_query_builder_compiled_select",
         render_snapshot(&compiled)
