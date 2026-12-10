@@ -65,6 +65,8 @@ runtime que exige la ficha; no asumir que ya existe un fixture de integración.
 
 ## Secuencia recomendada
 
+Las [fichas complementarias de mejora del ORM](tareas-mejoras-orm.md) cubren la fachada tipada, `query!`, `sql!`, verificación con SQL Server, persistencia y documentación. Sus dependencias reutilizan los IDs QRY de esta etapa.
+
 QRY-001 a QRY-007 primero; después QRY-008 a QRY-010. QRY-011 y QRY-012
 resuelven el caso original de orden con todos sus ítems. QRY-013 a QRY-016
 completan la composición respetando dependencias. QRY-017 abre diseños futuros.

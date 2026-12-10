@@ -1,0 +1,194 @@
+# Tareas de mejora del ORM
+
+Corte del 10 de diciembre de 2026 sobre `67d9924`. Las fichas amplían las [17 tareas de corrección y composición](query-construction-tasks.md). Cada ficha define un entregable independiente; su ejecución se sigue por ID en el tablero local `docs/tasks.md`. Las macros y los nuevos métodos son propuestas hasta superar su criterio de aceptación.
+
+## Por dónde empezar
+
+1. Iniciar QRY-001, QRY-002 y QRY-003 para corregir nulos, paginación y políticas. En paralelo se pueden preparar VAL-001, VAL-002, API-001 y las correcciones documentales DOC-001 a DOC-003.
+2. Seguir las dependencias existentes hasta QRY-011, QRY-012 y QRY-013. El primer hito de usuario es conservar `first/all` y paginar raíces con colecciones completas. API-002 y API-003 añaden la entrada tipada sobre esa capacidad.
+3. Completar rutas anidadas y reportes antes de cerrar la paridad de `query!`. La vía de `sql!` puede comenzar en SQL-001: analiza T-SQL literal y tiene su propia cadena de dependencias.
+4. Las tareas P3 cubren ampliaciones posteriores. La validación offline de `sql!` funciona sin configurar una base en cada compilación. La integración en editor y la comprobación conectada se entregan por separado.
+
+**Trazabilidad.** QRY-001–007 cubren corrección; QRY-008–010, conjuntos y existencia; QRY-011–013, carga y paginación; QRY-014–016, órdenes y agregados. QRY-017 conserva la decisión sobre extensiones como CTE, ventanas, `CASE` y `UNION`. Las fichas API implementan la fachada y las extensiones priorizadas sobre esos contratos. Las tareas DOC cubren los cinco hallazgos de revisión: versiones y tracking en DOC-001, primer recorrido en DOC-002, predicados y políticas en DOC-003.
+
+**Evidencia de cierre.** Aplicar la [validación común](query-construction-tasks.md#validación-común). En la ficha local registrar comando y resultado del fixture público, snapshot o integración indicado, así como las limitaciones observadas. Un diseño se verifica documentalmente; una capacidad de runtime requiere el comportamiento ejecutado. P1 corresponde a corrección y bases de validación, P2 a ampliaciones funcionales y P3 a extensiones posteriores.
+
+## Constructor fluido
+
+### API-001
+
+**P1 · Compatibilidad y contrato del constructor.**
+
+- Dependencias: ninguna.
+- Entregable: Definir en `sql-orm` las formas entidad, grafo, DTO y grupo y sus terminales. Elegir una entrada aditiva para relaciones tipadas; conservar `.query()` y las firmas publicadas. Especificar qué se acumula, qué crea un ámbito y qué combinación devuelve error.
+- Aceptación: Matriz de llamadas antes/después para `include`, `select`, `group_by`, `take` y `first`. Fixtures de un consumidor legado y ejemplos objetivo. Incluye proyección repetida, dos ventanas y página antes de agrupar; documenta la diferencia con el comportamiento legado de QRY-015.
+
+### API-002
+
+**P2 · Generar símbolos tipados de columnas y relaciones.**
+
+- Dependencias: API-001, QRY-007, QRY-017.
+- Entregable: Implementar en `core`, `macros` y la fachada la estrategia aditiva de símbolos con tipo de campo, origen, destino y cardinalidad. Admitir texto prestado cuando el campo lo permita. Reutilizar la metadata de `Entity`.
+- Aceptación: `trybuild` acepta dos relaciones distintas al mismo destino y una comparación de texto con `&str`. Rechaza relación ajena, operador textual sobre un entero y tipos incompatibles. El consumidor legado sigue compilando.
+
+### API-003
+
+**P2 · Conservar terminales y filtros al incluir relaciones.**
+
+- Dependencias: API-002, QRY-012, QRY-013.
+- Entregable: Exponer sobre la fachada tipada la carga de varias relaciones ya implementada por QRY. Preservar filtros opcionales, orden, página, `first/all` y clonación de una base. Los conteos omiten joins exclusivos de carga; los joins explícitos conservan su cardinalidad.
+- Aceptación: `filter → include → first` devuelve `None`, una raíz vacía o una raíz con doce hijos. `include → filter → paginate → all` conserva veinte raíces distintas, sus hijos y un desempate estable. Repetir la misma ruta no duplica cargas. Comparar filas, orden, conteos y número de sentencias en SQL Server.
+
+### API-004
+
+**P2 · Resolver rutas anidadas y joins por relación.**
+
+- Dependencias: API-003, QRY-010, QRY-017.
+- Entregable: Implementar descriptores de ruta en la fachada y su carga por nivel. Integrar `where_has`, joins por navegación, alias de autojoin y políticas por destino; preservar las reglas de joins manuales.
+- Aceptación: Una consulta filtra padres por existencia y carga todos sus hijos visibles, el destino opcional del segundo nivel y una colección hermana. Cubrir dos tenants, fila oculta, ausencia de nietos, conexión transaccional, deduplicación de rutas y fallo de lote sin devolver un grafo parcial.
+
+### API-005
+
+**P2 · Exponer proyecciones y agregados componibles.**
+
+- Dependencias: API-002, QRY-006, QRY-014, QRY-015, QRY-016.
+- Entregable: Conectar la selección de DTO, funciones tipadas, alias y expresiones agregadas reutilizables con `all/first`. Conservar el ámbito de `WHERE` y `HAVING`, tipos SQL y nulabilidad. Diagnosticar combinaciones que borrarían filtros, selección o ventana.
+- Aceptación: Un DTO de `LEFT JOIN` admite un destino ausente. Un reporte reutiliza la misma suma en selección y orden, filtra antes de agrupar aunque `filter` aparezca después, y pagina grupos. Grafo más DTO en ambos órdenes, alias duplicado y columna sin agrupar fallan antes del driver.
+
+## Macros de consulta
+
+### MAC-001
+
+**P2 · Implementar el núcleo diferido de `query!`.**
+
+- Dependencias: API-002, API-003.
+- Entregable: En `sql-orm-macros`, analizar raíz, filtros, includes, parámetros y orden/página. Expandir a la fachada con spans de origen y reexportar desde `sql-orm`. Permitir filtros previos y terminales Rust posteriores.
+- Aceptación: Macro y cadena producen igual tipo, SQL y parámetros para clave simple y página. Un argumento con efectos se evalúa una vez por aparición. Compila con dependencia renombrada y desde otro crate; un campo inexistente identifica el token.
+
+### MAC-002
+
+**P2 · Ampliar `query!` a relaciones, DTO y reportes.**
+
+- Dependencias: MAC-001, API-004, API-005.
+- Entregable: Añadir `exists`, includes anidados, aliases de joins, `select`, `distinct`, `group by` y `having` mediante el mismo plan fluido.
+- Aceptación: Pares de fixtures comparan resultados, orden de parámetros y lecturas por lote para consulta con existencia, DTO con join externo y reporte agrupado. Alias fuera de ámbito, dos ventanas y proyección incompatible producen diagnósticos localizados.
+
+## T-SQL literal comprobado en compilación
+
+### SQL-001
+
+**P2 · Definir y analizar el subconjunto inicial de T-SQL.**
+
+- Dependencias: ninguna.
+- Entregable: Elegir con un corpus reproducible un analizador del dialecto y delimitar el primer corte a una lectura `SELECT` estática. Compartir con `raw_sql` las reglas de parámetros `@Pn`; conservar el texto y los rangos de bytes para el diagnóstico.
+- Aceptación: Fixtures de SELECT, alias, joins soportados, comentarios, identificadores entre corchetes, cadenas con comillas y parámetros repetidos. Rechazar sintaxis incorrecta, aridad incorrecta y construcciones fuera del subconjunto con mensajes distintos. Verificar que los contratos de `raw()` existentes se conservan.
+
+### SQL-002
+
+**P2 · Resolver tablas, columnas y alias contra un snapshot offline.**
+
+- Dependencias: SQL-001.
+- Entregable: Usar el `ModelSnapshot` versionado indicado por el consumidor. Definir resolución de esquema, alias, columnas ambiguas, tipos y nulabilidad del subconjunto. Registrar versión/huella del catálogo y dependencia de compilación sobre el archivo.
+- Aceptación: Desde un proyecto consumidor sin conexión, aceptar SQL válido; señalar tabla/columna desconocida y referencia ambigua. Cambiar solo el snapshot obliga a revalidar. Probar esquema no predeterminado y distinguir objeto externo no catalogado de error sintáctico.
+
+### SQL-003
+
+**P2 · Exponer `sql!` y sus diagnósticos en Rust estable.**
+
+- Dependencias: SQL-002.
+- Entregable: Implementar la macro para un literal y argumentos Rust. Generar el enlace de parámetros y ejecución reutilizando el camino de SQL manual. Documentar mapeo de salida a `FromRow` y alcance de comprobación de tipos. El texto sigue el contrato explícito de políticas de raw SQL.
+- Aceptación: `cargo check` pasa para una consulta válida sin conexión y falla con una columna mal escrita o un parámetro faltante. `trybuild` verifica literal, línea/columna SQL y fragmento con indicador, incluyendo multilínea, escapes y Unicode. Probar resultado y parámetros contra SQL Server y aceptación de un literal raw de Rust.
+
+### SQL-004
+
+**P3 · Validar metadatos externos con SQL Server de forma opcional.**
+
+- Dependencias: SQL-003.
+- Entregable: Añadir a la CLI una comprobación explícita para vistas y objetos externos al snapshot mediante descripción de resultados; definir cómo versionar/refrescar la metadata y cómo informar SQL no describible.
+- Aceptación: Una vista válida y otra con forma cambiada producen resultados distinguibles. La compilación offline usa la metadata guardada. Sin conexión se obtiene un diagnóstico en el comando que la requiere; consultas, tokens y credenciales sensibles quedan fuera del informe.
+
+### SQL-005
+
+**P3 · Resaltar el rango exacto del error en el editor.**
+
+- Dependencias: SQL-003.
+- Entregable: Exponer los diagnósticos del analizador a una integración de editor mediante rangos de fuente. En Rust estable el mensaje de compilación señala el literal y muestra el fragmento SQL; el editor traduce el rango interno.
+- Aceptación: Una prueba de integración marca solo la columna errónea en un literal normal, raw y multilínea. Cubrir escapes, caracteres multibyte, coordenadas del protocolo y desaparición del diagnóstico al corregir el texto.
+
+## Verificación y operación
+
+### VAL-001
+
+**P1 · Ejecutar integración real con SQL Server en CI.**
+
+- Dependencias: ninguna.
+- Entregable: Preparar una base efímera en el workflow, ejecutar casos de CRUD, transacciones, aislamiento por tenant y relaciones y exigir evidencia de conexión y pruebas ejecutadas. Mantener los checks rápidos del workspace.
+- Aceptación: El trabajo falla si falta la conexión o no corre ningún caso real. Con la base disponible verifica commit/rollback y filas de dos tenants. Deja un resumen reproducible, sin credenciales; los flujos con `pool-bb8` prueban la feature activa.
+
+### VAL-002
+
+**P1 · Aplicar el límite de filas del include durante la lectura.**
+
+- Dependencias: ninguna.
+- Entregable: En Tiberius y `DbSetQueryIncludeMany`, contar filas durante la lectura y abortar al observar límite + 1 sin materializar todo el join. Definir cierre/drenaje del stream para reutilización segura de la conexión.
+- Aceptación: Probar exactamente N y N+1 con un contador de filas materializadas, error sin grafo parcial y una consulta posterior en la misma conexión. La ruta explícita sin límite conserva su contrato.
+
+### VAL-003
+
+**P2 · Inspeccionar SQL, políticas y plan de carga sin ejecutar.**
+
+- Dependencias: QRY-003, QRY-011.
+- Entregable: Exponer desde la fachada una vista del plan efectivo. Mostrar SQL parametrizado, tipos y fases de carga; identificar los lotes dependientes de claves todavía desconocidas. Reutilizar compilador y planificador.
+- Aceptación: Inspeccionar una raíz con alias y colección no hace E/S. Snapshot con predicados de tenant/borrado lógico y forma de lotes; al ejecutar, contrastar plantillas y sentencias observadas sin registrar valores sensibles.
+
+### VAL-004
+
+**P2 · Certificar el recorrido completo de consultas.**
+
+- Dependencias: API-004, API-005, MAC-002, VAL-001, VAL-003.
+- Entregable: Integrar en CI el caso de existencia de un hijo, página de raíces, dos rutas de carga y políticas, junto con el reporte por grupos. Compartir datos de prueba para las formas fluida y macro.
+- Aceptación: Contra SQL Server comprobar páginas sin pérdidas, todos los hijos visibles, cero consultas de hijos para página vacía, límites de parámetros y conteo de lecturas por lote al aumentar el número de padres. Comparar los resultados con SQL de referencia.
+
+## Persistencia con claves compuestas
+
+### PK-001
+
+**P3 · Implementar claves compuestas en CRUD.**
+
+- Dependencias: ninguna.
+- Entregable: Partir del [diseño de claves compuestas](tracking-unit-of-work.md#composite-primary-key-design). Representar explícitamente la clave ordenada y completar find/insert/update/delete con todos sus componentes y políticas.
+- Aceptación: Dos filas con el primer componente igual se leen y modifican por separado. Probar clave incompleta, tipos erróneos, aislamiento por tenant, concurrencia y compatibilidad con clave simple.
+
+### PK-002
+
+**P3 · Integrar claves compuestas con Active Record y tracking.**
+
+- Dependencias: PK-001.
+- Entregable: Propagar la identidad completa a Active Record, registro de identidades, reconciliación y `save_changes`. Documentar los límites restantes para FK compuestas en grafos.
+- Aceptación: Dos identidades que comparten un componente conservan snapshots independientes. Una identidad duplicada respeta las reglas existentes. Probar rollback y conflicto de concurrencia; rutas de grafo aún no soportadas fallan antes de E/S.
+
+## Documentación de adopción
+
+### DOC-001
+
+**P1 · Corregir el historial y las garantías de persistencia.**
+
+- Dependencias: ninguna.
+- Entregable: Contrastar tags y commits para corregir el changelog, README, seguridad y release. Explicar con tres casos cuándo escribe CRUD directo, cuándo escribe `save_changes` y qué registra un include.
+- Aceptación: La capacidad indicada para cada versión tiene referencia verificable. Las guías coinciden sobre pool, tracking y downgrade; las mejoras posteriores a la etiqueta se identifican en `Unreleased`.
+
+### DOC-002
+
+**P1 · Hacer ejecutable el quickstart desde una base vacía.**
+
+- Dependencias: ninguna.
+- Entregable: Usar un modelo coherente de principio a fin, una migración y la misma consulta en README, guía y fixture del consumidor. Recuperar la fila antes de eliminarla.
+- Aceptación: Con un proyecto nuevo se genera y aplica el esquema, se inserta, recupera, actualiza y elimina una fila. Registrar comando, versión y resultado; la prueba de compilación usa el código publicado.
+
+### DOC-003
+
+**P1 · Publicar garantías de consultas y matriz de políticas.**
+
+- Dependencias: ninguna.
+- Entregable: Ilustrar nulos, orden/límite y primera fila con Rust y SQL efectivo. Documentar por separado raíz, navegación incluida, join manual y raw SQL en una tabla con un caso de tenant y borrado lógico.
+- Aceptación: Cada ejemplo remite a una prueba de comportamiento de la versión documentada. Mostrar el filtro del destino en `ON`, la raíz preservada y qué predicados escribe el consumidor en join manual y raw SQL.
