@@ -1,0 +1,96 @@
+# Extensiones propuestas para el constructor de consultas
+
+## Decisión de alcance
+
+QRY-017 documenta seis capacidades futuras. Los nombres de tipos y métodos que aparecen como propuestas sirven para evaluar la API. La guía del constructor describe lo que se puede usar hoy. [Constructor actual](query-builder.md) · [Contrato de compatibilidad](../crates/sql-orm/src/query_contract.md)
+
+| Capacidad | Punto de partida del ORM | Prioridad propuesta y motivo |
+| --- | --- | --- |
+| Columnas con tipo de campo | `EntityColumn<E>` identifica la entidad. El compilador del ORM comprueba operandos con la metadata disponible. | Primero, API-002. Los errores de campo pueden señalarse en Rust y los símbolos se reutilizan en relaciones y macros. |
+| Includes anidados | QRY-011–013 cargan colecciones por lotes, paginan raíces y combinan relaciones independientes. | Después de API-002 y API-003, mediante API-004. Resuelve el salto de un hijo a su propia relación dentro de la misma consulta. |
+| `CASE` | Las expresiones ya admiten operadores y funciones conocidas; QRY-016 permite componer agregados. | Diferir. Es el primer candidato para reportes que realmente necesiten clasificación condicional. |
+| CTE | Las subconsultas de existencia y pertenencia ya tienen ámbito propio. | Diferir hasta necesitar una fuente proyectada reutilizable por nombre. |
+| Ventanas | Se pueden ordenar y paginar filas y grupos. | Diferir hasta necesitar un ranking o acumulado dentro de cada partición. |
+| `UNION` | Una consulta ya puede proyectar un DTO y aplicar `DISTINCT`. | Diferir hasta necesitar combinar dos proyecciones compatibles en un único resultado paginado. |
+
+La base de esta recomendación es la implementación local de QRY-008–016 y sus pruebas. Continúan abiertas comprobaciones de P1 y de ejecución de P2 en SQL Server. La decisión de iniciar implementación se toma al cerrar las dependencias de la ficha correspondiente. API-002 y API-004 ya existen en el backlog. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
+
+## Columnas con tipo de campo
+
+**Caso.** En un filtro de facturas, Rust debería aceptar texto prestado para el nombre del cliente y señalar el uso de una operación de texto sobre un importe. La propuesta añade un descriptor `Field<E, T>` que conserva el tipo del campo, incluida su nulabilidad. El derive lo expondría en un espacio propio, por ejemplo `Invoice::fields().amount`. El acceso actual `Invoice::amount` conserva su tipo y sus firmas. Un alias conserva también `E` y `T`.
+
+| Entrega de API-002 | Criterio verificable |
+| --- | --- |
+| AST y metadata | Convertir el descriptor validado a los `ColumnRef`, `Expr` y parámetros actuales. Dos campos con el mismo tipo Rust conservan sus respectivos nombres SQL. |
+| Compilador | Mantener las comprobaciones de ámbito, aridad y metadata para expresiones dinámicas y joins. Un filtro tipado y su equivalente actual producen el mismo SQL, tipo de parámetro y orden de binds. |
+| API y derive | Generar símbolos sin colisionar con campos renombrados ni con los símbolos actuales. En `trybuild`, aceptar `&str` para texto, rechazar comparaciones incompatibles y comprobar el tratamiento explícito de `Option<T>` y nulos. Compilar también un consumidor legado. |
+| Runtime | Comparar filas consultadas por ambas APIs sobre una raíz con alias, dos tenants, campos nulos y una fila con borrado lógico. Ambas pasan por la ruta de políticas de la raíz. |
+
+## Includes anidados
+
+**Caso.** Obtener una página de pedidos con todos sus ítems visibles, el producto opcional de cada ítem y los pagos del pedido. La propuesta compone descriptores de relación en una ruta con origen, destino y cardinalidad por tramo. La entrada tipada prevista es `.query().with(ruta)`. Los métodos actuales `include` e `include_many` siguen disponibles para relaciones directas.
+
+Ejemplo de la **sintaxis propuesta**. La ruta indica que `product` parte de un ítem. El filtro de existencia selecciona los pedidos, y la carga de ítems conserva también los ítems visibles que no cumplen ese filtro.
+
+```rust,ignore
+let pedidos = db.orders.query()
+    .where_has::<Item>("items", Item::quantity.gt(5_i64))?
+    .with(Order::items.then(Item::product))
+    .with(Order::payments)
+    .order_by(Order::id.asc())
+    .paginate(page)
+    .all().await?;
+```
+
+| Entrega de API-004 | Criterio verificable |
+| --- | --- |
+| Plan de carga | Representar las rutas como un árbol de tramos. `items` e `items.product` comparten la lectura de ítems. Rutas idénticas se cargan una vez; configuraciones incompatibles del mismo tramo producen un error que identifica la ruta. |
+| Compilador | Seleccionar primero la página de raíces y generar por nivel lotes acotados a las claves visibles del nivel anterior. Usar alias distintos en autorrelaciones y aplicar tenant y borrado lógico en cada destino. Conservar la semántica explícita de los joins manuales. |
+| API | Validar que cada relación parte del destino anterior. Distinguir el predicado que califica pedidos por existencia del filtro que restringe la colección cargada. Probar una relación del origen equivocado y dos caminos distintos hacia el mismo tipo. |
+| Runtime | Página de un pedido con doce ítems y dos pagos, un producto compartido y otro ausente. Comprobar colecciones completas, ausencia de filas de otro tenant, reutilización de snapshots y una lectura por lote y tramo. Un nivel vacío omite la siguiente lectura; un lote fallido devuelve error. Ejecutar también dentro de una transacción. |
+
+El primer alcance propuesto conserva la restricción del cargador por lotes a claves simples. Cada camino tiene una longitud explícita y finita. [Carga de relaciones actual](navigation.md) · [Ficha API-004](tareas-mejoras-orm.md#api-004)
+
+## CASE
+
+**Caso.** Etiquetar cada factura como vencida, pendiente o pagada en la proyección del listado. La primera propuesta cubre `CASE WHEN` sobre filas. El orden de las ramas decide el resultado.
+
+| Entrega diferida | Diseño y aceptación |
+| --- | --- |
+| AST | Añadir a una futura versión de `Expr` un nodo con pares ordenados de predicado y resultado, y un resultado alternativo opcional. Exigir al menos una rama y tipos de resultado compatibles. |
+| Compilador | Compilar ramas dentro del ámbito de la fila, con los valores de negocio parametrizados en orden textual. Probar alias fuera de ámbito y resultados incompatibles. |
+| API | Exponer una expresión proyectable con alias para DTO. Mantener separadas las expresiones de fila y de agregado. Registrar la migración de los consumidores que hacen `match` exhaustivo del enum público antes de añadir la variante. |
+| Runtime | Con dos condiciones verdaderas gana la primera. Con predicado desconocido por NULL se prueba la siguiente. Sin coincidencia ni alternativa se obtiene NULL. Contrastar valores y tipos de DTO con filas visibles y ocultas por políticas. |
+
+## CTE
+
+**Caso.** Calcular totales por cliente una vez en la definición de un reporte y referenciarlos por nombre en la consulta exterior. La primera propuesta admite CTE de lectura, sin recursión. El nombre representa una definición lógica y no implica materialización en SQL Server.
+
+| Entrega diferida | Diseño y aceptación |
+| --- | --- |
+| AST | Modelar definiciones ordenadas con nombre, proyección exportada y consulta final. Una fuente CTE expone solo sus columnas proyectadas. |
+| Compilador | Emitir un solo `WITH`, validar nombres duplicados, referencias adelantadas y ciclos; numerar parámetros de las definiciones y después los del consumidor. |
+| API | Proponer una fuente de proyección componible que deje intacto el uso de `SelectQuery::from_entity`. Una referencia al resultado exportado produce filas de DTO. |
+| Runtime | Un reporte con dos referencias a la misma definición devuelve los totales esperados. Probar definición vacía, nombres de columna repetidos y dos tenants. Cada lectura de entidad aplica sus políticas dentro de la definición; la referencia exterior trabaja con las columnas exportadas. |
+
+## Funciones de ventana
+
+**Caso.** Mostrar las dos últimas facturas de cada cliente conservando las columnas de cada factura. Proponer primero `ROW_NUMBER()` con partición y orden explícitos. Los marcos para acumulados y otras funciones tendrían una ficha posterior.
+
+| Entrega diferida | Diseño y aceptación |
+| --- | --- |
+| AST | Modelar función, expresiones de partición y criterios de orden en una expresión de proyección. Separar el orden de la ventana del orden final. |
+| Compilador | Emitir `ROW_NUMBER() OVER (PARTITION BY … ORDER BY …)`. Rechazar el uso directo en `WHERE` o `HAVING` del mismo nivel. Para filtrar el ranking se necesita un ámbito exterior, por ejemplo la CTE propuesta. |
+| API | Proyectar el ranking en un DTO como `i64`. Reutilizar los criterios de orden existentes. El consumidor especifica una clave de desempate cuando requiere resultados repetibles. |
+| Runtime | Dos clientes con facturas de la misma fecha, desempate por PK y una factura oculta. Verificar ranking consecutivo por cliente sobre filas visibles y las dos primeras de cada uno. Paginar el resultado exterior después de filtrar el ranking. |
+
+## UNION y UNION ALL
+
+**Caso.** Mostrar movimientos de ingresos y egresos en un DTO común y paginar la lista completa. La propuesta distingue la conservación de duplicados en `UNION ALL` y su eliminación en `UNION`.
+
+| Entrega diferida | Diseño y aceptación |
+| --- | --- |
+| AST | Introducir un nodo de operación de conjuntos con dos consultas proyectadas y una política de duplicados explícita. Validar aridad, orden y tipos de las columnas; derivar nulabilidad de ambas ramas. |
+| Compilador | Emitir cada rama con su ámbito propio y un único recorrido de parámetros. Resolver el orden exterior sobre la proyección común, cuyos nombres proceden de la primera rama; aplicar la página al conjunto. |
+| API | Proponer composición de consultas que materializan DTO compatibles. Conservar los terminales de las consultas individuales. La primera entrega cubre resultados planos. |
+| Runtime | Con ramas `[A, B]` y `[B, C]`, esperar cuatro filas con `ALL` y tres con eliminación de duplicados. Probar rama vacía, NULL, tipos incompatibles y numeración de binds. Aplicar tenant y borrado lógico dentro de cada rama antes de combinar; verificar la página final con orden determinista. |

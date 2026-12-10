@@ -539,7 +539,7 @@ include joins have the policy behavior described above.
   validated. For example, the compiler currently accepts `LOWER()` with no
   arguments (QRY-007).
 - `CASE`, CTEs, window functions and `UNION` have no dedicated AST support.
-  Further designs, including nested includes, are tracked in QRY-017.
+  The [QRY-017 design proposal](extensiones-consultas.md) covers these operations, typed fields and nested includes.
 
 ## Related
 

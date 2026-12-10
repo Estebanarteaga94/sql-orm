@@ -240,3 +240,5 @@ singulares ausentes quedan vacías y las colecciones ausentes se cargan vacías.
 - Archivos: sección 8 del plan maestro, `docs/tasks.md` y guías de consultas.
 - Entregable: decisiones y tareas separadas para columnas con tipo de campo en compilación, includes anidados, `CASE`, CTE, ventanas y `UNION`. Para cada capacidad, aportar un caso consumidor, AST propuesto, compatibilidad, políticas y matriz de pruebas; solo abrir implementación de los casos priorizados. Los nombres nuevos deben marcarse como propuestas.
 - Aceptación: cada extensión elegida queda dividida en entregables de AST, compilador, API y runtime; lo diferido sigue figurando como no disponible. Esta ficha no autoriza una reescritura conjunta de todas las extensiones.
+
+[Diseño de las seis extensiones, prioridades propuestas y criterios de aceptación por capa](extensiones-consultas.md).
