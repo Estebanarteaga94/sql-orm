@@ -134,6 +134,17 @@ async fn public_save_changes_preserves_tenant_and_audit_runtime_values() -> Resu
             .await?
             .with_tenant(RuntimeTenant { tenant_id: 8 });
         assert_eq!(other_tenant.users.find(tracked.id).await?, None);
+        other_tenant
+            .raw_exec(format!(
+                "INSERT INTO {TEST_TABLE_NAME} (tenant_id, name, created_by) VALUES (8, 'tenant eight', 'fixture')"
+            ))
+            .execute()
+            .await?;
+        for (scoped, expected) in [(&db, "tenant audited insert"), (&other_tenant, "tenant eight")] {
+            let visible = scoped.users.query().all().await?;
+            assert_eq!(visible.len(), 1);
+            assert_eq!(visible[0].name, expected);
+        }
 
         let db =
             db.clear_audit_request_values()

@@ -44,3 +44,40 @@ jobs:
 
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  sqlserver:
+    name: SQL Server integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Start disposable SQL Server Developer
+        env:
+          ACCEPT_EULA: ${{ vars.MSSQL_ACCEPT_EULA }}
+        run: |
+          if [[ "$ACCEPT_EULA" != Y ]]; then
+            echo "Set MSSQL_ACCEPT_EULA to Y after accepting the SQL Server Developer license."
+            exit 1
+          fi
+          export MSSQL_SA_PASSWORD="Aa1!$(openssl rand -hex 24)"
+          echo "::add-mask::$MSSQL_SA_PASSWORD"
+          docker run --detach --rm --name orm-sqlserver \
+            --publish 127.0.0.1:1433:1433 --env ACCEPT_EULA --env MSSQL_SA_PASSWORD \
+            --env MSSQL_PID=Developer mcr.microsoft.com/mssql/server:2022-latest
+          export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+          sqlcmd=(docker exec --env SQLCMDPASSWORD orm-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 2)
+          for attempt in {1..60}; do
+            if "${sqlcmd[@]}" -Q 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_ci'
+          echo "SQL_ORM_TEST_CONNECTION_STRING=server=tcp:127.0.0.1,1433;database=orm_ci;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
+      - name: Run SQL Server fixtures
+        run: bash .github/scripts/test-sqlserver.sh
+      - name: Remove SQL Server
+        if: always()
+        run: docker rm --force orm-sqlserver >/dev/null 2>&1 || true

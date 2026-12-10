@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+connection=${SQL_ORM_TEST_CONNECTION_STRING:-}
+if [[ -z ${connection//[[:space:]]/} ]]; then
+    echo 'SQL_ORM_TEST_CONNECTION_STRING must identify a disposable test database.' >&2
+    exit 1
+fi
+
+run_case() {
+    local package=$1 suite=$2 case_name=$3
+    shift 3
+    local log
+    log=$(mktemp)
+    if cargo test --locked -p "$package" --test "$suite" "$@" "$case_name" -- \
+        --exact --include-ignored --format pretty >"$log" 2>&1 &&
+        grep -Fxq "test $case_name ... ok" "$log"; then
+        rm -f "$log"
+        echo "Passed $package/$suite/$case_name"
+        if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+            echo "- Passed \`$package/$suite/$case_name\`" >> "$GITHUB_STEP_SUMMARY"
+        fi
+    else
+        cat "$log" >&2
+        rm -f "$log"
+        echo "Missing or failed SQL Server case: $case_name" >&2
+        return 1
+    fi
+}
+
+run_case sql-orm stage5_public_crud public_dbset_crud_api_roundtrips_against_real_sql_server
+run_case sql-orm stage5_public_crud public_dbcontext_transaction_commits_on_ok
+run_case sql-orm stage5_public_crud public_dbcontext_transaction_rolls_back_on_err
+run_case sql-orm stage5_public_crud public_dbcontext_pool_transaction_commits_and_rolls_back --features pool-bb8
+run_case sql-orm stage21_tracking_runtime public_save_changes_preserves_tenant_and_audit_runtime_values
+run_case sql-orm stage20_navigation_runtime navigation_runtime_loads_graph_shapes_against_real_sql_server
+run_case sql-orm stage5_public_crud qry005_first_returns_none_or_the_first_row_of_the_requested_page
+run_case sql-orm-tiberius sqlserver_integration val002_overflow_skips_mapping_and_allows_reuse
