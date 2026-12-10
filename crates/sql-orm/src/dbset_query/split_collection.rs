@@ -131,7 +131,7 @@ where
         Ok(query)
     }
 
-    fn split_plan(&self) -> Result<SplitPlan, OrmError> {
+    fn split_plan(&self, first: bool) -> Result<SplitPlan, OrmError> {
         let root = E::metadata();
         let child = J::metadata();
         let nav = root
@@ -139,11 +139,6 @@ where
             .ok_or_else(|| OrmError::compile("split collection navigation missing"))?;
         let (root_pk, child_pk) = split_keys(root, child, nav)?;
         let mut roots = self.apply_split_root_policies(self.query.select_query.clone())?;
-        if roots.pagination.is_some() {
-            return Err(OrmError::compile(
-                "split collection root pagination is not supported yet",
-            ));
-        }
         let mut join = roots.joins.remove(self.include_join_index);
         let table = roots.from;
         if table == join.table
@@ -170,12 +165,48 @@ where
                 )
             })
             .collect();
-        let roots = self.query.compile_rows(&roots, false)?;
+        let key_expr = metadata_column_expr(root, table, root_pk)?;
+        if first || roots.pagination.is_some() {
+            if roots.order_by.iter().any(|order| order.table != table) {
+                return Err(OrmError::compile(
+                    "collection root windows require ordering by root columns",
+                ));
+            }
+            if !roots
+                .order_by
+                .iter()
+                .any(|order| order.column_name == root_pk)
+            {
+                roots.order_by.push(sql_orm_query::OrderBy::new(
+                    table,
+                    root_pk,
+                    sql_orm_query::SortDirection::Asc,
+                ));
+            }
+            // Restrict the root set by membership, so extra matching join rows
+            // cannot consume slots in TOP or OFFSET/FETCH.
+            if !roots.joins.is_empty() {
+                self.query.joined_types.validate_filters(
+                    table,
+                    &roots.joins,
+                    roots.predicate.as_ref(),
+                )?;
+                let matching = sql_orm_query::Subquery {
+                    body: sql_orm_query::ExistsQuery {
+                        from: table,
+                        joins: std::mem::take(&mut roots.joins),
+                        predicate: roots.predicate.take(),
+                    },
+                    entity: root,
+                };
+                roots.predicate = Some(matching.contains(key_expr.clone(), key_expr.clone()));
+            }
+        }
+        let roots = self.query.compile_rows(&roots, first)?;
         // Return the parent's canonical PK alongside each child. SQL Server performs
         // the relationship comparison with the database's key types and collation.
         join.join_type = JoinType::Inner;
         let child_table = join.table;
-        let key_expr = metadata_column_expr(root, table, root_pk)?;
         let mut children = SelectQuery::from_entity::<E>().join(join);
         children.from = table;
         children
@@ -214,12 +245,12 @@ where
         })
     }
 
-    pub(super) async fn all_split(self) -> Result<Vec<E>, OrmError>
+    pub(super) async fn load_split(self, first: bool) -> Result<Vec<E>, OrmError>
     where
         E: FromRow + IncludeCollection<J> + Send,
         J: FromRow + Clone + Send + Sync + 'static,
     {
-        let plan = self.split_plan()?;
+        let plan = self.split_plan(first)?;
         let shared = self.query.require_connection()?;
         let mut conn = shared.lock().await?;
         let rows = conn
@@ -281,6 +312,7 @@ mod tests {
     struct Invoice {
         #[orm(primary_key)]
         id: i64,
+        priority: i32,
         #[orm(has_many(Line,foreign_key=invoice_id))]
         lines: Collection<Line>,
     }
@@ -335,7 +367,7 @@ mod tests {
             .include_many_as::<Child>("children", "c")
             .unwrap()
             .split_query();
-        let plan = loader.split_plan().unwrap();
+        let plan = loader.split_plan(false).unwrap();
         assert_eq!(plan.roots.params, [SqlValue::I64(7)]);
         assert!(plan.roots.sql.contains("[p].[deleted_at] IS NULL"));
         assert!(plan.roots.sql.contains("[p].[tenant_id] = @P1"));
@@ -409,7 +441,7 @@ mod tests {
             .split_query()
             .filter_collection(Line::id.aliased("included").is_in([11_i64, 12]))
             .order_by(Invoice::id.desc());
-        let plan = loader.split_plan().unwrap();
+        let plan = loader.split_plan(false).unwrap();
         assert!(plan.roots.sql.contains("EXISTS ("));
         assert!(plan.roots.sql.ends_with("[id] DESC"));
         assert!(!plan.roots.sql.contains("[included]"));
@@ -431,13 +463,113 @@ mod tests {
             .include_many::<Line>("lines")
             .unwrap()
             .filter(Line::id.aliased("lines").eq(3_i64))
-            .split_plan();
+            .split_plan(false);
         assert!(
             invalid
                 .err()
                 .unwrap()
                 .message()
                 .contains("outside the query scope")
+        );
+    }
+    #[test]
+    fn qry012_windows_apply_only_to_roots_and_preserve_join_cardinality() {
+        let set = DbSet::<Invoice>::disconnected();
+        let make = || {
+            set.query()
+                .try_left_join_navigation_as::<Line>("lines", "match_lines")
+                .unwrap()
+                .where_has::<Line>("lines", Line::id.eq(11_i64))
+                .unwrap()
+        };
+        let loader = make()
+            .include_many::<Line>("lines")
+            .unwrap()
+            .order_by(Invoice::priority.desc())
+            .paginate(PageRequest::new(2, 3));
+        let page = loader.split_plan(false).unwrap();
+        assert!(
+            page.roots
+                .sql
+                .contains(" IN (SELECT [dbo].[invoices].[id] FROM")
+        );
+        assert!(
+            page.roots
+                .sql
+                .contains("LEFT JOIN [dbo].[lines] AS [match_lines]")
+        );
+        assert!(page.roots.sql.contains("EXISTS ("));
+        assert!(page.roots.sql.ends_with("ORDER BY [dbo].[invoices].[priority] DESC, [dbo].[invoices].[id] ASC OFFSET @P2 ROWS FETCH NEXT @P3 ROWS ONLY"));
+        assert_eq!(
+            page.roots.params,
+            [SqlValue::I64(11), SqlValue::I64(3), SqlValue::I64(3)]
+        );
+        let first = loader.split_plan(true).unwrap();
+        assert_eq!(
+            first.roots.params,
+            [SqlValue::I64(11), SqlValue::I64(3), SqlValue::I64(1)]
+        );
+        let children = loader
+            .query
+            .joined_types
+            .compile_select(&first.child_batch(&[SqlValue::I64(7)]))
+            .unwrap();
+        assert!(
+            !children.sql.contains("OFFSET")
+                && !children.sql.contains("TOP")
+                && !children.sql.contains("EXISTS")
+        );
+        assert_eq!(children.params, [SqlValue::I64(7)]);
+
+        let before_include = make()
+            .order_by(Invoice::priority.desc())
+            .paginate(PageRequest::new(2, 3))
+            .include_many::<Line>("lines")
+            .unwrap()
+            .split_plan(false)
+            .unwrap();
+        assert_eq!(before_include.roots, page.roots);
+    }
+
+    #[test]
+    fn qry012_first_defaults_to_primary_key_and_validates_window_before_io() {
+        let set = DbSet::<Invoice>::disconnected();
+        let loader = || set.query().include_many::<Line>("lines").unwrap();
+        let plan = loader().split_plan(true).unwrap();
+        assert!(plan.roots.sql.starts_with("SELECT TOP (1)"));
+        assert!(
+            plan.roots
+                .sql
+                .ends_with("ORDER BY [dbo].[invoices].[id] ASC")
+        );
+        let ordered = loader()
+            .order_by(Invoice::id.desc())
+            .split_plan(true)
+            .unwrap();
+        assert!(
+            ordered
+                .roots
+                .sql
+                .ends_with("ORDER BY [dbo].[invoices].[id] DESC")
+        );
+        assert!(
+            loader()
+                .take(0)
+                .split_plan(true)
+                .err()
+                .unwrap()
+                .message()
+                .contains("positive")
+        );
+        assert!(
+            loader()
+                .order_by(Line::id.aliased("lines").asc())
+                .take(1)
+                .split_plan(false)
+                .err()
+                .unwrap()
+                .message()
+                .contains("ordering by root columns")
         );
     }
 }

@@ -296,10 +296,10 @@ let users = db
 let lists = users[0].lists.as_slice();
 ```
 
-The first implementation uses a left join and groups joined rows by the root
+The default unwindowed loader uses a left join and groups joined rows by the root
 entity primary key before assigning `Collection<T>`. This avoids returning
-duplicate root entities to the caller. Pagination is rejected on this path
-because limiting joined rows would produce unstable root-entity pages.
+duplicate root entities to the caller. For a page or `first()`, the ORM selects ordered roots first
+and then fetches their visible children in batches.
 
 The default join strategy has a safety limit of 10,000 joined rows before
 grouping. `max_joined_rows(...)` adjusts that limit for a query, and
@@ -498,7 +498,7 @@ Navigation support depends on earlier internal work:
 ## Limits
 
 - `include::<T>(...)` currently supports one `belongs_to` or `has_one` navigation.
-- `include_many::<T>(...)` currently supports one `has_many` navigation, defaults to join loading with a 10,000 joined-row safety limit, exposes explicit `split_query()`, and rejects pagination in the join-based loading path.
+- `include_many::<T>(...)` currently supports one `has_many` navigation, defaults to join loading with a 10,000 joined-row safety limit, exposes explicit `split_query()`, and uses batched reads for first and paginated roots.
 - `load_collection::<T>(...)` currently supports `has_many` collection loading for single-column root primary keys.
 - Lazy wrappers exist, but they do not query by themselves; there is no automatic single-navigation lazy loader yet.
 - No automatic projection of joined entity graphs.

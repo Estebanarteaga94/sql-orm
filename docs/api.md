@@ -272,13 +272,12 @@ tracks their correction.
 
 `include::<T>(...)` and `include_as::<T>(...)` load one `belongs_to` /
 `has_one` navigation. `include_many::<T>(...)` and `include_many_as::<T>(...)`
-load one `has_many` navigation through a join grouped by root primary key,
-default to a 10,000 joined-row safety limit, and reject pagination in this
-first cut. Collection includes expose `max_joined_rows(...)`,
-`unbounded_join()`, `join_strategy()`, and `split_query()` for batched child reads. Use `filter_collection(...)`
-to restrict loaded children while retaining roots.
-The collection builder has no `first` terminal, and neither include builder
-can chain another include yet.
+load one `has_many` navigation. Unwindowed `all()` defaults to a join with
+a 10,000 joined-row limit. Use `max_joined_rows(...)` or `unbounded_join()`
+to configure it, or `split_query()` for batched child reads. Collection
+`first()`, `take(n)`, `limit(n)` and `paginate(page)` select ordered roots
+before loading children in batches. Use `filter_collection(...)` to restrict
+children while retaining roots. Both include builders load one navigation.
 Root policies are applied to the effective query predicate, while
 included-entity `tenant` and default `soft_delete` policies are applied to the
 include join predicate.

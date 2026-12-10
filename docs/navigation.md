@@ -287,8 +287,8 @@ The current collection include implementation:
 - assigns each related collection to the correct root;
 - returns each root entity once.
 
-Pagination is rejected for this join-based path because SQL Server pagination
-over joined rows does not produce stable pages of root entities.
+For `first()` or a paginated query the ORM selects the ordered roots first,
+then loads their visible children in batches.
 
 The default limit is 10,000 joined rows. The reader buffers up to the limit.
 If another row arrives, it drops the stream and returns an error before mapping
@@ -524,7 +524,7 @@ Without `KEEP_TEST_TABLES=1`, the test drops those tables after it finishes.
 
 - `include::<T>(...)` loads one `belongs_to` or `has_one` navigation.
 - `include_many::<T>(...)` loads one `has_many` navigation.
-- Collection includes default to join loading and reject pagination.
+- Collection includes default to join loading for unwindowed reads and page by root identity.
 - Split collection loading supports single-column primary and relationship keys.
 - explicit loading supports `has_many` only.
 - explicit loading currently requires simple root primary keys.

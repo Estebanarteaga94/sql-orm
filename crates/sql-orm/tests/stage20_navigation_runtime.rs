@@ -306,6 +306,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
             "bounded graph loading must not introduce hidden nested includes"
         );
 
+        qry012_check_collection_root_windows(&db).await?;
         Ok(())
     }
     .await;
@@ -792,4 +793,53 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
         Ok(())
     })
     .await
+}
+
+// Two additional roots in the fixture, one with three children and one with none.
+async fn qry012_check_collection_root_windows(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
+    db.raw_exec(format!(
+        "INSERT INTO {USERS_TABLE} (id, name) VALUES (3, 'Ada'), (4, 'Ada')"
+    ))
+    .execute()
+    .await?;
+    db.raw_exec(format!(
+        "INSERT INTO {POSTS_TABLE} (id, user_id, title) VALUES
+        (103, 3, 'qualifying'), (104, 3, 'other'), (105, 3, 'last')"
+    ))
+    .execute()
+    .await?;
+
+    let first = db
+        .users
+        .query()
+        .filter(RuntimeUser::id.eq(3_i64))
+        .include_many::<RuntimePost>("posts")?
+        .first()
+        .await?
+        .expect("three-post user");
+    let mut ids: Vec<_> = first.posts.as_slice().iter().map(|p| p.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [103, 104, 105]);
+
+    let page = |number| -> Result<_, OrmError> {
+        Ok(db
+            .users
+            .query()
+            .filter(RuntimeUser::id.gt(2_i64))
+            .try_left_join_navigation_as::<RuntimePost>("posts", "matches")?
+            .include_many::<RuntimePost>("posts")?
+            .order_by(RuntimeUser::name.asc())
+            .paginate(PageRequest::new(number, 1)))
+    };
+    let roots = page(1)?
+        .where_has::<RuntimePost>("posts", RuntimePost::title.eq("qualifying".to_owned()))?
+        .all()
+        .await?;
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].posts.as_slice().len(), 3);
+    let second = page(2)?.first().await?.expect("second distinct root");
+    assert_eq!(second.id, 4);
+    assert!(second.posts.as_slice().is_empty());
+    assert!(page(3)?.first().await?.is_none());
+    Ok(())
 }

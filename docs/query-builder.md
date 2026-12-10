@@ -194,11 +194,21 @@ again replaces the previous pagination value.
 query without pagination. On a valid ordered page it preserves the offset and
 fetches at most one row. Supply an explicit order when the chosen row matters.
 
-`include_many(...)` has no `first()` terminal. Calling `all().await?` and then
-`into_iter().next()` chooses one already materialized root; it does not limit
-database work. Do not place `take(1)` before a collection include: that path
-rejects pagination. QRY-011 and QRY-012 cover loading one root or a page of
-roots while preserving every included child.
+With a collection, `first()` selects one root and loads its visible children.
+An empty page returns `None`. A root with no children has a loaded empty collection.
+
+```rust
+let customer = db.customers.query()
+    .order_by(Customer::id.asc())
+    .include_many::<Order>("orders")?
+    .first().await?;
+```
+
+Place `take(n)` or `paginate(page)` before or after the include. A window
+orders by root columns and uses the root primary key to break ties. Without
+explicit ordering it uses the root primary key ascending. On an existing
+page, `first()` preserves the offset. Use `where_has` to qualify roots by
+child values and `filter_collection` to restrict the children returned.
 
 ## Joins And Navigation Loading
 
@@ -303,10 +313,11 @@ so the collection contains only matching orders. To load all visible orders
 for each qualifying customer, apply `where_has::<Order>("orders", filter)?`
 and include the collection. Independent includes are tracked in QRY-013.
 
-The collection include path uses a left join in this first cut, then groups
-joined rows by the root entity primary key before assigning `Collection<T>`.
-It rejects pagination because `OFFSET` / `FETCH` over joined rows would not
-produce a stable page of root entities.
+For an unwindowed `all()`, the default loader groups joined rows by root
+primary key. For `first()` or a window it selects root identities before
+loading children in batches, even with `join_strategy()`. Explicit joins may
+qualify a root multiple times but it occupies only one place on the page.
+The joined-row limit applies only when materializing a joined result.
 
 The default join strategy has a safety limit of 10,000 joined rows before
 grouping. Call `max_joined_rows(...)` when the expected cardinality is known,
@@ -344,7 +355,7 @@ transaction isolation level. Under read committed, another writer can change
 rows between reads. Each child batch reapplies root and child policies and
 uses the current tracked snapshot for a loaded child. The ORM attaches
 collections after every batch succeeds. Composite primary or relationship
-keys and root pagination remain unsupported on this path.
+keys remain unsupported on this path.
 
 When the root entity is already materialized, use explicit loading instead of
 rewriting the root query:
@@ -410,7 +421,7 @@ Scalar aggregates and grouped DTO queries are implemented. See
 | --- | --- | --- | --- |
 | `DbSetQuery<E>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first`, `_as` projections, scalar aggregates, existence |
 | `DbSetQueryIncludeOne<E, J>` | Yes | Column ordering, `take/limit/paginate` | `all`, `first` |
-| `DbSetQueryIncludeMany<E, J>` | Yes | Column ordering; pagination rejected | `all` |
+| `DbSetQueryIncludeMany<E, J>` | Yes | Root ordering, limit, take, paginate | `first/all` |
 | `DbSetGroupedQuery<E>` | Configure row filters and joins before `group_by`; `having` is available afterward | Aggregate ordering and group pagination | `all_as`, `first_as` |
 
 Entering `group_by` preserves sources, joins and effective filters, but
@@ -479,7 +490,7 @@ include joins have the policy behavior described above.
 
 - The public query builder does not accept arbitrary SQL fragments.
 - Navigation joins are explicit and fallible.
-- `include::<T>(...)` supports `belongs_to` and `has_one`; `include_many::<T>(...)` supports `has_many` without pagination.
+- `include::<T>(...)` supports `belongs_to` and `has_one`; `include_many::<T>(...)` supports one `has_many` with root pagination.
 - `include_many::<T>(...)` defaults to join loading with a 10,000 joined-row safety limit. Use `split_query()` for batched collection reads.
 - Direct `many_to_many` navigation is rejected; use an explicit join entity until relationship-update semantics are stable.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.

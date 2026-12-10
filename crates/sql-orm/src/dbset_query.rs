@@ -318,11 +318,8 @@ impl<E: Entity> DbSetQuery<E> {
 
     /// Includes a collection navigation through a `has_many` relationship.
     ///
-    /// This first collection include cut uses a left join, materializes joined
-    /// rows, then groups them by the root entity primary key before assigning
-    /// `Collection<J>`. Pagination is rejected for this join-based path
-    /// because limiting joined rows is not equivalent to limiting root
-    /// entities.
+    /// Unwindowed reads default to join loading. First-row and paginated reads
+    /// select roots first and load their collections in key batches.
     pub fn include_many<J: Entity>(
         self,
         navigation: &'static str,
@@ -1248,6 +1245,22 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         self
     }
 
+    /// Limits the number of root entities, then loads their visible children.
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.query = self.query.limit(limit);
+        self
+    }
+
+    pub fn take(self, limit: u64) -> Self {
+        self.limit(limit)
+    }
+
+    /// Applies the window to roots, before reading the collection.
+    pub fn paginate(mut self, request: PageRequest) -> Self {
+        self.query = self.query.paginate(request);
+        self
+    }
+
     /// Uses the join-based collection loading strategy.
     ///
     /// This is the default strategy. The row limit protects callers from
@@ -1306,6 +1319,15 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         self
     }
 
+    /// Loads the first root in the requested window and its complete visible collection.
+    pub async fn first(self) -> Result<Option<E>, OrmError>
+    where
+        E: FromRow + IncludeCollection<J> + Send + SoftDeleteEntity + TenantScopedEntity,
+        J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
+    {
+        Ok(self.load_split(true).await?.into_iter().next())
+    }
+
     /// Executes the query and materializes root entities with one collection
     /// navigation attached.
     pub async fn all(self) -> Result<Vec<E>, OrmError>
@@ -1313,8 +1335,10 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         E: FromRow + IncludeCollection<J> + Send + SoftDeleteEntity + TenantScopedEntity,
         J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
     {
-        if self.strategy == CollectionIncludeStrategy::SplitQuery {
-            return self.all_split().await;
+        if self.strategy == CollectionIncludeStrategy::SplitQuery
+            || self.query.select_query.pagination.is_some()
+        {
+            return self.load_split(false).await;
         }
 
         let navigation = self.navigation;

@@ -40,7 +40,7 @@ These surfaces are documented as unavailable or blocked, not experimental:
 
 | Surface | Current status | Next backlog stage |
 | --- | --- | --- |
-| `include_many(...).split_query()` | The development checkout executes batched child reads for simple keys. SQL Server fixture validation remains pending. | QRY-011, then QRY-012 for first/page of roots |
+| `include_many(...).split_query()` | The development checkout executes batched child reads for simple keys. SQL Server fixture validation remains pending. | QRY-011 and QRY-012 (first/page of roots implemented locally) |
 | Direct many-to-many navigation | Rejected; use an explicit join entity with ordinary foreign keys and supported navigation edges. | Future relationship-update design |
 | Automatic lazy loading | Not available; lazy wrappers are state containers and never issue SQL by themselves. | Future explicit async loader design |
 | Navigation graph tracking and relationship persistence | Simple-FK tracked relationship mutations are implemented and validated for dependent insert, FK move, optional `SET NULL`, required-removal rejection and assignment conflicts. Includes and explicit loads still do not register loaded graphs automatically. | Future relationship-update hardening |
