@@ -1,0 +1,443 @@
+use super::{
+    DbSetQueryIncludeMany, PrefixedRow, apply_include_policy_filters,
+    identity_mapped_navigation_value, metadata_column_expr, soft_delete_visibility_predicate_for,
+    tenant_predicate_for,
+};
+use crate::{IncludeCollection, SoftDeleteEntity, TenantScopedEntity};
+use sql_orm_core::{Entity, EntityMetadata, FromRow, NavigationMetadata, OrmError, Row, SqlValue};
+use sql_orm_query::{
+    ColumnRef, CompiledQuery, Expr, JoinType, Predicate, SelectProjection, SelectQuery,
+};
+use sql_orm_sqlserver::MAX_BOUND_VALUES;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+/// Database PKs cannot be null or NaN. Normalize signed zero for hash equality.
+#[derive(PartialEq)]
+struct Key(SqlValue);
+
+impl Key {
+    fn new(value: SqlValue) -> Result<Self, OrmError> {
+        if value.is_null() || matches!(value, SqlValue::F64(n) if n.is_nan()) {
+            return Err(OrmError::mapping(
+                "invalid primary key in split collection read",
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl Eq for Key {}
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        use SqlValue::*;
+        std::mem::discriminant(&self.0).hash(state);
+        match &self.0 {
+            Bool(v) => v.hash(state),
+            I32(v) => v.hash(state),
+            I64(v) => v.hash(state),
+            F64(v) => (if *v == 0.0 { 0 } else { v.to_bits() }).hash(state),
+            String(v) => v.hash(state),
+            Bytes(v) => v.hash(state),
+            Uuid(v) => v.hash(state),
+            Decimal(v) => v.hash(state),
+            Date(v) => v.hash(state),
+            Time(v) => v.hash(state),
+            DateTime(v) => v.hash(state),
+            DateTimeOffset(v) => v.hash(state),
+            Null | TypedNull(_) => unreachable!("validated key"),
+        }
+    }
+}
+
+struct SplitRoots<E, J> {
+    positions: HashMap<Key, usize>,
+    keys: Vec<SqlValue>,
+    groups: Vec<(E, Vec<J>)>,
+}
+impl<E, J> SplitRoots<E, J> {
+    fn new(rows: Vec<(Key, E)>) -> Self {
+        let mut positions = HashMap::new();
+        let mut keys = Vec::new();
+        let mut groups = Vec::new();
+        for (key, root) in rows {
+            if let std::collections::hash_map::Entry::Vacant(slot) = positions.entry(key) {
+                keys.push(slot.key().0.clone());
+                slot.insert(groups.len());
+                groups.push((root, Vec::new()));
+            }
+        }
+        Self {
+            positions,
+            keys,
+            groups,
+        }
+    }
+}
+
+struct SplitPlan {
+    roots: CompiledQuery,
+    children: SelectQuery,
+    root_pk: &'static str,
+    child_pk: &'static str,
+    key_expr: Expr,
+    batch_size: usize,
+}
+
+impl SplitPlan {
+    fn child_batch(&self, keys: &[SqlValue]) -> SelectQuery {
+        self.children
+            .clone()
+            .filter(Predicate::In(self.key_expr.clone(), keys.to_vec()))
+    }
+}
+
+fn split_keys(
+    root: &EntityMetadata,
+    child: &EntityMetadata,
+    nav: &NavigationMetadata,
+) -> Result<(&'static str, &'static str), OrmError> {
+    let ([root_pk], [child_pk], [_], [_]) = (
+        root.primary_key.columns,
+        child.primary_key.columns,
+        nav.local_columns,
+        nav.target_columns,
+    ) else {
+        return Err(OrmError::compile(
+            "split collection loading requires single-column primary and relationship keys",
+        ));
+    };
+    if child.column(child_pk).is_none() {
+        return Err(OrmError::compile(
+            "split collection child primary key is missing from column metadata",
+        ));
+    }
+    Ok((root_pk, child_pk))
+}
+
+impl<E, J> DbSetQueryIncludeMany<E, J>
+where
+    E: Entity + SoftDeleteEntity + TenantScopedEntity,
+    J: Entity + SoftDeleteEntity + TenantScopedEntity,
+{
+    fn apply_split_root_policies(&self, mut query: SelectQuery) -> Result<SelectQuery, OrmError> {
+        let table = query.from;
+        if let Some(p) = tenant_predicate_for::<E>(self.query.active_tenant.as_ref(), table)? {
+            query = query.filter(p);
+        }
+        if let Some(p) = soft_delete_visibility_predicate_for::<E>(table, self.query.visibility)? {
+            query = query.filter(p);
+        }
+        Ok(query)
+    }
+
+    fn split_plan(&self) -> Result<SplitPlan, OrmError> {
+        let root = E::metadata();
+        let child = J::metadata();
+        let nav = root
+            .navigation(self.navigation)
+            .ok_or_else(|| OrmError::compile("split collection navigation missing"))?;
+        let (root_pk, child_pk) = split_keys(root, child, nav)?;
+        let mut roots = self.apply_split_root_policies(self.query.select_query.clone())?;
+        if roots.pagination.is_some() {
+            return Err(OrmError::compile(
+                "split collection root pagination is not supported yet",
+            ));
+        }
+        let mut join = roots.joins.remove(self.include_join_index);
+        let table = roots.from;
+        if table == join.table
+            || roots.joins.iter().any(|j| {
+                j.table
+                    .alias
+                    .is_some_and(|a| a.eq_ignore_ascii_case(self.alias))
+            })
+            || table
+                .alias
+                .is_some_and(|a| a.eq_ignore_ascii_case(self.alias))
+        {
+            return Err(OrmError::compile(
+                "split collection requires a unique include alias",
+            ));
+        }
+        roots.projection = root
+            .columns
+            .iter()
+            .map(|c| {
+                SelectProjection::expr_as(
+                    Expr::Column(ColumnRef::new(table, c.rust_field, c.column_name)),
+                    c.column_name,
+                )
+            })
+            .collect();
+        let roots = self.query.compile_rows(&roots, false)?;
+        // Return the parent's canonical PK alongside each child. SQL Server performs
+        // the relationship comparison with the database's key types and collation.
+        join.join_type = JoinType::Inner;
+        let child_table = join.table;
+        let key_expr = metadata_column_expr(root, table, root_pk)?;
+        let mut children = SelectQuery::from_entity::<E>().join(join);
+        children.from = table;
+        children
+            .projection
+            .push(SelectProjection::expr_as(key_expr.clone(), "parent_key"));
+        for column in child.columns {
+            children.projection.push(SelectProjection::expr_as(
+                Expr::Column(ColumnRef::new(
+                    child_table,
+                    column.rust_field,
+                    column.column_name,
+                )),
+                format!("child__{}", column.column_name),
+            ));
+        }
+        children = self.apply_split_root_policies(children)?;
+        children = apply_include_policy_filters::<J>(
+            children,
+            self.query.active_tenant.as_ref(),
+            self.alias,
+        )?;
+        let base = self.query.joined_types.compile_select(&children)?;
+        let batch_size = MAX_BOUND_VALUES - base.params.len();
+        if batch_size == 0 {
+            return Err(OrmError::compile(
+                "split collection filters leave no parameter for parent keys",
+            ));
+        }
+        Ok(SplitPlan {
+            roots,
+            children,
+            root_pk,
+            child_pk,
+            key_expr,
+            batch_size,
+        })
+    }
+
+    pub(super) async fn all_split(self) -> Result<Vec<E>, OrmError>
+    where
+        E: FromRow + IncludeCollection<J> + Send,
+        J: FromRow + Clone + Send + Sync + 'static,
+    {
+        let plan = self.split_plan()?;
+        let shared = self.query.require_connection()?;
+        let mut conn = shared.lock().await?;
+        let rows = conn
+            .fetch_all_with(plan.roots.clone(), |row| {
+                Ok((
+                    Key::new(row.get_required(plan.root_pk)?)?,
+                    E::from_row(&row)?,
+                ))
+            })
+            .await?;
+        let mut roots = SplitRoots::new(rows);
+        for batch in roots.keys.chunks(plan.batch_size) {
+            let query = self
+                .query
+                .joined_types
+                .compile_select(&plan.child_batch(batch))?;
+            let children = conn
+                .fetch_all_with(query, |row| {
+                    let parent = Key::new(row.get_required("parent_key")?)?;
+                    let child = PrefixedRow {
+                        row: &row,
+                        prefix: "child__".to_owned(),
+                    };
+                    let value = identity_mapped_navigation_value(
+                        self.query.tracking_registry.as_ref(),
+                        Some(child.get_required(plan.child_pk)?),
+                        J::from_row(&child)?,
+                    );
+                    Ok((parent, value))
+                })
+                .await?;
+            for (parent, value) in children {
+                let index = roots.positions.get(&parent).ok_or_else(|| {
+                    OrmError::mapping("unexpected parent key in split collection batch")
+                })?;
+                roots.groups[*index].1.push(value);
+            }
+        }
+        drop(conn);
+        roots
+            .groups
+            .into_iter()
+            .map(|(mut root, values)| {
+                root.set_included_collection(self.navigation, values)?;
+                Ok(root)
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Key, SplitRoots};
+    use crate::prelude::*;
+    use sql_orm_sqlserver::MAX_BOUND_VALUES;
+
+    #[derive(Entity, Clone, Debug)]
+    #[orm(table = "invoices", schema = "dbo")]
+    struct Invoice {
+        #[orm(primary_key)]
+        id: i64,
+        #[orm(has_many(Line,foreign_key=invoice_id))]
+        lines: Collection<Line>,
+    }
+    #[derive(Entity, Clone, Debug)]
+    #[orm(table = "lines", schema = "dbo")]
+    struct Line {
+        #[orm(primary_key)]
+        id: i64,
+        #[orm(foreign_key(entity=Invoice,column=id))]
+        invoice_id: i64,
+    }
+
+    #[derive(TenantContext)]
+    struct Tenant {
+        tenant_id: i64,
+    }
+
+    #[derive(SoftDeleteFields)]
+    #[allow(dead_code)]
+    struct Deleted {
+        #[orm(deleted_at)]
+        #[orm(sql_type = "datetime2")]
+        deleted_at: Option<String>,
+    }
+
+    #[derive(Entity, Clone, Debug)]
+    #[orm(table = "parents", schema = "dbo", tenant = Tenant, soft_delete = Deleted)]
+    struct Parent {
+        #[orm(primary_key)]
+        id: i64,
+        #[orm(has_many(Child,foreign_key=parent_id))]
+        children: Collection<Child>,
+    }
+    #[derive(Entity, Clone, Debug)]
+    #[orm(table = "children", schema = "dbo", tenant = Tenant, soft_delete = Deleted)]
+    struct Child {
+        #[orm(primary_key)]
+        id: i64,
+        #[orm(foreign_key(entity=Parent,column=id))]
+        parent_id: i64,
+    }
+
+    #[test]
+    fn qry011_split_uses_root_alias_and_scopes_both_statements_to_the_tenant() {
+        let set = DbSet::<Parent>::disconnected();
+        let loader = set
+            .query_with(sql_orm_query::SelectQuery::from_entity_as::<Parent>("p"))
+            .with_active_tenant_for_test(crate::context::ActiveTenant {
+                column_name: "tenant_id",
+                value: SqlValue::I64(7),
+            })
+            .include_many_as::<Child>("children", "c")
+            .unwrap()
+            .split_query();
+        let plan = loader.split_plan().unwrap();
+        assert_eq!(plan.roots.params, [SqlValue::I64(7)]);
+        assert!(plan.roots.sql.contains("[p].[deleted_at] IS NULL"));
+        assert!(plan.roots.sql.contains("[p].[tenant_id] = @P1"));
+        let child = loader
+            .query
+            .joined_types
+            .compile_select(&plan.child_batch(&[SqlValue::I64(9)]))
+            .unwrap();
+        assert!(child.sql.contains("[c].[deleted_at] IS NULL"));
+        assert!(child.sql.contains("[p].[deleted_at] IS NULL"));
+        assert!(child.sql.contains("[c].[tenant_id] = @P1"));
+        assert!(child.sql.contains("[p].[tenant_id] = @P2"));
+        assert_eq!(
+            child.params,
+            [SqlValue::I64(7), SqlValue::I64(7), SqlValue::I64(9)]
+        );
+        assert_eq!(plan.batch_size, MAX_BOUND_VALUES - 2);
+    }
+    #[test]
+    fn qry011_rejects_composite_root_child_and_relationship_keys() {
+        let root = *Invoice::metadata();
+        let child = *Line::metadata();
+        let nav = *root.navigation("lines").unwrap();
+        let composite = sql_orm_core::PrimaryKeyMetadata::new(None, &["a", "b"]);
+        let mut multi_root = root;
+        multi_root.primary_key = composite;
+        let mut multi_child = child;
+        multi_child.primary_key = composite;
+        let mut multi_fk = nav;
+        multi_fk.target_columns = &["invoice_id", "tenant_id"];
+        for (r, c, n) in [
+            (multi_root, child, nav),
+            (root, multi_child, nav),
+            (root, child, multi_fk),
+        ] {
+            assert!(
+                super::split_keys(&r, &c, &n)
+                    .unwrap_err()
+                    .message()
+                    .contains("single-column")
+            );
+        }
+    }
+
+    #[test]
+    fn qry011_batches_unique_keys_in_first_seen_order_and_skips_empty_roots() {
+        let rows = [9, 2, 9, 1].map(|n| (Key::new(SqlValue::I64(n)).unwrap(), n));
+        let roots = SplitRoots::<_, Line>::new(Vec::from(rows));
+        assert_eq!(
+            roots.keys,
+            [SqlValue::I64(9), SqlValue::I64(2), SqlValue::I64(1)]
+        );
+        assert_eq!(
+            roots.groups.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            [9, 2, 1]
+        );
+        assert_eq!(roots.keys.chunks(2).count(), 2);
+        let empty = SplitRoots::<Invoice, Line>::new(Vec::new());
+        assert_eq!(empty.keys.chunks(2).count(), 0);
+    }
+
+    #[test]
+    fn qry011_plans_independent_root_and_filtered_child_statements() {
+        let set = DbSet::<Invoice>::disconnected();
+        let loader = set
+            .query()
+            .where_has::<Line>("lines", Line::id.eq(11_i64))
+            .unwrap()
+            .include_many_as::<Line>("lines", "included")
+            .unwrap()
+            .split_query()
+            .filter_collection(Line::id.aliased("included").is_in([11_i64, 12]))
+            .order_by(Invoice::id.desc());
+        let plan = loader.split_plan().unwrap();
+        assert!(plan.roots.sql.contains("EXISTS ("));
+        assert!(plan.roots.sql.ends_with("[id] DESC"));
+        assert!(!plan.roots.sql.contains("[included]"));
+        assert_eq!(plan.roots.params, [SqlValue::I64(11)]);
+        assert_eq!(plan.batch_size, MAX_BOUND_VALUES - 2);
+        let keys = vec![SqlValue::I64(1); plan.batch_size];
+        let batch = loader
+            .query
+            .joined_types
+            .compile_select(&plan.child_batch(&keys))
+            .unwrap();
+        assert!(batch.sql.contains("[included].[id] IN (@P1, @P2)"));
+        assert!(batch.sql.contains("[dbo].[invoices].[id] IN (@P3,"));
+        assert!(!batch.sql.contains("EXISTS"));
+        assert_eq!(batch.params.len(), MAX_BOUND_VALUES);
+        assert_eq!(&batch.params[..2], &[SqlValue::I64(11), SqlValue::I64(12)]);
+        let invalid = set
+            .query()
+            .include_many::<Line>("lines")
+            .unwrap()
+            .filter(Line::id.aliased("lines").eq(3_i64))
+            .split_plan();
+        assert!(
+            invalid
+                .err()
+                .unwrap()
+                .message()
+                .contains("outside the query scope")
+        );
+    }
+}

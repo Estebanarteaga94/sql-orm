@@ -1,3 +1,5 @@
+mod split_collection;
+
 use crate::context::{ActiveTenant, SharedConnection};
 use crate::page_request::PageRequest;
 use crate::query_alias::AliasedEntityColumn;
@@ -52,10 +54,7 @@ pub enum CollectionIncludeStrategy {
     /// Load roots and related rows through one `LEFT JOIN`, then group joined
     /// rows by the root primary key.
     Join,
-    /// Planned split-query strategy for large collections.
-    ///
-    /// The strategy is explicit in the public API, but execution returns a
-    /// clear error until the split-query implementation lands.
+    /// Loads roots first, then related rows in batches of keys.
     SplitQuery,
 }
 
@@ -353,7 +352,9 @@ impl<E: Entity> DbSetQuery<E> {
         }
 
         validate_include_projection::<E>(&self.select_query)?;
+        let include_join_index = self.select_query.joins.len();
         Ok(DbSetQueryIncludeMany {
+            include_join_index,
             query: self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))?,
             navigation,
             alias,
@@ -1194,6 +1195,7 @@ pub struct DbSetQueryIncludeMany<E: Entity, J: Entity> {
     query: DbSetQuery<E>,
     navigation: &'static str,
     alias: &'static str,
+    include_join_index: usize,
     strategy: CollectionIncludeStrategy,
     join_row_limit: Option<usize>,
     _target: core::marker::PhantomData<fn() -> J>,
@@ -1255,10 +1257,15 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         self
     }
 
-    /// Selects the planned split-query loading strategy.
-    ///
-    /// Execution currently returns a clear error because split queries need a
-    /// separate implementation that loads roots first and related rows second.
+    /// Restricts the loaded children. Roots with no matching child receive an empty collection.
+    /// Refer to the child by the include alias.
+    pub fn filter_collection(mut self, filter: Predicate) -> Self {
+        let join = &mut self.query.select_query.joins[self.include_join_index];
+        join.on = Predicate::and(vec![join.on.clone(), filter]);
+        self
+    }
+
+    /// Loads roots first and fetches matching children in parameter-bounded batches.
     pub fn split_query(mut self) -> Self {
         self.strategy = CollectionIncludeStrategy::SplitQuery;
         self
@@ -1307,9 +1314,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
     {
         if self.strategy == CollectionIncludeStrategy::SplitQuery {
-            return Err(OrmError::compile(
-                "include_many split-query loading is not implemented yet; use join_strategy() with an explicit max_joined_rows(...) limit",
-            ));
+            return self.all_split().await;
         }
 
         let navigation = self.navigation;
@@ -3319,7 +3324,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dbset_query_include_many_split_query_reports_explicit_error() {
+    async fn qry011_split_query_prepares_reads_before_requiring_a_connection() {
         let error = DbSet::<NavigationRoot>::disconnected()
             .query()
             .include_many_as::<NavigationTarget>("orders", "orders")
@@ -3329,11 +3334,8 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(
-            error
-                .message()
-                .contains("split-query loading is not implemented yet")
-        );
+        assert_eq!(error.kind(), OrmErrorKind::Execution);
+        assert!(error.message().contains("initialized shared connection"));
     }
 
     #[test]

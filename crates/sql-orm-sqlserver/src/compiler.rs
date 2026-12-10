@@ -17,8 +17,7 @@ struct ParameterBuilder {
 
 impl ParameterBuilder {
     fn push(&mut self, value: SqlValue) -> Result<String, OrmError> {
-        // Tiberius sends the statement and its parameter declarations as two RPC arguments.
-        const MAX_BOUND_VALUES: usize = 2_100 - 2;
+        use crate::MAX_BOUND_VALUES;
         if self.params.len() >= MAX_BOUND_VALUES {
             return Err(OrmError::compile(format!(
                 "SQL Server query exceeds the limit of {MAX_BOUND_VALUES} bound values"

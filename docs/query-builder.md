@@ -311,9 +311,40 @@ produce a stable page of root entities.
 The default join strategy has a safety limit of 10,000 joined rows before
 grouping. Call `max_joined_rows(...)` when the expected cardinality is known,
 or `unbounded_join()` only when the caller intentionally accepts the full joined
-result. `split_query()` is already part of the public builder to make the
-strategy explicit, but execution returns a clear error until the split-query
-loader is implemented.
+result.
+
+### Split collection loading
+
+In the development version, `split_query().all()` runs the root query, then
+loads children in batches of distinct root keys. A root repeated by an explicit
+join appears once, in first-seen order. Specify a root ordering when order
+matters. An empty root result skips all child reads. Each batch fits the
+statement parameter budget after accounting for policies and child filters.
+
+```rust
+let customers = db.customers.query()
+    .where_has::<Order>("orders", Order::total_cents.gte(1000_i64))?
+    .include_many::<Order>("orders")?
+    .split_query()
+    .order_by(Customer::id.asc())
+    .all().await?;
+```
+
+This selects customers with a qualifying order and loads all their visible
+orders. To restrict the collection itself, use
+`.filter_collection(Order::total_cents.aliased("orders").gte(1000_i64))`.
+Customers with no qualifying children receive an empty collection. The child
+filter belongs to the include join condition for both strategies. A normal
+`.filter(...)` on a split query addresses the root and its explicit joins.
+Referring to the removed loading alias there produces a scope error.
+
+Both phases use one physical connection. Within `db.transaction(...)`, use
+the supplied transaction context. Visibility across statements follows the
+transaction isolation level. Under read committed, another writer can change
+rows between reads. Each child batch reapplies root and child policies and
+uses the current tracked snapshot for a loaded child. The ORM attaches
+collections after every batch succeeds. Composite primary or relationship
+keys and root pagination remain unsupported on this path.
 
 When the root entity is already materialized, use explicit loading instead of
 rewriting the root query:
@@ -449,7 +480,7 @@ include joins have the policy behavior described above.
 - The public query builder does not accept arbitrary SQL fragments.
 - Navigation joins are explicit and fallible.
 - `include::<T>(...)` supports `belongs_to` and `has_one`; `include_many::<T>(...)` supports `has_many` without pagination.
-- `include_many::<T>(...)` defaults to join loading with a 10,000 joined-row safety limit. Split-query loading is explicit but not implemented yet.
+- `include_many::<T>(...)` defaults to join loading with a 10,000 joined-row safety limit. Use `split_query()` for batched collection reads.
 - Direct `many_to_many` navigation is rejected; use an explicit join entity until relationship-update semantics are stable.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
 - Scalar and grouped aggregates are available; arithmetic between aggregates

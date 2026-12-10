@@ -109,6 +109,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let db = RuntimeNavigationDb::connect(&connection_string).await?;
         qry009_check_join_cardinality(&db).await?;
         qry010_check_complete_collection(&db).await?;
+        qry011_check_split_graph_and_statement_counts(&connection_string).await?;
 
         let user_with_profile = db
             .users
@@ -698,4 +699,97 @@ async fn qry010_check_complete_collection(db: &RuntimeNavigationDb) -> Result<()
         1
     );
     Ok(())
+}
+
+async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Result<(), OrmError> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tracing::{
+        Event, Metadata, Subscriber,
+        instrument::WithSubscriber,
+        span::{Attributes, Id, Record},
+    };
+
+    struct Starts(Arc<AtomicUsize>);
+    impl Subscriber for Starts {
+        fn enabled(&self, meta: &Metadata<'_>) -> bool {
+            meta.target() == "orm.query.start"
+        }
+        fn event(&self, _: &Event<'_>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+
+    let db = RuntimeNavigationDb::connect_with_options(
+        connection,
+        MssqlOperationalOptions::new().with_tracing(MssqlTracingOptions::enabled()),
+    )
+    .await?;
+    db.transaction(|tx| async move {
+        let count = Arc::new(AtomicUsize::new(0));
+        let subscriber = || Starts(count.clone());
+        let mut tracked = tx.posts.find_tracked(100_i64).await?.expect("seeded post");
+        tracked.current_mut().title = "edited in memory".into();
+        let roots = tx
+            .users
+            .query()
+            .try_inner_join_navigation_as::<RuntimePost>("posts", "dup")?
+            .include_many_as::<RuntimePost>("posts", "loaded")?
+            .split_query()
+            .order_by(RuntimeUser::id.desc())
+            .all()
+            .with_subscriber(subscriber())
+            .await?;
+        assert_eq!(count.swap(0, Ordering::Relaxed), 2);
+        assert_eq!(roots.iter().map(|u| u.id).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(roots[0].posts.as_slice().len(), 1);
+        assert_eq!(roots[1].posts.as_slice().len(), 2);
+        assert!(
+            roots[1]
+                .posts
+                .as_slice()
+                .iter()
+                .any(|p| p.id == 100 && p.title == "edited in memory")
+        );
+
+        // Leave room for exactly one parent key per child statement.
+        let allowed = std::iter::repeat_n(100_i64, sql_orm::sqlserver::MAX_BOUND_VALUES - 1);
+        let roots = tx
+            .users
+            .query()
+            .include_many::<RuntimePost>("posts")?
+            .split_query()
+            .filter_collection(RuntimePost::id.aliased("posts").is_in(allowed))
+            .order_by(RuntimeUser::id.asc())
+            .all()
+            .with_subscriber(subscriber())
+            .await?;
+        assert_eq!(count.swap(0, Ordering::Relaxed), 3);
+        assert_eq!(roots.len(), 2);
+        assert_eq!(roots[0].posts.as_slice().len(), 1);
+        assert!(roots[1].posts.as_slice().is_empty());
+
+        let empty = tx
+            .users
+            .query()
+            .filter(RuntimeUser::id.eq(-1_i64))
+            .include_many::<RuntimePost>("posts")?
+            .split_query()
+            .all()
+            .with_subscriber(subscriber())
+            .await?;
+        assert!(empty.is_empty());
+        assert_eq!(count.load(Ordering::Relaxed), 1);
+        Ok(())
+    })
+    .await
 }

@@ -275,8 +275,8 @@ tracks their correction.
 load one `has_many` navigation through a join grouped by root primary key,
 default to a 10,000 joined-row safety limit, and reject pagination in this
 first cut. Collection includes expose `max_joined_rows(...)`,
-`unbounded_join()`, `join_strategy()`, and explicit `split_query()`; the
-split-query execution path currently returns a clear not-implemented error.
+`unbounded_join()`, `join_strategy()`, and `split_query()` for batched child reads. Use `filter_collection(...)`
+to restrict loaded children while retaining roots.
 The collection builder has no `first` terminal, and neither include builder
 can chain another include yet.
 Root policies are applied to the effective query predicate, while

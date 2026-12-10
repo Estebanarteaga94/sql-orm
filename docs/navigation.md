@@ -26,7 +26,6 @@ The current implementation intentionally does not support:
 - direct `many_to_many` navigation attributes.
 - hidden lazy loading from field access.
 - automatic nested include chains.
-- split-query execution for `include_many(...)`.
 - automatic relationship persistence beyond the validated simple-FK tracking
   slice.
 - stable graph tracking or relationship identity semantics beyond simple-FK
@@ -298,11 +297,11 @@ before issuing the next request on that connection. Options include:
 
 - `max_joined_rows(n)` to set a known bound.
 - `unbounded_join()` to explicitly accept an unbounded joined result.
-- `join_strategy()` to inspect the selected strategy.
-- `split_query()` to select the future split-query strategy.
+- `join_strategy()` to select the join strategy.
+- `split_query()` to load roots and then fetch children by key batch.
 
-`split_query()` is public so callers can express intent, but execution returns a
-clear not-implemented error in the current cut.
+See the batching, filtering and transaction rules in the
+[split collection guide](query-builder.md#split-collection-loading).
 
 ## Explicit Collection Loading
 
@@ -525,8 +524,8 @@ Without `KEEP_TEST_TABLES=1`, the test drops those tables after it finishes.
 
 - `include::<T>(...)` loads one `belongs_to` or `has_one` navigation.
 - `include_many::<T>(...)` loads one `has_many` navigation.
-- `include_many(...)` uses join loading today and rejects pagination.
-- `split_query()` is selectable but not executable yet.
+- Collection includes default to join loading and reject pagination.
+- Split collection loading supports single-column primary and relationship keys.
 - explicit loading supports `has_many` only.
 - explicit loading currently requires simple root primary keys.
 - lazy wrappers never query by themselves.

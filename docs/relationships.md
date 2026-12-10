@@ -303,23 +303,11 @@ because limiting joined rows would produce unstable root-entity pages.
 
 The default join strategy has a safety limit of 10,000 joined rows before
 grouping. `max_joined_rows(...)` adjusts that limit for a query, and
-`unbounded_join()` is available only as an explicit opt-out. `split_query()` is
-available on the builder to make the intended large-collection strategy
-visible, but it currently returns an error until the two-query loader is
-implemented.
-
-For large collections, the preferred implemented direction remains split
-queries:
-
-```text
-1. Load root rows.
-2. Load related rows with one filtered query.
-3. Attach related rows to the matching root navigation collection.
-```
-
-Split queries keep row duplication predictable and avoid forcing every large
-collection include through a wide join. The execution path for split queries
-remains a separate backlog item.
+`unbounded_join()` is available only as an explicit opt-out. For larger collections,
+`split_query().all()` fetches roots first and related rows in key batches.
+Each root keeps its position and receives an empty collection if no child matches.
+See [split collection loading](query-builder.md#split-collection-loading) for
+parameter limits, transaction visibility, and child filters.
 
 ### Explicit Loading
 

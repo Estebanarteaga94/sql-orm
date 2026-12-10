@@ -1167,6 +1167,7 @@ dependencies = [
  "sql-orm-sqlserver",
  "sql-orm-tiberius",
  "tokio",
+ "tracing",
  "trybuild",
  "uuid",
 ]

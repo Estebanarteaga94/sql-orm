@@ -114,7 +114,7 @@ These items exist only with explicit limits or partial scope:
 - `raw<T>()` and `raw_exec()` do not apply ORM filters for `tenant` or `soft_delete`. The caller must write those predicates manually.
 - Soft-delete automatic read filters apply to the root entity of `DbSetQuery<E>`, not to every manually joined entity.
 - Query aliases for multiple references to the same table are supported through explicit aliases. Fully automatic alias assignment is still not implemented.
-- Navigation properties expose metadata, explicit navigation joins, single-navigation includes, join-based collection includes, explicit collection loading and a validated simple-FK graph-persistence slice for tracked relationship mutations. Direct many-to-many, split-query execution, automatic lazy loading and composite relationship persistence remain limited or deferred.
+- Navigation properties expose metadata, explicit navigation joins, single-navigation includes, join-based and batched collection includes for simple keys, explicit collection loading and a validated simple-FK graph-persistence slice for tracked relationship mutations. Direct many-to-many, automatic lazy loading and composite relationship persistence remain limited or deferred.
 - Typed aggregations are implemented for scalar and grouped DTO queries. Window functions, rollups, cubes and distinct aggregates remain outside the current cut.
 - Audit policy columns are not visible entity fields and do not generate column symbols. Audited entities expose audit-owned columns through `AuditEntity::audit_policy()`.
 - `AuditProvider` has a public runtime contract, is transported through contexts, and is applied to insert/update paths when audited entities have missing audit-owned values.
