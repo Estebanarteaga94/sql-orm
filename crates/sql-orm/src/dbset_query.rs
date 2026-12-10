@@ -3559,9 +3559,8 @@ mod tests {
             vec![Expr::from(NavigationTarget::owner_id.aliased("orders"))]
         );
 
-        let compiled = SqlServerCompiler::compile_aggregate(aggregate).unwrap();
-        assert!(!compiled.sql.contains(" JOIN "));
-        assert!(compiled.sql.contains("GROUP BY [orders].[owner_id]"));
+        let error = SqlServerCompiler::compile_aggregate(aggregate).unwrap_err();
+        assert!(error.message().contains("reference orders"));
     }
 
     #[test]

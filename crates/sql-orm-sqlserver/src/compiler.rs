@@ -6,7 +6,7 @@ use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
     BinaryOp, CompiledQuery, CountQuery, DeleteQuery, ExistsQuery, Expr, InsertQuery, Join,
     JoinType, OrderBy, Pagination, Predicate, Query, SelectProjection, SelectQuery, SortDirection,
-    TableRef, UnaryOp, UpdateQuery,
+    UnaryOp, UpdateQuery,
 };
 use std::collections::BTreeSet;
 
@@ -44,13 +44,23 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_select(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
+        }
+        for p in &query.projection {
+            scope.expr(&p.expr)?;
+        }
+        for o in &query.order_by {
+            scope.table(o.table)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let projection = compile_projection(&query.projection, &mut parameters)?;
         let mut sql = format!(
             "SELECT {projection} FROM {}",
             quote_table_source(&query.from)?
         );
-        sql.push_str(&compile_joins(&query.from, &query.joins, &mut parameters)?);
+        sql.push_str(&compile_joins(&query.joins, &mut parameters)?);
 
         if let Some(predicate) = &query.predicate {
             let predicate = compile_predicate(predicate, &mut parameters)?;
@@ -144,6 +154,11 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_count(query: &CountQuery) -> Result<CompiledQuery, OrmError> {
+        let scope = crate::read_scope::ReadScope::new(query.from, &[])?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
+        }
+
         let mut parameters = ParameterBuilder::default();
         let mut sql = format!(
             "SELECT COUNT(*) AS {} FROM {}",
@@ -161,9 +176,14 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_exists(query: &ExistsQuery) -> Result<CompiledQuery, OrmError> {
+        let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
+        }
+
         let mut parameters = ParameterBuilder::default();
         let mut subquery = format!("SELECT 1 FROM {}", quote_table_source(&query.from)?);
-        subquery.push_str(&compile_joins(&query.from, &query.joins, &mut parameters)?);
+        subquery.push_str(&compile_joins(&query.joins, &mut parameters)?);
 
         if let Some(predicate) = &query.predicate {
             let predicate = compile_predicate(predicate, &mut parameters)?;
@@ -182,6 +202,22 @@ impl crate::SqlServerCompiler {
     pub fn compile_aggregate(query: &AggregateQuery) -> Result<CompiledQuery, OrmError> {
         validate_aggregate_query(query)?;
 
+        let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
+        }
+        for p in &query.projection {
+            scope.aggregate(&p.expr)?;
+        }
+        for e in &query.group_by {
+            scope.expr(e)?;
+        }
+        for o in &query.order_by {
+            scope.aggregate(&o.expr)?;
+        }
+        if let Some(p) = &query.having {
+            scope.having(p)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let projection =
             compile_aggregate_projection(&query.projection, &query.group_by, &mut parameters)?;
@@ -189,7 +225,7 @@ impl crate::SqlServerCompiler {
             "SELECT {projection} FROM {}",
             quote_table_source(&query.from)?
         );
-        sql.push_str(&compile_joins(&query.from, &query.joins, &mut parameters)?);
+        sql.push_str(&compile_joins(&query.joins, &mut parameters)?);
 
         if let Some(predicate) = &query.predicate {
             let predicate = compile_predicate(predicate, &mut parameters)?;
@@ -386,22 +422,9 @@ fn validate_aggregate_query(query: &AggregateQuery) -> Result<(), OrmError> {
     Ok(())
 }
 
-fn compile_joins(
-    from: &TableRef,
-    joins: &[Join],
-    parameters: &mut ParameterBuilder,
-) -> Result<String, OrmError> {
+fn compile_joins(joins: &[Join], parameters: &mut ParameterBuilder) -> Result<String, OrmError> {
     let mut compiled = String::new();
-    let mut seen_tables = vec![*from];
-
     for join in joins {
-        if seen_tables.contains(&join.table) {
-            return Err(OrmError::compile(
-                "SQL Server join compilation requires aliases for repeated table sources",
-            ));
-        }
-
-        seen_tables.push(join.table);
         compiled.push(' ');
         compiled.push_str(match join.join_type {
             JoinType::Inner => "INNER JOIN ",

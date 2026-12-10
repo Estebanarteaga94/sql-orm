@@ -3,6 +3,7 @@
 mod compiler;
 mod migration;
 mod quoting;
+mod read_scope;
 
 use sql_orm_core::CrateIdentity;
 

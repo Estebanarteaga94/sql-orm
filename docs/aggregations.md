@@ -286,8 +286,7 @@ capabilities.
   aliased columns like `T::column.aliased("alias")` in `group_by`,
   `select_aggregate`, `having`, `order_by` or scalar aggregate expressions.
 - `group_by` over an aliased column does not infer a join. If the alias was not
-  added through an explicit join first, the ORM still compiles the stated AST
-  and SQL Server will reject the missing table source.
+  added through an explicit join first, the local compiler rejects the missing table source before execution.
 - Manual joins do not receive automatic `tenant` or `soft_delete` filters for
   joined entities in this first cut, matching the current query-builder limit.
 - `include(...)` and `include_many(...)` do not expose aggregation methods.

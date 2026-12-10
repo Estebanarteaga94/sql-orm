@@ -356,8 +356,7 @@ Projection DTOs can use `#[derive(FromRow)]`; fields read aliases by field name 
 Advanced `query_with(SelectQuery)` and `with_select_query(...)` accept a
 replacement AST. Root policies currently refer to the entity's original table
 reference, so an aliased root can produce incorrect policy references
-(QRY-003). References to tables or aliases absent from the query are not
-generally rejected before SQL Server executes it (QRY-004). Manual joins do
+(QRY-003). The local compiler checks that column references use a declared source. Each join predicate can reference the root, earlier joins and its own target. Manual joins do
 not automatically inherit the joined entity's tenant or soft-delete filters;
 include joins have the policy behavior described above.
 

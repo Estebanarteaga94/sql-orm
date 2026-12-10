@@ -512,3 +512,78 @@ fn render_sql_value(value: &SqlValue) -> String {
         SqlValue::DateTimeOffset(value) => format!("DateTimeOffset({value})"),
     }
 }
+
+#[test]
+fn qry004_rejects_unbound_sources_in_reads() {
+    let foreign = Expr::from(Order::customer_id);
+    let predicate = Predicate::eq(foreign.clone(), Expr::value(SqlValue::I64(7461)));
+    let root = SelectQuery::from_entity::<Customer>();
+    let missing_alias = Expr::column_as(Customer::email, "missing");
+    for query in [
+        root.clone().filter(predicate.clone()),
+        root.clone()
+            .select([sql_orm_query::SelectProjection::expr_as(
+                missing_alias,
+                "email",
+            )]),
+        root.clone().order_by(OrderBy::desc(Order::customer_id)),
+    ] {
+        let error = SqlServerCompiler::compile_select(&query).unwrap_err();
+        assert!(error.message().contains("outside the query scope"));
+        assert!(!error.message().contains("7461"));
+    }
+    let count = CountQuery::from_entity::<Customer>().filter(predicate.clone());
+    assert!(SqlServerCompiler::compile_count(&count).is_err());
+    let exists = ExistsQuery::from_entity::<Customer>().filter(predicate);
+    assert!(SqlServerCompiler::compile_exists(&exists).is_err());
+    let grouped =
+        AggregateQuery::from_entity::<Customer>().project([AggregateProjection::count_as("total")]);
+    let sum = AggregateExpr::sum(foreign.clone());
+    for query in [
+        grouped.clone().group_by([foreign.clone()]),
+        grouped
+            .clone()
+            .project([AggregateProjection::sum_as(foreign, "sum")]),
+        grouped.clone().having(AggregatePredicate::gt(
+            sum.clone(),
+            Expr::value(SqlValue::I64(0)),
+        )),
+        grouped.order_by(AggregateOrderBy::desc(sum)),
+    ] {
+        assert!(
+            SqlServerCompiler::compile_aggregate(&query)
+                .unwrap_err()
+                .message()
+                .contains("outside the query scope")
+        );
+    }
+}
+
+#[test]
+fn qry004_join_predicate_can_only_see_declared_sources() {
+    let on = |alias| {
+        Predicate::eq(
+            Expr::from(Customer::id),
+            Expr::column_as(Order::customer_id, alias),
+        )
+    };
+    let base = SelectQuery::from_entity::<Customer>();
+    let valid = base
+        .clone()
+        .inner_join_as::<Order>("a", on("a"))
+        .inner_join_as::<Order>("b", on("b"));
+    SqlServerCompiler::compile_select(&valid).unwrap();
+    let repeated_alias =
+        SelectQuery::from_entity_as::<Customer>("a").inner_join_as::<Order>("a", on("a"));
+    assert!(
+        SqlServerCompiler::compile_select(&repeated_alias)
+            .unwrap_err()
+            .message()
+            .contains("duplicate source alias")
+    );
+    let forward = base
+        .inner_join_as::<Order>("a", on("b"))
+        .inner_join_as::<Order>("b", on("b"));
+    let error = SqlServerCompiler::compile_select(&forward).unwrap_err();
+    assert!(error.message().contains("reference b"));
+}
