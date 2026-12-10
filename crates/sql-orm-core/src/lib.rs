@@ -444,6 +444,7 @@ pub enum ToMany {}
 /// Identifies a named navigation, including both entities and its cardinality.
 pub struct Relation<E: Entity, Target: Entity, Cardinality> {
     name: &'static str,
+    alias: Option<&'static str>,
     marker: PhantomData<fn(E, Target, Cardinality)>,
 }
 
@@ -459,12 +460,24 @@ impl<E: Entity, T: Entity, C> Relation<E, T, C> {
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
+            alias: None,
             marker: PhantomData,
         }
     }
 
     pub const fn name(self) -> &'static str {
         self.name
+    }
+
+    pub const fn aliased(self, alias: &'static str) -> Self {
+        Self {
+            alias: Some(alias),
+            ..self
+        }
+    }
+
+    pub const fn alias(self) -> Option<&'static str> {
+        self.alias
     }
 
     pub fn metadata(self) -> &'static NavigationMetadata {

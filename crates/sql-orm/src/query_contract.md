@@ -14,6 +14,14 @@ accepts a borrowed `&str`. It returns the same builder shape, including when
 used after a single or collection include. Typed comparisons share the SQL
 compiler and parameter binding path with existing column predicates.
 
+Chain descriptors with `then` to load descendants. A shared prefix is fetched
+once. The loader visits each depth in batches on the same connection and
+attaches the graph after every batch succeeds. `where_has_path` filters roots
+by a correlated existence check. `filter_included` restricts the last
+selected edge. `inner_join_relation` and `left_join_relation` use the mapped
+keys and apply destination tenant and soft-delete predicates in each join’s
+ON clause. Use `relation.aliased("manager")` for repeated table sources.
+
 | Call | Current builder | Target composition |
 | --- | --- | --- |
 | Include a relationship | Singular `include` returns a graph builder with `first/all`. Collection `include_many` returns a builder with `first/all`. Both can chain further independent root navigations through batched reads. Legacy includes reject duplicate paths. Typed `with` loads each direct path once and keeps `filter/order_by/paginate/first/all/count` available. | `with` preserves entity terminals, filters, ordering and root pagination. Paths accumulate. Identical paths load once. Conflicting settings identify the path in the error. |
@@ -76,6 +84,16 @@ async fn author_page(authors: &DbSet<Author>, minimum_id: Option<i64>) -> Result
     let total = base.clone().count().await?;
     let rows = base.order_by(f.id.asc()).paginate(PageRequest::new(1, 20)).all().await?;
     Ok((total, rows))
+}
+
+async fn authors_with_books(authors: &DbSet<Author>, book_id: i64) -> Result<Vec<Author>, OrmError> {
+    let a = Author::fields();
+    let b = Book::fields();
+    authors.query()
+        .where_has_relation(a.books, b.id.eq(book_id))?
+        .with(a.books.then(b.author))
+        .order_by(a.id.asc())
+        .all().await
 }
 
 async fn legacy(authors: &DbSet<Author>, books: &DbSet<Book>) -> Result<(), OrmError> {

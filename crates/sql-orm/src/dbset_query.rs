@@ -1,5 +1,5 @@
 mod split_collection;
-pub use split_collection::{DbSetQueryIncludes, IncludeCardinality};
+pub use split_collection::{DbSetQueryIncludes, IncludeCardinality, IncludePath, Then};
 
 use crate::context::{ActiveTenant, SharedConnection};
 use crate::page_request::PageRequest;
@@ -164,7 +164,8 @@ impl<E: Entity> DbSetQuery<E> {
         relation: crate::Relation<E, J, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        self.where_has::<J>(relation.name(), filter)
+        let sub = self.related_subquery::<J>(relation.name(), relation.alias(), filter)?;
+        Ok(self.filter(sub.exists()))
     }
 
     /// Keeps roots with a matching related row, independently of any include.
@@ -1214,7 +1215,9 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         relation: crate::Relation<E, K, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        self.where_has::<K>(relation.name(), filter)
+        let mut graph = self;
+        graph.query = graph.query.where_has_relation(relation, filter)?;
+        Ok(graph)
     }
 
     /// Filters roots by related rows while preserving the include's own join.
@@ -1385,7 +1388,9 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         relation: crate::Relation<E, K, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        self.where_has::<K>(relation.name(), filter)
+        let mut graph = self;
+        graph.query = graph.query.where_has_relation(relation, filter)?;
+        Ok(graph)
     }
 
     /// Filters roots by related rows while preserving the include's own join.
@@ -1679,6 +1684,27 @@ fn apply_include_policy_filters<J: Entity + SoftDeleteEntity + TenantScopedEntit
     alias: &'static str,
 ) -> Result<SelectQuery, OrmError> {
     let target_table = TableRef::for_entity_as::<J>(alias);
+    let include_join = query
+        .joins
+        .iter_mut()
+        .find(|join| join.table == target_table)
+        .ok_or_else(|| {
+            OrmError::compile(format!(
+                "include join for entity `{}` with alias `{}` was not found",
+                J::metadata().rust_name,
+                alias
+            ))
+        })?;
+
+    apply_target_policies::<J>(include_join, active_tenant)?;
+    Ok(query)
+}
+
+fn apply_target_policies<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    include_join: &mut Join,
+    active_tenant: Option<&ActiveTenant>,
+) -> Result<(), OrmError> {
+    let target_table = include_join.table;
     let mut predicates = Vec::new();
 
     if let Some(predicate) = tenant_predicate_for::<J>(active_tenant, target_table)? {
@@ -1692,20 +1718,8 @@ fn apply_include_policy_filters<J: Entity + SoftDeleteEntity + TenantScopedEntit
     }
 
     if predicates.is_empty() {
-        return Ok(query);
+        return Ok(());
     }
-
-    let include_join = query
-        .joins
-        .iter_mut()
-        .find(|join| join.table == target_table)
-        .ok_or_else(|| {
-            OrmError::compile(format!(
-                "include join for entity `{}` with alias `{}` was not found",
-                J::metadata().rust_name,
-                alias
-            ))
-        })?;
 
     let policy_predicate = if predicates.len() == 1 {
         predicates.remove(0)
@@ -1714,7 +1728,7 @@ fn apply_include_policy_filters<J: Entity + SoftDeleteEntity + TenantScopedEntit
     };
     include_join.on = Predicate::and(vec![include_join.on.clone(), policy_predicate]);
 
-    Ok(query)
+    Ok(())
 }
 
 fn apply_include_projection<E: Entity, J: Entity>(

@@ -26,3 +26,8 @@ fn main() {
     let _ = id.eq("1");
     let _ = id.is_null();
 }
+
+fn disconnected_path() {
+    let relation = Article::fields().author;
+    let _ = relation.then(relation);
+}

@@ -48,7 +48,7 @@ pub use context::{
 pub use dbset_query::{
     AggregateProjections, CollectionIncludeStrategy, DbSetGroupedQuery, DbSetQuery,
     DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes, GroupByExpressions,
-    IncludeCardinality,
+    IncludeCardinality, IncludePath, Then,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
@@ -963,8 +963,8 @@ pub mod prelude {
         CollectionIncludeStrategy, DbContext, DbContextEntitySet, DbSet, DbSetGroupedQuery,
         DbSetQuery, DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes,
         EntityColumnAliasExt, EntityColumnOrderExt, EntityColumnPredicateExt, EntityState,
-        GroupByExpressions, IncludeCollection, IncludeNavigation, LazyCollection, LazyNavigation,
-        MigrationModelSource, MssqlConnectionConfig, MssqlHealthCheckOptions,
+        GroupByExpressions, IncludeCollection, IncludeNavigation, IncludePath, LazyCollection,
+        LazyNavigation, MigrationModelSource, MssqlConnectionConfig, MssqlHealthCheckOptions,
         MssqlHealthCheckQuery, MssqlOperationalOptions, MssqlParameterLogMode, MssqlPoolBackend,
         MssqlPoolOptions, MssqlRetryOptions, MssqlSlowQueryOptions, MssqlTimeoutOptions,
         MssqlTracingOptions, Navigation, PageRequest, PredicateCompositionExt, QueryHint,

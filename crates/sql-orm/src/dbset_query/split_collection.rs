@@ -1,5 +1,5 @@
 mod graph;
-pub use graph::{DbSetQueryIncludes, IncludeCardinality};
+pub use graph::{DbSetQueryIncludes, IncludeCardinality, IncludePath, Then};
 
 use super::{
     DbSetQueryIncludeMany, PrefixedRow, apply_include_policy_filters,
@@ -60,25 +60,28 @@ struct SplitRoots<E> {
 }
 impl<E> SplitRoots<E> {
     fn new(rows: Vec<(Key, E)>) -> Self {
-        let mut positions = HashMap::new();
-        let mut keys = Vec::new();
-        let mut entities = Vec::new();
+        let mut roots = Self {
+            positions: HashMap::new(),
+            keys: Vec::new(),
+            entities: Vec::new(),
+        };
         for (key, root) in rows {
-            if let std::collections::hash_map::Entry::Vacant(slot) = positions.entry(key) {
-                keys.push(slot.key().0.clone());
-                slot.insert(entities.len());
-                entities.push(root);
-            }
+            roots.insert(key, root);
         }
-        Self {
-            positions,
-            keys,
-            entities,
-        }
+        roots
+    }
+
+    fn insert(&mut self, key: Key, root: E) -> usize {
+        *self.positions.entry(key).or_insert_with_key(|key| {
+            self.keys.push(key.0.clone());
+            self.entities.push(root);
+            self.entities.len() - 1
+        })
     }
 }
 
 struct ChildPlan {
+    nested: Vec<ChildPlan>,
     children: SelectQuery,
     child_pk: &'static str,
     key_expr: Expr,
@@ -232,6 +235,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> super::DbSetQuery<E> {
             ));
         }
         Ok(ChildPlan {
+            nested: Vec::new(),
             children,
             child_pk,
             key_expr,
@@ -276,6 +280,8 @@ mod tests {
         id: i64,
         #[orm(foreign_key(entity=Invoice,column=id))]
         invoice_id: i64,
+        #[orm(belongs_to(Invoice, foreign_key = invoice_id))]
+        invoice: Navigation<Invoice>,
     }
 
     #[derive(TenantContext)]
@@ -308,6 +314,32 @@ mod tests {
         id: i64,
         #[orm(foreign_key(entity=Parent,column=id))]
         parent_id: i64,
+    }
+
+    #[test]
+    fn typed_nested_exists_binds_each_hop_and_rejects_conflicting_include_aliases() {
+        let set = DbSet::<Invoice>::disconnected();
+        let invoice = Invoice::fields();
+        let line = Line::fields();
+        let path = invoice.lines.then(line.invoice.aliased("owner"));
+        let graph = set
+            .query()
+            .with(path)
+            .where_has_path(path, invoice.priority.aliased("owner").gt(2))
+            .unwrap();
+        let plan = graph.prepare(true).unwrap();
+        assert_eq!(plan.children.len(), 1);
+        assert_eq!(plan.children[0].nested.len(), 1);
+        insta::assert_snapshot!(
+            "typed_nested_exists",
+            format!("{}\n{:?}", plan.roots.sql, plan.roots.params)
+        );
+        let rejected = graph
+            .with(invoice.lines.then(line.invoice.aliased("second")))
+            .prepare(true)
+            .err()
+            .unwrap();
+        assert!(rejected.message().contains("lines") && rejected.message().contains("invoice"));
     }
 
     #[test]

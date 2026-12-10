@@ -797,12 +797,11 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             });
 
             let foreign_key_accessor = format_ident!("__sql_orm_fk_{}", field_ident);
+            let index = foreign_keys.len() - 1;
             foreign_key_accessors.push(quote! {
                 #[doc(hidden)]
                 pub fn #foreign_key_accessor() -> &'static ::sql_orm::core::ForeignKeyMetadata {
-                    <Self as ::sql_orm::core::Entity>::metadata()
-                        .foreign_key(#foreign_key_name)
-                        .expect("generated foreign key accessor must reference existing metadata")
+                    &Self::__SQL_ORM_FOREIGN_KEYS[#index]
                 }
             });
 
@@ -1340,7 +1339,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                         columns,
                         primary_key: #primary_key_metadata,
                         indexes: #indexes_metadata,
-                        foreign_keys: #foreign_keys_metadata,
+                        foreign_keys: #ident::__SQL_ORM_FOREIGN_KEYS,
                         navigations,
                     }
                 })
@@ -1358,7 +1357,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                         columns: &[#(#columns),*],
                         primary_key: #primary_key_metadata,
                         indexes: #indexes_metadata,
-                        foreign_keys: #foreign_keys_metadata,
+                        foreign_keys: #ident::__SQL_ORM_FOREIGN_KEYS,
                         navigations: #navigations_metadata,
                     };
             },
@@ -1395,6 +1394,8 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
 
             #[doc(hidden)]
             pub const __SQL_ORM_ENTITY_TABLE: &'static str = #table;
+
+            const __SQL_ORM_FOREIGN_KEYS: &'static [::sql_orm::core::ForeignKeyMetadata] = #foreign_keys_metadata;
 
             #(#column_symbols)*
             #(#foreign_key_accessors)*

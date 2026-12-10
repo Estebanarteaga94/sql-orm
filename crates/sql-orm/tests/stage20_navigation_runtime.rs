@@ -1,3 +1,6 @@
+#[path = "stage20/nested_paths.rs"]
+mod nested_paths;
+
 use sql_orm::prelude::*;
 use sql_orm::query::{CompiledQuery, Expr, Predicate};
 use sql_orm::tiberius::MssqlConnection;
@@ -325,6 +328,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         qry014_check_expression_order(&db).await?;
         qry015_check_group_page(&db).await?;
         api003_check_typed_graph(&connection_string).await?;
+        nested_paths::verify(&connection_string).await?;
         Ok(())
     }
     .await;

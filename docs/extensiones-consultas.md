@@ -13,7 +13,7 @@ QRY-017 documenta seis capacidades futuras. Los nombres de tipos y métodos que 
 | Ventanas | Se pueden ordenar y paginar filas y grupos. | Diferir hasta necesitar un ranking o acumulado dentro de cada partición. |
 | `UNION` | Una consulta ya puede proyectar un DTO y aplicar `DISTINCT`. | Diferir hasta necesitar combinar dos proyecciones compatibles en un único resultado paginado. |
 
-Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. API-002 ya expone campos y relaciones tipados en el checkout de desarrollo. Las rutas anidadas siguen en API-004, sobre la carga de relaciones directas de API-003. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
+Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. API-002 ya expone campos y relaciones tipados en el checkout de desarrollo. API-004 amplía la carga directa con rutas anidadas y joins por navegación. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
 
 ## Columnas con tipo de campo
 
@@ -46,9 +46,9 @@ En el checkout de desarrollo, `.with(Order::fields().items)` carga una relación
 
 Se puede clonar la consulta con sus filtros para ejecutar `count()` antes de paginar. El total conserva la cardinalidad de los joins explícitos. Si un join produce varias filas por pedido, `count_distinct(Order::fields().id)` cuenta los pedidos únicos. La página usa la clave primaria para resolver empates de orden. [Ejemplo compilado de filtro opcional, total y página](../crates/sql-orm/src/query_contract.md#current-consumer-compile-checked)
 
-**Caso.** Obtener una página de pedidos con todos sus ítems visibles, el producto opcional de cada ítem y los pagos del pedido. La propuesta compone descriptores de relación en una ruta con origen, destino y cardinalidad por tramo. La entrada tipada prevista es `.query().with(ruta)`. Los métodos actuales `include` e `include_many` siguen disponibles para relaciones directas.
+**Caso.** Obtener una página de pedidos con todos sus ítems visibles, el producto opcional de cada ítem y los pagos del pedido. El constructor compone descriptores de relación en una ruta con origen, destino y cardinalidad por tramo. La entrada tipada es `.query().with(ruta)`. Los métodos actuales `include` e `include_many` siguen disponibles para relaciones directas.
 
-Ejemplo de la **sintaxis propuesta**. La ruta indica que `product` parte de un ítem. El filtro de existencia selecciona los pedidos, y la carga de ítems conserva también los ítems visibles que no cumplen ese filtro.
+La ruta indica que `product` parte de un ítem. El filtro de existencia selecciona los pedidos, y la carga de ítems conserva también los ítems visibles que no cumplen ese filtro.
 
 ```rust,ignore
 let pedido = Order::fields();
@@ -61,6 +61,10 @@ let pedidos = db.orders.query()
     .paginate(page)
     .all().await?;
 ```
+
+También se puede reutilizar una ruta completa en `where_has_path(pedido.items.then(item.product), Product::fields().name.eq(nombre))?`. El predicado selecciona los pedidos y todas las colecciones visibles se cargan en lotes por nivel. Si se quiere restringir el producto cargado, `filter_included` después de `with(ruta)` actúa sobre el último tramo de esa ruta.
+
+Para proyectar filas con un join, `left_join_relation(ruta)?` e `inner_join_relation(ruta)?` aplican las políticas de cada destino en el `ON`. Cada tabla unida recibe el nombre de su navegación como alias. Se puede fijar un alias por tramo mediante `.aliased("supervisor")` y usarlo en los campos del filtro o de la proyección. En `where_has_path`, los campos del destino se usan directamente salvo que se haya elegido un alias. En autorrelaciones hay que identificar con alias las fuentes repetidas.
 
 | Entrega de API-004 | Criterio verificable |
 | --- | --- |
