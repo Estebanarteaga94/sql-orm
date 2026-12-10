@@ -169,8 +169,8 @@ All workspace crates are published on crates.io. Application code should normall
 ```rust
 use sql_orm::prelude::*;
 
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "users", schema = "dbo")]
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "users", schema = "sales")]
 pub struct User {
     #[orm(primary_key)]
     #[orm(identity)]
@@ -212,34 +212,12 @@ pub struct AppDb {
 }
 ```
 
-### 4. Insert, find, update, and delete
+### 4. Migrate the database and run the example
 
-```rust
-let db = AppDb::connect(connection_string).await?;
-
-let saved = db
-    .users
-    .insert(NewUser {
-        email: "ana@example.com".to_string(),
-        name: "Ana".to_string(),
-    })
-    .await?;
-
-let found = db.users.find(saved.id).await?;
-
-let updated = db
-    .users
-    .update(
-        saved.id,
-        UpdateUser {
-            email: None,
-            name: Some("Ana Perez".to_string()),
-        },
-    )
-    .await?;
-
-let deleted = db.users.delete(saved.id).await?;
-```
+The [quickstart](docs/quickstart.md) creates `sales.users` from the context
+snapshot before the first insert. Its executable inserts Ana, looks her up by
+ID, runs the filtered query below, updates her name and then deletes the row.
+[Complete consumer code](examples/quickstart/src/main.rs)
 
 <details>
 <summary>What happens behind the scenes?</summary>
@@ -255,13 +233,12 @@ The ORM reads the generated entity metadata, builds the SQL Server statement, bi
 Generated columns are typed query symbols.
 
 ```rust
-let active_users = db
+let found = db
     .users
     .query()
-    .filter(User::active.eq(true).and(User::email.contains("@example.com")))
-    .order_by(User::email.asc())
-    .take(20)
-    .all()
+    .filter(User::email.eq("ana@example.com".to_owned()))
+    .order_by(User::id.asc())
+    .first()
     .await?;
 ```
 

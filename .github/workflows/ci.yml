@@ -76,6 +76,16 @@ jobs:
           done
           "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_ci'
           echo "SQL_ORM_TEST_CONNECTION_STRING=server=tcp:127.0.0.1,1433;database=orm_ci;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
+      - name: Verify the published quickstart on the empty database
+        run: |
+          cargo install sql-orm-cli --version '=0.2.0-rc.2' --locked
+          cp -R examples/quickstart "$RUNNER_TEMP/orm-quickstart"
+          cd "$RUNNER_TEMP/orm-quickstart"
+          export DATABASE_URL="$SQL_ORM_TEST_CONNECTION_STRING"
+          cargo build --locked --bins
+          sql-orm-cli migration add CreateUsers --snapshot-bin model_snapshot
+          sql-orm-cli database update --execute
+          cargo run --locked --bin orm-quickstart
       - name: Run SQL Server fixtures
         run: bash .github/scripts/test-sqlserver.sh
       - name: Remove SQL Server
