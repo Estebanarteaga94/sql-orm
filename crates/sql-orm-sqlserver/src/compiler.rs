@@ -992,6 +992,23 @@ fn compile_comparison(
     right: &Expr,
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
+    let null_test = match operator {
+        "=" => Some("IS NULL"),
+        "<>" => Some("IS NOT NULL"),
+        _ => None,
+    };
+    if let Some(null_test) = null_test {
+        let is_null_literal = |expr: &Expr| matches!(expr, Expr::Value(value) if value.is_null());
+        let operand = match (is_null_literal(left), is_null_literal(right)) {
+            (true, true) => return Ok(format!("(NULL {null_test})")),
+            (true, false) => Some(right),
+            (false, true) => Some(left),
+            (false, false) => None,
+        };
+        if let Some(expr) = operand {
+            return Ok(format!("({} {null_test})", compile_expr(expr, parameters)?));
+        }
+    }
     Ok(format!(
         "({} {operator} {})",
         compile_expr(left, parameters)?,
@@ -1464,6 +1481,40 @@ mod tests {
             }
 
             changes
+        }
+    }
+
+    #[test]
+    fn qry001_null_equality_preserves_parameter_order() {
+        let column = Expr::from(Customer::id);
+        for null in [SqlValue::Null, SqlValue::TypedNull(SqlServerType::BigInt)] {
+            let null = Expr::value(null);
+            let query = SelectQuery::from_entity::<Customer>().filter(Predicate::and(vec![
+                Predicate::eq(column.clone(), Expr::value(SqlValue::I64(1))),
+                Predicate::or(vec![
+                    Predicate::eq(column.clone(), null.clone()),
+                    Predicate::negate(Predicate::ne(null.clone(), column.clone())),
+                ]),
+                Predicate::eq(null.clone(), null.clone()),
+                Predicate::ne(null.clone(), null),
+                Predicate::eq(column.clone(), column.clone()),
+                Predicate::ne(column.clone(), Expr::value(SqlValue::I64(7))),
+            ]));
+            let compiled = SqlServerCompiler::compile_select(&query).unwrap();
+            assert_eq!(compiled.params, vec![SqlValue::I64(1), SqlValue::I64(7)]);
+            for fragment in [
+                " IS NULL)",
+                " IS NOT NULL)",
+                "(NULL IS NULL)",
+                "(NULL IS NOT NULL)",
+                " = @P1)",
+                " <> @P2)",
+            ] {
+                assert!(compiled.sql.contains(fragment), "{}", compiled.sql);
+            }
+            assert!(compiled.sql.contains("[id] = ["));
+            assert!(compiled.sql.contains("[id] IS NULL)"));
+            assert!(compiled.sql.contains("[id] IS NOT NULL)"));
         }
     }
 

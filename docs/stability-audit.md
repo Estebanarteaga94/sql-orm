@@ -34,13 +34,14 @@ previously untracked entities unregistered. After rc.2, explicit mutations on
 tracked wrappers gained support for simple-FK dependent inserts, FK moves and
 optional removals. [Persistence examples](api.md#when-writes-occur)
 
+The development navigation fixture ran against SQL Server 2022 Developer and verified batched child reads, empty collections and complete collections for ordered root pages (QRY-011–013).
+
 ## Deferred Or Blocked Surfaces
 
 These surfaces are documented as unavailable or blocked, not experimental:
 
 | Surface | Current status | Next backlog stage |
 | --- | --- | --- |
-| `include_many(...).split_query()` | The development checkout executes batched child reads for simple keys. SQL Server fixture validation remains pending. | QRY-011 and QRY-012 (first/page of roots implemented locally) |
 | Direct many-to-many navigation | Rejected; use an explicit join entity with ordinary foreign keys and supported navigation edges. | Future relationship-update design |
 | Automatic lazy loading | Not available; lazy wrappers are state containers and never issue SQL by themselves. | Future explicit async loader design |
 | Navigation graph tracking and relationship persistence | Simple-FK tracked relationship mutations are implemented and validated for dependent insert, FK move, optional `SET NULL`, required-removal rejection and assignment conflicts. Includes and explicit loads still do not register loaded graphs automatically. | Future relationship-update hardening |

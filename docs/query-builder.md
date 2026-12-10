@@ -8,7 +8,7 @@ See also [Core concepts](core-concepts.md) and
 This guide describes the local `0.2.0-rc.2` implementation reviewed on
 2026-10-17. Corrections and extensions are tracked as QRY-001 through QRY-017
 in [the agent backlog](query-construction-tasks.md).
-Those tasks are pending; their target behavior is not available yet.
+Task status is tracked separately. Local changes since that review are identified below.
 
 ## Read guarantees by version
 
@@ -19,7 +19,7 @@ fragments for an entity with default visibility and no additional predicates.
 | Rust chain after `.query()` | Published `0.2.0-rc.2` | Development checkout |
 | --- | --- | --- |
 | `.filter(Order::customer_id.is_null()).all()` | `WHERE ([sales].[orders].[customer_id] IS NULL)`; zero parameters | Same SQL. Use `is_not_null()` for assigned customers. |
-| `.filter(Order::customer_id.eq(None::<i64>)).all()` | `WHERE ([sales].[orders].[customer_id] = @P1)` with a null parameter. This comparison cannot select unassigned orders. | The QRY-001 working-tree patch emits `IS NULL`. Until that patch is integrated, use `is_null()` for portable behavior. |
+| `.filter(Order::customer_id.eq(None::<i64>)).all()` | `WHERE ([sales].[orders].[customer_id] = @P1)` with a null parameter. This comparison cannot select unassigned orders. | Emits `IS NULL` with zero parameters. Use `ne(None::<i64>)` for `IS NOT NULL`. |
 | `.order_by(Order::id.asc()).take(2).all()` | `ORDER BY [sales].[orders].[id] ASC OFFSET @P1 ROWS FETCH NEXT @P2 ROWS ONLY`, binding 0 and 2 | Same SQL. Omitting the order returns a query compilation error. |
 | `.order_by(Order::id.asc()).first()` | `SELECT * FROM [sales].[orders] ORDER BY [sales].[orders].[id] ASC`. The terminal returns one optional entity. Add `.take(1)` before `.first()` to request one row from SQL Server. | `SELECT TOP (1) * FROM [sales].[orders] ORDER BY [sales].[orders].[id] ASC` |
 | `.order_by(Order::id.asc()).paginate(PageRequest::new(3, 10)).first()` | `OFFSET @P1 ROWS FETCH NEXT @P2 ROWS ONLY`, binding 20 and 10 | The same clause binds 20 and 1, preserving the page offset. |
@@ -53,9 +53,9 @@ let users = db
 
 The current type is `EntityColumn<E>`: it identifies the entity, but does not
 carry the field's Rust type. Predicate methods accept any `SqlTypeMapping`
-value, so a numeric column compared to a `String`, or used with `contains`, is
-not currently rejected by Rust or by the query compiler. Field-type and
-function validation is pending in QRY-007.
+value. Rust can therefore accept a numeric column compared with a `String`.
+The ORM rejects that comparison and textual predicates on a known numeric
+column when compiling the query with entity metadata.
 
 ## Predicates
 
@@ -78,9 +78,9 @@ Values compile to SQL Server parameters (`@P1`, `@P2`, ...), not string interpol
 
 For string equality use an owned value, for example
 `User::email.eq(email.to_owned())`; the current `eq` bound does not accept
-`&str`. Use `is_null()` / `is_not_null()` for null checks. Currently
-`.eq(None::<i64>)` emits equality against a null parameter, which does not
-have `IS NULL` semantics; QRY-001 tracks the correction.
+`&str`. Use `is_null()` / `is_not_null()` for null checks. In the local development compiler, equality and inequality against explicit null
+literals compile to `IS NULL` and `IS NOT NULL`, including a null on the left.
+Column-to-column comparisons retain ordinary SQL null semantics.
 
 ### List membership
 
@@ -518,9 +518,8 @@ Projection DTOs can use `#[derive(FromRow)]`; fields read aliases by field name 
 `DbSetQuery<T>` does not publicly expose its internal `SelectQuery`. The effective query can add mandatory runtime filters before compilation or execution, such as soft-delete visibility and tenant security filters.
 
 Advanced `query_with(SelectQuery)` and `with_select_query(...)` accept a
-replacement AST. Root policies currently refer to the entity's original table
-reference, so an aliased root can produce incorrect policy references
-(QRY-003). The local compiler checks that column references use a declared source. Each join predicate can reference the root, earlier joins and its own target. Manual joins do
+replacement AST. In the local development version, the root schema and table must match
+the entity metadata. Tenant and soft-delete predicates use the root alias when supplied. The local compiler checks that column references use a declared source. Each join predicate can reference the root, earlier joins and its own target. Manual joins do
 not automatically inherit the joined entity's tenant or soft-delete filters;
 include joins have the policy behavior described above.
 
@@ -535,9 +534,9 @@ include joins have the policy behavior described above.
 - Use `select_aggregate(...)?` for multiple totals in one SELECT. Aggregate arithmetic
   and comparisons such as `.having(sales.gt(costs))` are supported.
 - Predicate subqueries support existence and single-expression membership.
-- Field-type compatibility and allowlisted function arity are not yet fully
-  validated. For example, the compiler currently accepts `LOWER()` with no
-  arguments (QRY-007).
+- The compiler checks the arity of known functions, including `LOWER`.
+  Operand checks use known SQL types; manual sources without entity metadata
+  and custom SQL types can defer type checking to SQL Server.
 - `CASE`, CTEs, window functions and `UNION` have no dedicated AST support.
   The [QRY-017 design proposal](extensiones-consultas.md) covers these operations, typed fields and nested includes.
 

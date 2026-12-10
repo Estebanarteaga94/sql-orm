@@ -96,6 +96,30 @@ impl FromRow for OptionalGraphPostRow {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn qry001_nullable_fk_filters_return_complementary_rows() -> Result<(), OrmError> {
+    let connection_string = test_connection_string().expect("SQL Server connection required");
+    let _guard = graph_runtime_fixture_lock().await;
+    reset_graph_tables(&connection_string).await?;
+    let result = async {
+        let db = GraphRuntimeDb::connect(&connection_string).await?;
+        db.raw_exec(format!(
+            "SET IDENTITY_INSERT {USERS_TABLE} ON;
+             INSERT INTO {USERS_TABLE} (id, name) VALUES (7, 'owner');
+             SET IDENTITY_INSERT {USERS_TABLE} OFF;
+             INSERT INTO {OPTIONAL_POSTS_TABLE} (user_id, title) VALUES (NULL, 'empty'), (7, 'owned')"
+        )).execute().await?;
+        let missing = db.optional_posts.query().filter(OptionalGraphPost::user_id.eq(None::<i64>)).all().await?;
+        let present = db.optional_posts.query().filter(OptionalGraphPost::user_id.ne(None::<i64>)).all().await?;
+        assert_eq!(missing.iter().map(|row| row.user_id).collect::<Vec<_>>(), vec![None]);
+        assert_eq!(present.iter().map(|row| row.user_id).collect::<Vec<_>>(), vec![Some(7)]);
+        Ok(())
+    }.await;
+    cleanup_graph_tables(&connection_string, keep_test_tables()).await?;
+    result
+}
+
+#[tokio::test]
 async fn public_save_changes_persists_graph_dependent_insert_and_fk_move() -> Result<(), OrmError> {
     let Some(connection_string) = test_connection_string() else {
         eprintln!(

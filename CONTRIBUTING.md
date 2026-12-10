@@ -60,7 +60,9 @@ records each passing fixture in the job summary.
 To reproduce the integration job locally, set `SQL_ORM_TEST_CONNECTION_STRING`
 to a disposable test database and run `bash .github/scripts/test-sqlserver.sh`.
 These fixtures create and drop tables. The script checks each exact test name
-and enables `pool-bb8` for the pooled transaction case.
+and enables `pool-bb8` for the pooled transaction case. It also exercises nullable
+comparisons, tenant visibility on aliased roots, paged relationship loading and
+ungrouped and grouped reports against the server.
 
 ## Documentation
 

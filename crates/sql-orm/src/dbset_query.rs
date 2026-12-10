@@ -694,15 +694,20 @@ impl<E: Entity> DbSetQuery<E> {
     {
         let mut query = self.select_query.clone();
 
-        if let Some(predicate) =
-            tenant_predicate_for::<E>(self.active_tenant.as_ref(), TableRef::for_entity::<E>())?
-        {
+        let root = query.from;
+        let expected = TableRef::for_entity::<E>();
+        if root.without_alias() != expected {
+            return Err(OrmError::compile(format!(
+                "DbSet expects root table {}.{}, got {}.{}",
+                expected.schema, expected.table, root.schema, root.table
+            )));
+        }
+
+        if let Some(predicate) = tenant_predicate_for::<E>(self.active_tenant.as_ref(), root)? {
             query = query.filter(predicate);
         }
 
-        if let Some(predicate) =
-            soft_delete_visibility_predicate_for::<E>(TableRef::for_entity::<E>(), self.visibility)?
-        {
+        if let Some(predicate) = soft_delete_visibility_predicate_for::<E>(root, self.visibility)? {
             query = query.filter(predicate);
         }
 
@@ -2037,8 +2042,10 @@ mod tests {
     }
     struct TenantNavigationRoot;
     struct TenantNavigationTarget;
+    #[derive(Clone)]
     struct SoftDeleteEntityUnderTest;
     struct BoolSoftDeleteEntity;
+    #[derive(Clone)]
     struct TenantEntity;
 
     static TEST_ENTITY_METADATA: EntityMetadata = EntityMetadata {
@@ -2724,6 +2731,90 @@ mod tests {
             error.message(),
             "SQL Server projection expressions require an explicit alias"
         );
+    }
+
+    #[test]
+    fn qry003_rejects_foreign_root_in_both_replacement_paths() {
+        let set = DbSet::<TestEntity>::disconnected();
+        for root in [
+            TableRef::new("other", "test_entities"),
+            TableRef::new("dbo", "other"),
+        ] {
+            let mut ast = SelectQuery::from_entity::<TestEntity>();
+            ast.from = root.as_alias("r");
+            for query in [
+                set.query_with(ast.clone()),
+                set.query().with_select_query(ast),
+            ] {
+                assert!(
+                    query
+                        .effective_select_query()
+                        .unwrap_err()
+                        .message()
+                        .contains("DbSet expects root table")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn qry003_aliased_tenant_projection_requires_compatible_tenant() {
+        let set = DbSet::<TenantEntity>::disconnected();
+        let query = set.query_with(SelectQuery::from_entity_as::<TenantEntity>("r"));
+        assert!(query.effective_select_query().is_err());
+        assert!(
+            query
+                .clone()
+                .with_active_tenant_for_test(ActiveTenant {
+                    column_name: "other",
+                    value: SqlValue::I64(7),
+                })
+                .effective_select_query()
+                .is_err()
+        );
+        let query = query
+            .with_active_tenant_for_test(ActiveTenant {
+                column_name: "tenant_id",
+                value: SqlValue::I64(7),
+            })
+            .select(SelectProjection::expr_as(
+                Expr::value(SqlValue::I64(1)),
+                "one",
+            ));
+        let compiled =
+            SqlServerCompiler::compile_select(&query.effective_select_query().unwrap()).unwrap();
+        assert!(compiled.sql.contains("[r].[tenant_id] = @P2"));
+        assert_eq!(compiled.params, vec![SqlValue::I64(1), SqlValue::I64(7)]);
+        let aggregate = query
+            .scalar_aggregate_query(AggregateProjection::count_as("total"))
+            .unwrap();
+        let compiled = SqlServerCompiler::compile_aggregate(&aggregate).unwrap();
+        assert!(compiled.sql.contains("[r].[tenant_id] = @P1"));
+        assert_eq!(compiled.params, vec![SqlValue::I64(7)]);
+    }
+
+    #[test]
+    fn qry003_soft_delete_uses_alias_in_all_visibility_modes() {
+        let set = DbSet::<SoftDeleteEntityUnderTest>::disconnected();
+        let base = set.query().with_select_query(SelectQuery::from_entity_as::<
+            SoftDeleteEntityUnderTest,
+        >("r"));
+        for (query, expected) in [
+            (base.clone(), Some("[r].[deleted_at] IS NULL")),
+            (
+                base.clone().only_deleted(),
+                Some("[r].[deleted_at] IS NOT NULL"),
+            ),
+            (base.with_deleted(), None),
+        ] {
+            let compiled =
+                SqlServerCompiler::compile_select(&query.effective_select_query().unwrap())
+                    .unwrap();
+            match expected {
+                Some(predicate) => assert!(compiled.sql.contains(predicate)),
+                None => assert!(!compiled.sql.contains("WHERE")),
+            }
+        }
     }
 
     #[test]

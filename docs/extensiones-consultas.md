@@ -4,7 +4,7 @@
 
 QRY-017 documenta seis capacidades futuras. Los nombres de tipos y métodos que aparecen como propuestas sirven para evaluar la API. La guía del constructor describe lo que se puede usar hoy. [Constructor actual](query-builder.md) · [Contrato de compatibilidad](../crates/sql-orm/src/query_contract.md)
 
-| Capacidad | Punto de partida del ORM | Prioridad propuesta y motivo |
+| Capacidad | Punto de partida del ORM | Prioridad y motivo |
 | --- | --- | --- |
 | Columnas con tipo de campo | `EntityColumn<E>` identifica la entidad. El compilador del ORM comprueba operandos con la metadata disponible. | Primero, API-002. Los errores de campo pueden señalarse en Rust y los símbolos se reutilizan en relaciones y macros. |
 | Includes anidados | QRY-011–013 cargan colecciones por lotes, paginan raíces y combinan relaciones independientes. | Después de API-002 y API-003, mediante API-004. Resuelve el salto de un hijo a su propia relación dentro de la misma consulta. |
@@ -13,7 +13,7 @@ QRY-017 documenta seis capacidades futuras. Los nombres de tipos y métodos que 
 | Ventanas | Se pueden ordenar y paginar filas y grupos. | Diferir hasta necesitar un ranking o acumulado dentro de cada partición. |
 | `UNION` | Una consulta ya puede proyectar un DTO y aplicar `DISTINCT`. | Diferir hasta necesitar combinar dos proyecciones compatibles en un único resultado paginado. |
 
-La base de esta recomendación es la implementación local de QRY-008–016 y sus pruebas. Continúan abiertas comprobaciones de P1 y de ejecución de P2 en SQL Server. La decisión de iniciar implementación se toma al cerrar las dependencias de la ficha correspondiente. API-002 y API-004 ya existen en el backlog. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
+Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. Con esa base, la siguiente entrega es API-002. Las rutas anidadas siguen en API-004, después de exponer las relaciones tipadas en API-003. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
 
 ## Columnas con tipo de campo
 
