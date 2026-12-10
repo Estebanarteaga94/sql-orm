@@ -1,4 +1,7 @@
 //! Offline analysis of a single static SELECT. Ranges index the original UTF-8 literal.
+mod catalog;
+pub use catalog::{Catalog, CheckedColumn, CheckedSelect};
+
 use crate::parameters::ParameterIndices;
 use sqlparser::{
     dialect::MsSqlDialect,
@@ -12,6 +15,7 @@ pub enum DiagnosticKind {
     Syntax,
     Unsupported,
     Parameters,
+    Catalog,
 }
 
 #[derive(Debug)]
@@ -31,6 +35,28 @@ pub struct StaticSelect<'a> {
     pub parameters: Vec<Range<usize>>,
 }
 
+#[derive(Debug)]
+struct Name {
+    qualifier: Option<String>,
+    value: String,
+    range: Range<usize>,
+}
+
+#[derive(Debug)]
+enum Operand {
+    Column(Name),
+    Literal(Range<usize>),
+    Star,
+}
+
+#[derive(Debug, Default)]
+struct Bindings {
+    projections: Vec<(Operand, Option<String>)>,
+    sources: Vec<(Name, Option<String>, bool)>,
+    // Each ON sees sources declared through its own join. WHERE sees all sources.
+    predicates: Vec<(Name, usize)>,
+}
+
 struct Lexeme {
     token: Token,
     range: Range<usize>,
@@ -38,6 +64,10 @@ struct Lexeme {
 
 /// Parses the documented static SELECT subset and checks positional parameter arity.
 pub fn analyze(sql: &str, supplied: usize) -> Result<StaticSelect<'_>, Diagnostic> {
+    parse(sql, supplied).map(|(select, _)| select)
+}
+
+fn parse(sql: &str, supplied: usize) -> Result<(StaticSelect<'_>, Bindings), Diagnostic> {
     // sqlparser locations count Unicode characters, while Rust slices use bytes.
     let mut offsets = Vec::new();
     let mut lines = vec![0];
@@ -98,6 +128,7 @@ pub fn analyze(sql: &str, supplied: usize) -> Result<StaticSelect<'_>, Diagnosti
         tokens,
         pos: 0,
         indices: ParameterIndices::default(),
+        bindings: Bindings::default(),
         result: StaticSelect {
             sql,
             projections: vec![],
@@ -112,6 +143,7 @@ struct Reader<'a> {
     tokens: Vec<Lexeme>,
     pos: usize,
     indices: ParameterIndices,
+    bindings: Bindings,
     result: StaticSelect<'a>,
 }
 
@@ -158,7 +190,7 @@ impl<'a> Reader<'a> {
         Err(self.error(DiagnosticKind::Syntax, format!("expected {word:?}")))
     }
 
-    fn identifier(&mut self) -> Result<(), Diagnostic> {
+    fn identifier(&mut self) -> Result<String, Diagnostic> {
         if let Token::Word(Word {
             keyword: Keyword::NoKeyword | Keyword::ID | Keyword::NAME,
             value,
@@ -170,8 +202,9 @@ impl<'a> Reader<'a> {
             if !value.is_empty()
                 && (*quote_style == Some('[') || (quote_style.is_none() && regular))
             {
+                let name = value.clone();
                 self.pos += 1;
-                return Ok(());
+                return Ok(name);
             }
         }
         Err(self.error(
@@ -180,15 +213,28 @@ impl<'a> Reader<'a> {
         ))
     }
 
-    fn name(&mut self) -> Result<(), Diagnostic> {
-        self.identifier()?;
-        if self.eat(Token::Period) {
-            self.identifier()?;
-        }
-        Ok(())
+    fn name(&mut self) -> Result<Name, Diagnostic> {
+        let start = self.current().range.start;
+        let first = self.identifier()?;
+        let (qualifier, value) = if self.eat(Token::Period) {
+            (Some(first), self.identifier()?)
+        } else {
+            (None, first)
+        };
+        Ok(Name {
+            qualifier,
+            value,
+            range: start..self.tokens[self.pos - 1].range.end,
+        })
     }
 
-    fn operand(&mut self) -> Result<(), Diagnostic> {
+    fn alias(&mut self) -> Result<Option<String>, Diagnostic> {
+        self.eat_word(Keyword::AS)
+            .then(|| self.identifier())
+            .transpose()
+    }
+
+    fn operand(&mut self) -> Result<Operand, Diagnostic> {
         let item = self.current();
         let raw = &self.result.sql[item.range.clone()];
         match &item.token {
@@ -230,14 +276,14 @@ impl<'a> Reader<'a> {
                 ));
             }
             Token::Word(_) => {
-                self.name()?;
+                let name = self.name()?;
                 if self.current().token == Token::LParen {
                     return Err(self.error(
                         DiagnosticKind::Unsupported,
                         "function calls are outside the static SELECT subset",
                     ));
                 }
-                return Ok(());
+                return Ok(Operand::Column(name));
             }
             _ => {
                 return Err(self.error(
@@ -247,10 +293,10 @@ impl<'a> Reader<'a> {
             }
         }
         self.pos += 1;
-        Ok(())
+        Ok(Operand::Literal(self.tokens[self.pos - 1].range.clone()))
     }
 
-    fn source(&mut self) -> Result<(), Diagnostic> {
+    fn source(&mut self, outer: bool) -> Result<(), Diagnostic> {
         let start = self.current().range.start;
         if self.current().token == Token::LParen {
             return Err(self.error(
@@ -258,19 +304,27 @@ impl<'a> Reader<'a> {
                 "derived tables are outside the static SELECT subset",
             ));
         }
-        self.name()?;
-        if self.eat_word(Keyword::AS) {
-            self.identifier()?;
-        }
+        let name = self.name()?;
+        let alias = self.alias()?;
+        self.bindings.sources.push((name, alias, outer));
         self.result
             .sources
             .push(start..self.tokens[self.pos - 1].range.end);
         Ok(())
     }
 
+    fn predicate_operand(&mut self) -> Result<(), Diagnostic> {
+        if let Operand::Column(name) = self.operand()? {
+            self.bindings
+                .predicates
+                .push((name, self.bindings.sources.len()));
+        }
+        Ok(())
+    }
+
     fn predicates(&mut self) -> Result<(), Diagnostic> {
         loop {
-            self.operand()?;
+            self.predicate_operand()?;
             match self.current().token {
                 Token::Eq | Token::Neq | Token::Lt | Token::Gt | Token::LtEq | Token::GtEq => {
                     self.pos += 1
@@ -291,14 +345,14 @@ impl<'a> Reader<'a> {
                     );
                 }
             }
-            self.operand()?;
+            self.predicate_operand()?;
             if !self.eat_word(Keyword::AND) {
                 return Ok(());
             }
         }
     }
 
-    fn select(mut self, supplied: usize) -> Result<StaticSelect<'a>, Diagnostic> {
+    fn select(mut self, supplied: usize) -> Result<(StaticSelect<'a>, Bindings), Diagnostic> {
         use Keyword::*;
         if matches!(
             self.keyword(),
@@ -318,12 +372,12 @@ impl<'a> Reader<'a> {
         }
         loop {
             let start = self.current().range.start;
-            if !self.eat(Token::Mul) {
-                self.operand()?;
-                if self.eat_word(AS) {
-                    self.identifier()?;
-                }
-            }
+            let projection = if self.eat(Token::Mul) {
+                (Operand::Star, None)
+            } else {
+                (self.operand()?, self.alias()?)
+            };
+            self.bindings.projections.push(projection);
             self.result
                 .projections
                 .push(start..self.tokens[self.pos - 1].range.end);
@@ -332,15 +386,16 @@ impl<'a> Reader<'a> {
             }
         }
         if self.eat_word(FROM) {
-            self.source()?;
+            self.source(false)?;
             while matches!(self.keyword(), INNER | LEFT | JOIN) {
-                if self.eat_word(LEFT) {
+                let outer = self.eat_word(LEFT);
+                if outer {
                     self.eat_word(OUTER);
                 } else {
                     self.eat_word(INNER);
                 }
                 self.require(JOIN)?;
-                self.source()?;
+                self.source(outer)?;
                 self.require(ON)?;
                 self.predicates()?;
             }
@@ -385,6 +440,6 @@ impl<'a> Reader<'a> {
                     .unwrap_or_else(|| self.current().range.clone()),
                 message: e.to_string(),
             })?;
-        Ok(self.result)
+        Ok((self.result, self.bindings))
     }
 }

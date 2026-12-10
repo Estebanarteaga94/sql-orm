@@ -225,7 +225,7 @@ proposed `sql!` macro. The input SQL is borrowed unchanged. Successful
 analysis returns half-open UTF-8 byte ranges into that input for each
 projection, source (including its alias), and occurrence of a parameter.
 Diagnostics distinguish syntax, unsupported constructs and parameter binding.
-Column existence, column types and result mapping belong to later stages.
+For column existence and projected types, use the snapshot check below. DTO row mapping remains the responsibility of the execution layer.
 
 The initial grammar accepts one SELECT with an optional trailing semicolon:
 
@@ -259,3 +259,52 @@ and `raw_exec()` paths retain their own statement and execution contracts.
 
 Run the [dialect corpus](../crates/sql-orm-sqlserver/tests/static_select.rs)
 with `cargo test --locked -p sql-orm-sqlserver --features static-sql --test static_select`.
+
+### Checking a versioned model snapshot
+
+A consumer build script can check SQL against a specific migration's
+`model_snapshot.json`. Add `sql-orm-sqlserver` from the development checkout
+to `[build-dependencies]` with the `static-sql` feature. For example, given
+a snapshot containing `sales.customers` with an `id` column:
+
+```rust
+// build.rs
+use sql_orm_sqlserver::static_sql::Catalog;
+
+fn main() {
+    let catalog = Catalog::from_json(include_str!("schema/model_snapshot.json"))
+        .expect("invalid model snapshot");
+    let sql = "SELECT c.id FROM sales.customers AS c WHERE c.id = @P1";
+    if let Err(error) = catalog.check(sql, 1, "dbo") {
+        panic!("{} at {:?} in {sql}", error.message, error.range);
+    }
+}
+```
+
+Commit the snapshot alongside the consumer. The path in `include_str!` is
+relative to `build.rs`. Cargo tracks it as an input to the build script, so a
+snapshot-only change reruns validation. Each successful result records the
+migration-format FNV-1a fingerprint of the exact JSON bytes. The snapshot has
+no embedded release number. Its path and fingerprint identify the revision
+used for the check.
+
+- Name matching uses the snapshot's exact spelling. The last argument to
+  `check` is the schema for unqualified table names. An explicit schema
+  overrides it. Missing objects produce a catalog diagnostic, including
+  external views or tables omitted from the file.
+- A table alias becomes its name in the query. Each ON can reference sources
+  through its own join. Projections and WHERE can see every source. An
+  unqualified column must match exactly one visible source.
+- The returned columns are in projection order. A star expands the sources
+  in join order and each table's columns in snapshot order. Output aliases
+  rename columns. Repeated output labels remain separate entries.
+- Column references retain their base SQL type and declared nullability.
+  A left join makes every column on its right nullable. WHERE predicates do
+  not narrow this metadata. For literals, nullability is known; for an
+  untyped NULL the type is unresolved. A projected parameter has unknown
+  type and nullability until it is bound. Argument types, SQL Server implicit
+  conversions and DTO field compatibility are outside this check.
+
+The [offline consumer regression](../.github/scripts/test-static-catalog.sh)
+runs a valid build, edits only the snapshot and requires the next build to
+diagnose the renamed column.

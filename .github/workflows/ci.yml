@@ -45,6 +45,9 @@ jobs:
       - name: Test the static T-SQL corpus
         run: cargo test --locked -p sql-orm-sqlserver --features static-sql --test static_select
 
+      - name: Verify offline snapshot rebuilds
+        run: bash .github/scripts/test-static-catalog.sh
+
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
