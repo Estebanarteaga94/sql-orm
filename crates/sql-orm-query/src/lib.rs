@@ -22,7 +22,7 @@ pub use insert::InsertQuery;
 pub use join::{Join, JoinType};
 pub use order::{OrderBy, SortDirection};
 pub use pagination::Pagination;
-pub use predicate::Predicate;
+pub use predicate::{Predicate, Subquery};
 pub use select::{CountQuery, ExistsQuery, SelectProjection, SelectQuery};
 pub use update::UpdateQuery;
 

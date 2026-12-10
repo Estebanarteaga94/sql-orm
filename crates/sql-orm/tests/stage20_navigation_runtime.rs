@@ -108,6 +108,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
     let result = async {
         let db = RuntimeNavigationDb::connect(&connection_string).await?;
         qry009_check_join_cardinality(&db).await?;
+        qry010_check_complete_collection(&db).await?;
 
         let user_with_profile = db
             .users
@@ -582,4 +583,119 @@ fn qry009_grouped_count_distinct_uses_one_expression_and_preserves_bind_order() 
     );
     assert!(compiled.sql.ends_with(" > @P2)"));
     assert_eq!(compiled.params, [SqlValue::I64(10), SqlValue::I32(1)]);
+}
+
+#[test]
+fn qry010_correlated_scopes_share_parameters_and_resolve_shadowed_aliases() {
+    use sql_orm::query::{SelectQuery, Subquery};
+    use sql_orm::sqlserver::ReadOperandTypes;
+    let types = ReadOperandTypes::for_entity::<RuntimeUser>();
+    let users = SelectQuery::from_entity_as::<RuntimeUser>("u")
+        .filter(RuntimeUser::name.aliased("u").eq("Ana".to_owned()));
+    let posts = Subquery::for_entity::<RuntimePost>(Some("p"))
+        .filter(Predicate::eq(
+            RuntimePost::user_id.aliased("p").into(),
+            RuntimeUser::id.aliased("u").into(),
+        ))
+        .filter(RuntimePost::title.aliased("p").eq("First post".to_owned()));
+    let query = users
+        .clone()
+        .filter(posts.clone().exists())
+        .filter(RuntimeUser::id.aliased("u").gt(0_i64));
+    let compiled = types.compile_select(&query).unwrap();
+    assert!(compiled.sql.contains("EXISTS (SELECT 1 FROM"));
+    assert!(compiled.sql.contains("[p].[user_id] = [u].[id]"));
+    assert_eq!(
+        compiled.params,
+        [
+            SqlValue::String("Ana".into()),
+            SqlValue::String("First post".into()),
+            SqlValue::I64(0)
+        ]
+    );
+    let membership = posts.clone().contains(
+        RuntimeUser::id.aliased("u"),
+        RuntimePost::user_id.aliased("p"),
+    );
+    assert!(
+        types
+            .compile_select(&users.clone().filter(membership))
+            .unwrap()
+            .sql
+            .contains("[u].[id] IN (SELECT [p].[user_id]")
+    );
+    let wrong_type = posts.clone().contains(
+        RuntimeUser::id.aliased("u"),
+        RuntimePost::title.aliased("p"),
+    );
+    assert!(
+        types
+            .compile_select(&users.clone().filter(wrong_type))
+            .unwrap_err()
+            .message()
+            .contains("incompatible")
+    );
+    let absent = posts.filter(RuntimeUser::id.aliased("absent").eq(1_i64));
+    assert!(
+        types
+            .compile_select(&users.clone().filter(absent.exists()))
+            .unwrap_err()
+            .message()
+            .contains("outside the query scope")
+    );
+    let shadow = Subquery::for_entity::<RuntimePost>(Some("u"))
+        .filter(RuntimePost::id.aliased("u").eq(1_i64));
+    assert!(
+        types
+            .compile_select(&users.clone().filter(shadow.clone().not_exists()))
+            .unwrap()
+            .sql
+            .contains("NOT EXISTS")
+    );
+    let hidden = shadow.filter(RuntimeUser::id.aliased("u").eq(1_i64));
+    assert!(
+        types
+            .compile_select(&users.filter(hidden.exists()))
+            .unwrap_err()
+            .message()
+            .contains("outside the query scope")
+    );
+}
+
+async fn qry010_check_complete_collection(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
+    let matching = || RuntimePost::title.eq("First post".to_owned());
+    let users = db
+        .users
+        .query()
+        .include_many::<RuntimePost>("posts")?
+        .where_has::<RuntimePost>("posts", matching())?
+        .all()
+        .await?;
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].id, 1);
+    let mut ids: Vec<_> = users[0]
+        .posts
+        .as_slice()
+        .iter()
+        .map(|post| post.id)
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [100, 101]);
+    assert_eq!(
+        db.users
+            .query()
+            .where_missing::<RuntimePost>("posts", matching())?
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        db.users
+            .query()
+            .where_in_subquery(RuntimeUser::id, RuntimePost::user_id, matching())?
+            .count()
+            .await?,
+        1
+    );
+    Ok(())
 }

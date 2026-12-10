@@ -158,6 +158,9 @@ impl crate::SqlServerCompiler {
         }
         validate_update_query(query)?;
 
+        if let Some(p) = &query.predicate {
+            crate::read_scope::ReadScope::new(query.table, &[])?.predicate(p)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let assignments = compile_assignments(&query.changes, &mut parameters)?;
         let mut sql = format!(
@@ -181,6 +184,9 @@ impl crate::SqlServerCompiler {
             ));
         }
 
+        if let Some(p) = &query.predicate {
+            crate::read_scope::ReadScope::new(query.from, &[])?.predicate(p)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let mut sql = format!("DELETE FROM {}", quote_table_ref(&query.from)?);
 
@@ -222,14 +228,7 @@ impl crate::SqlServerCompiler {
         }
 
         let mut parameters = ParameterBuilder::default();
-        let mut subquery = format!("SELECT 1 FROM {}", quote_table_source(&query.from)?);
-        subquery.push_str(&compile_joins(&query.joins, &mut parameters)?);
-
-        if let Some(predicate) = &query.predicate {
-            let predicate = compile_predicate(predicate, &mut parameters)?;
-            subquery.push_str(" WHERE ");
-            subquery.push_str(&predicate);
-        }
+        let subquery = compile_subquery(query, None, &mut parameters)?;
 
         let sql = format!(
             "SELECT CASE WHEN EXISTS ({subquery}) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS {}",
@@ -768,6 +767,27 @@ fn is_sql_identifier_continue(ch: char) -> bool {
     is_sql_identifier_start(ch) || ch.is_ascii_digit()
 }
 
+fn compile_subquery(
+    query: &ExistsQuery,
+    selected: Option<&Expr>,
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    let projection = match selected {
+        Some(expr) => compile_expr(expr, parameters)?,
+        None => "1".to_owned(),
+    };
+    let mut sql = format!(
+        "SELECT {projection} FROM {}",
+        quote_table_source(&query.from)?
+    );
+    sql.push_str(&compile_joins(&query.joins, parameters)?);
+    if let Some(predicate) = &query.predicate {
+        sql.push_str(" WHERE ");
+        sql.push_str(&compile_predicate(predicate, parameters)?);
+    }
+    Ok(sql)
+}
+
 fn compile_predicate(
     predicate: &Predicate,
     parameters: &mut ParameterBuilder,
@@ -782,6 +802,22 @@ fn compile_predicate(
         Predicate::Like(left, right) => compile_comparison(left, "LIKE", right, parameters),
         Predicate::LikeEscaped(left, right, escape) => {
             compile_like_escaped(left, right, *escape, parameters)
+        }
+        Predicate::Exists(sub) | Predicate::NotExists(sub) => {
+            let operator = if matches!(predicate, Predicate::Exists(_)) {
+                "EXISTS"
+            } else {
+                "NOT EXISTS"
+            };
+            Ok(format!(
+                "({operator} ({}))",
+                compile_subquery(&sub.body, None, parameters)?
+            ))
+        }
+        Predicate::InSubquery(outer, selected, sub) => {
+            let left = compile_expr(outer, parameters)?;
+            let inner = compile_subquery(&sub.body, Some(selected), parameters)?;
+            Ok(format!("({left} IN ({inner}))"))
         }
         Predicate::In(expr, values) | Predicate::NotIn(expr, values) => {
             let negated = matches!(predicate, Predicate::NotIn(..));

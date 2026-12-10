@@ -105,7 +105,38 @@ other filters, policies and pagination. Tiberius uses two additional RPC
 arguments for the statement and parameter declarations. Multiple lists in
 the same statement share this budget. [SQL Server capacity specifications](https://learn.microsoft.com/sql/sql-server/maximum-capacity-specifications-for-sql-server)
 
-Correlated subquery predicates are tracked in QRY-010.
+### Related rows and subqueries
+
+Use `where_has` to keep each root that has a visible matching child. The
+relationship metadata supplies the correlation columns. In this example,
+an order with one backordered line and one available line qualifies, and the
+include loads both visible lines.
+
+```rust
+let orders = db.orders.query()
+    .where_has::<Line>("lines", Line::backordered.eq(true))?
+    .include_many::<Line>("lines")?
+    .all().await?;
+```
+
+`where_has` also works after a singular or collection include.
+Use `where_missing::<Line>("lines", filter)?` for `NOT EXISTS`, or
+`where_in_subquery(Order::id, Line::order_id, filter)?` to test membership
+against a single selected column. These methods return a builder. The
+`exists().await` terminal on a query still returns a boolean.
+
+For a self-relation, give the child its own alias, for example
+`where_has_as::<Employee>("reports", "report", Employee::active.aliased("report").eq(true))?`.
+A nested alias can reuse a name from an outer scope and then hides it.
+Inner and outer expressions share the statement's parameter sequence and budget.
+
+For combinations such as `OR`, build a predicate from the same root builder
+with `related_subquery::<Line>("lines", None, filter)?`, followed by
+`.exists()`, `.not_exists()` or `.contains(outer_expr, selected_expr)`.
+The facade applies the child entity's default soft-delete visibility and the
+current tenant independently of the root's visibility. Manually built ASTs
+using `sql_orm::query::Subquery::for_entity` require explicit policy filters,
+including for joins added to their body.
 
 ## Ordering
 
@@ -267,12 +298,10 @@ let customers = db
 let orders = customers[0].orders.as_slice();
 ```
 
-The filter on the `orders` alias above restricts joined rows in `WHERE`.
-It therefore selects customers with matching orders and loads only their
-matching orders. It does not mean “customers with at least one matching order,
-then load all their orders.” A separate existence predicate for that intent
-is pending in QRY-010. Neither include builder currently accepts a second
-include; independent includes are tracked in QRY-013.
+The filter on the `orders` alias above restricts the joined rows in `WHERE`,
+so the collection contains only matching orders. To load all visible orders
+for each qualifying customer, apply `where_has::<Order>("orders", filter)?`
+and include the collection. Independent includes are tracked in QRY-013.
 
 The collection include path uses a left join in this first cut, then groups
 joined rows by the root entity primary key before assigning `Collection<T>`.
@@ -425,7 +454,7 @@ include joins have the policy behavior described above.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
 - Scalar and grouped aggregates are available; arithmetic between aggregates
   and aggregate-to-aggregate `HAVING` comparisons are not modeled (QRY-016).
-- Correlated subqueries are pending (QRY-010).
+- Predicate subqueries support existence and single-expression membership.
 - Field-type compatibility and allowlisted function arity are not yet fully
   validated. For example, the compiler currently accepts `LOWER()` with no
   arguments (QRY-007).

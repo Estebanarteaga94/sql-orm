@@ -125,6 +125,89 @@ impl<E: Entity> DbSetQuery<E> {
         self
     }
 
+    /// Builds a subquery with the target's default visibility and this context's tenant.
+    pub fn subquery<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        &self,
+        alias: Option<&'static str>,
+        filter: Predicate,
+    ) -> Result<sql_orm_query::Subquery, OrmError> {
+        let mut sub = sql_orm_query::Subquery::for_entity::<J>(alias).filter(filter);
+        let table = sub.body.from;
+        if let Some(p) = tenant_predicate_for::<J>(self.active_tenant.as_ref(), table)? {
+            sub = sub.filter(p);
+        }
+        if let Some(p) =
+            soft_delete_visibility_predicate_for::<J>(table, SoftDeleteVisibility::Default)?
+        {
+            sub = sub.filter(p);
+        }
+        Ok(sub)
+    }
+
+    /// Keeps roots with a matching related row, independently of any include.
+    pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        self,
+        navigation: &'static str,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        let sub = self.related_subquery::<J>(navigation, None, filter)?;
+        Ok(self.filter(sub.exists()))
+    }
+
+    /// Keeps roots for which no related row matches the filter.
+    pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        self,
+        navigation: &'static str,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        let sub = self.related_subquery::<J>(navigation, None, filter)?;
+        Ok(self.filter(sub.not_exists()))
+    }
+
+    /// Keeps rows whose expression occurs in the single selected child column.
+    pub fn where_in_subquery<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        self,
+        outer: impl Into<Expr>,
+        selected: EntityColumn<J>,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        let sub = self.subquery::<J>(None, filter)?;
+        Ok(self.filter(sub.contains(outer, selected)))
+    }
+
+    /// Uses an explicit alias for the inner source, including self-relations.
+    pub fn where_has_as<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        self,
+        navigation: &'static str,
+        alias: &'static str,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        let sub = self.related_subquery::<J>(navigation, Some(alias), filter)?;
+        Ok(self.filter(sub.exists()))
+    }
+
+    /// Builds the policy-filtered, correlated body for EXISTS, NOT EXISTS or IN.
+    pub fn related_subquery<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        &self,
+        navigation: &'static str,
+        alias: Option<&'static str>,
+        filter: Predicate,
+    ) -> Result<sql_orm_query::Subquery, OrmError> {
+        let join = self.navigation_join::<J>(navigation, JoinType::Inner, alias)?;
+        if join.table == self.select_query.from
+            || join
+                .table
+                .alias
+                .zip(self.select_query.from.alias)
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        {
+            return Err(OrmError::compile(
+                "correlated navigation requires distinct references for the root and related row; use an inner alias",
+            ));
+        }
+        self.subquery::<J>(alias, Predicate::and(vec![join.on, filter]))
+    }
+
     /// Adds an explicit join described by the query AST.
     pub fn join(mut self, join: Join) -> Self {
         self.select_query = self.select_query.join(join);
@@ -956,6 +1039,16 @@ pub struct DbSetQueryIncludeOne<E: Entity, J: Entity> {
 }
 
 impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
+    /// Filters roots by related rows while preserving the include's own join.
+    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        mut self,
+        navigation: &'static str,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        self.query = self.query.where_has::<K>(navigation, filter)?;
+        Ok(self)
+    }
+
     /// Returns each distinct projected join row once before materialization.
     pub fn distinct(mut self) -> Self {
         self.query = self.query.distinct();
@@ -1107,6 +1200,16 @@ pub struct DbSetQueryIncludeMany<E: Entity, J: Entity> {
 }
 
 impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
+    /// Filters roots by related rows while preserving the include's own join.
+    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity>(
+        mut self,
+        navigation: &'static str,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        self.query = self.query.where_has::<K>(navigation, filter)?;
+        Ok(self)
+    }
+
     /// Returns each distinct projected join row once before materialization.
     pub fn distinct(mut self) -> Self {
         self.query = self.query.distinct();
@@ -2948,6 +3051,46 @@ mod tests {
                 ))),
             ])
         );
+    }
+
+    #[test]
+    fn qry010_related_subqueries_apply_target_visibility_and_require_the_active_tenant() {
+        let predicate =
+            || Predicate::gt(Expr::value(SqlValue::I32(1)), Expr::value(SqlValue::I32(0)));
+        let set = DbSet::<TenantNavigationTarget>::disconnected();
+        assert!(
+            set.query()
+                .where_has::<TenantNavigationRoot>("owner", predicate())
+                .err()
+                .unwrap()
+                .message()
+                .contains("active tenant")
+        );
+        let root = set
+            .query()
+            .with_active_tenant_for_test(ActiveTenant {
+                column_name: "tenant_id",
+                value: SqlValue::I64(42),
+            })
+            .where_has_as::<TenantNavigationRoot>("owner", "t", predicate())
+            .unwrap();
+        let compiled = root
+            .compile_rows(&root.effective_select_query().unwrap(), false)
+            .unwrap();
+        assert!(compiled.sql.contains("[t].[tenant_id] = @P3"));
+        assert_eq!(
+            compiled.params,
+            [SqlValue::I32(1), SqlValue::I32(0), SqlValue::I64(42)]
+        );
+        let root = DbSet::<NavigationTarget>::disconnected()
+            .query()
+            .where_missing::<NavigationRoot>("owner", predicate())
+            .unwrap();
+        let compiled = root
+            .compile_rows(&root.effective_select_query().unwrap(), false)
+            .unwrap();
+        assert!(compiled.sql.contains("NOT EXISTS"));
+        assert!(compiled.sql.contains("[deleted_at] IS NULL"));
     }
 
     #[test]

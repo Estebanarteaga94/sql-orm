@@ -293,6 +293,33 @@ fn compatible(
     Ok(())
 }
 
+fn subquery_operand(
+    sub: &sql_orm_query::Subquery,
+    selected: Option<&Expr>,
+    parent: &Sources<'_>,
+) -> Result<Option<Family>, OrmError> {
+    let body = &sub.body;
+    let sources = |table| {
+        if table == body.from {
+            Some(sub.entity)
+        } else if body.joins.iter().any(|join| join.table == table) {
+            None
+        } else {
+            parent(table)
+        }
+    };
+    for join in &body.joins {
+        validate_predicate(&join.on, &sources)?;
+    }
+    if let Some(p) = &body.predicate {
+        validate_predicate(p, &sources)?;
+    }
+    match selected {
+        Some(e) => operand(e, &sources),
+        None => Ok(None),
+    }
+}
+
 fn validate_predicate(p: &Predicate, sources: &Sources<'_>) -> Result<(), OrmError> {
     use Predicate::*;
     match p {
@@ -308,6 +335,12 @@ fn validate_predicate(p: &Predicate, sources: &Sources<'_>) -> Result<(), OrmErr
             }
             compatible(left, right, "comparison")
         }
+        Exists(sub) | NotExists(sub) => subquery_operand(sub, None, sources).map(|_| ()),
+        InSubquery(outer, selected, sub) => compatible(
+            operand(outer, sources)?,
+            subquery_operand(sub, Some(selected), sources)?,
+            "IN subquery",
+        ),
         In(expr, values) | NotIn(expr, values) => {
             let ty = operand(expr, sources)?;
             for value in values {
