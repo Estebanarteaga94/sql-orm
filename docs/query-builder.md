@@ -10,6 +10,28 @@ This guide describes the local `0.2.0-rc.2` implementation reviewed on
 in [the agent backlog](query-construction-tasks.md).
 Those tasks are pending; their target behavior is not available yet.
 
+## Read guarantees by version
+
+For these examples, `db.orders.query()` reads `sales.orders`, `id` is a
+unique key, and `customer_id` is nullable. The table shows the relevant SQL
+fragments for an entity with default visibility and no additional predicates.
+
+| Rust chain after `.query()` | Published `0.2.0-rc.2` | Development checkout |
+| --- | --- | --- |
+| `.filter(Order::customer_id.is_null()).all()` | `WHERE ([sales].[orders].[customer_id] IS NULL)`; zero parameters | Same SQL. Use `is_not_null()` for assigned customers. |
+| `.filter(Order::customer_id.eq(None::<i64>)).all()` | `WHERE ([sales].[orders].[customer_id] = @P1)` with a null parameter. This comparison cannot select unassigned orders. | The QRY-001 working-tree patch emits `IS NULL`. Until that patch is integrated, use `is_null()` for portable behavior. |
+| `.order_by(Order::id.asc()).take(2).all()` | `ORDER BY [sales].[orders].[id] ASC OFFSET @P1 ROWS FETCH NEXT @P2 ROWS ONLY`, binding 0 and 2 | Same SQL. Omitting the order returns a query compilation error. |
+| `.order_by(Order::id.asc()).first()` | `SELECT * FROM [sales].[orders] ORDER BY [sales].[orders].[id] ASC`. The terminal returns one optional entity. Add `.take(1)` before `.first()` to request one row from SQL Server. | `SELECT TOP (1) * FROM [sales].[orders] ORDER BY [sales].[orders].[id] ASC` |
+| `.order_by(Order::id.asc()).paginate(PageRequest::new(3, 10)).first()` | `OFFSET @P1 ROWS FETCH NEXT @P2 ROWS ONLY`, binding 20 and 10 | The same clause binds 20 and 1, preserving the page offset. |
+
+The rc.2 compiler tests cover null predicates, ordered pages and rejection
+of a missing order. The tagged `first` implementation uses the ordinary
+select compiler. [rc.2 compiler tests](https://github.com/Estebanarteaga94/mssql-orm/blob/v0.2.0-rc.2/crates/sql-orm-sqlserver/src/compiler.rs) · [rc.2 entity terminals](https://github.com/Estebanarteaga94/mssql-orm/blob/v0.2.0-rc.2/crates/sql-orm/src/dbset_query.rs)
+
+The development first-row regression checks SQL and bound values for ordered,
+unordered and paged reads. The null comparison regression is `qry001_null_equality_preserves_parameter_order`
+in the local compiler tests. [First-row tests](../crates/sql-orm-sqlserver/tests/compiler_snapshots.rs) · [Compiler tests](../crates/sql-orm-sqlserver/src/compiler.rs)
+
 ## Entry Point
 
 The normal entry point is `DbSet<T>::query()` from a derived `DbContext`.

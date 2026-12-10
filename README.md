@@ -265,6 +265,11 @@ let active_users = db
     .await?;
 ```
 
+In the published rc.2, use `is_null()` for a nullable column and an explicit
+order with `take(n)`. To have SQL Server return at most one ordered row on
+that version, use `.order_by(User::id.asc()).take(1).first()`. The development
+version adds a SQL limit to `first()` itself. [Rust and SQL examples](docs/query-builder.md#read-guarantees-by-version) · [Read policies by query path](docs/entity-policies.md#read-policies-by-query-path)
+
 The query builder produces a neutral AST. SQL Server SQL is generated only by `sql-orm-sqlserver`.
 
 ```mermaid
