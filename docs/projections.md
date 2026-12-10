@@ -153,8 +153,29 @@ Numeric widths can be compared, as can date and timestamp values. Text
 patterns require text operands. Explicit null equality and inequality keep
 their null-test semantics. A manual AST join without entity metadata, a
 custom SQL type, or the result of an unsafe function can have an unknown
-operand type. SQL Server resolves those types. Standalone AST compilation
-and projection or HAVING expressions do not get this predicate type check.
+operand type. SQL Server resolves those types.
+
+The same operand rules apply to expressions in the final projection, group
+keys, aggregate ordering and `HAVING`. For example, `SUM` and `AVG` require
+numeric inputs. A comparison of `COUNT(*)` with a text value in `HAVING`
+fails during query preparation. Both first-row and all-row terminals check
+the expressions they execute. A preceding projection is discarded for
+`count()`, `exists()` and scalar aggregates.
+
+For a manually constructed AST, register the joined sources and compile
+through `ReadOperandTypes`. For example, if `query` is a `SelectQuery`
+rooted at `Customer` with an `Order` join aliased as `o`:
+
+```rust
+use sql_orm::sqlserver::ReadOperandTypes;
+
+let mut types = ReadOperandTypes::for_entity::<Customer>();
+types.bind_join::<Order>(Some("o"));
+let compiled = types.compile_select(&query)?;
+```
+
+Use `compile_aggregate` for a grouped AST. Both compilation methods also
+have a `_first` variant that applies first-row pagination.
 
 ## Joins and Aliases
 

@@ -2,6 +2,8 @@
 
 mod compiler;
 mod migration;
+mod operand_types;
+pub use operand_types::ReadOperandTypes;
 mod parameters;
 mod quoting;
 mod read_scope;

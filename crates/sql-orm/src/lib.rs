@@ -14,6 +14,7 @@ mod dbset_query;
 mod page_request;
 mod predicate_composition;
 mod query_alias;
+#[cfg(test)]
 mod query_operand_types;
 mod query_order;
 mod query_predicates;

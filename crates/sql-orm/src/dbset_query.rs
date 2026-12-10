@@ -17,7 +17,7 @@ use sql_orm_query::{
     ColumnRef, ExistsQuery, Expr, Join, JoinType, OrderBy, Pagination, Predicate, SelectProjection,
     SelectQuery, TableRef,
 };
-use sql_orm_sqlserver::SqlServerCompiler;
+use sql_orm_sqlserver::{ReadOperandTypes, SqlServerCompiler};
 use std::collections::BTreeSet;
 
 #[derive(Clone)]
@@ -33,7 +33,7 @@ pub struct DbSetQuery<E: Entity> {
     active_tenant: Option<ActiveTenant>,
     tracking_registry: Option<TrackingRegistryHandle>,
     select_query: SelectQuery,
-    joined_types: crate::query_operand_types::JoinedTypes,
+    joined_types: ReadOperandTypes,
     visibility: SoftDeleteVisibility,
     _entity: core::marker::PhantomData<fn() -> E>,
 }
@@ -70,7 +70,7 @@ impl<E: Entity> DbSetQuery<E> {
             active_tenant,
             tracking_registry: None,
             select_query,
-            joined_types: Default::default(),
+            joined_types: ReadOperandTypes::for_entity::<E>(),
             visibility: SoftDeleteVisibility::Default,
             _entity: core::marker::PhantomData,
         }
@@ -93,7 +93,7 @@ impl<E: Entity> DbSetQuery<E> {
     /// Replaces the underlying `SelectQuery` AST while keeping this query bound
     /// to the same connection and runtime policies.
     pub fn with_select_query(mut self, select_query: SelectQuery) -> Self {
-        self.joined_types = Default::default();
+        self.joined_types = ReadOperandTypes::for_entity::<E>();
         self.select_query = select_query;
         self
     }
@@ -112,16 +112,14 @@ impl<E: Entity> DbSetQuery<E> {
 
     /// Adds an explicit `INNER JOIN` to another entity.
     pub fn inner_join<J: Entity>(mut self, on: Predicate) -> Self {
-        self.joined_types
-            .bind(TableRef::for_entity::<J>(), J::metadata());
+        self.joined_types.bind_join::<J>(None);
         self.select_query = self.select_query.inner_join::<J>(on);
         self
     }
 
     /// Adds an explicit `LEFT JOIN` to another entity.
     pub fn left_join<J: Entity>(mut self, on: Predicate) -> Self {
-        self.joined_types
-            .bind(TableRef::for_entity::<J>(), J::metadata());
+        self.joined_types.bind_join::<J>(None);
         self.select_query = self.select_query.left_join::<J>(on);
         self
     }
@@ -317,7 +315,13 @@ impl<E: Entity> DbSetQuery<E> {
 
         let connection = self.connection.clone();
         let effective = self.effective_select_query()?;
+        self.joined_types.validate_filters(
+            effective.from,
+            &effective.joins,
+            effective.predicate.as_ref(),
+        )?;
         Ok(DbSetGroupedQuery {
+            joined_types: self.joined_types,
             connection,
             aggregate_query: AggregateQuery {
                 from: effective.from,
@@ -365,7 +369,9 @@ impl<E: Entity> DbSetQuery<E> {
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
         validate_entity_projection::<E>(&self.select_query)?;
-        let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
+        let compiled = self
+            .joined_types
+            .compile_select(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_all(compiled).await
@@ -377,7 +383,9 @@ impl<E: Entity> DbSetQuery<E> {
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
         validate_entity_projection::<E>(&self.select_query)?;
-        let compiled = SqlServerCompiler::compile_select_first(&self.effective_select_query()?)?;
+        let compiled = self
+            .joined_types
+            .compile_select_first(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -389,7 +397,9 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
         T: FromRow + Send,
     {
-        let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
+        let compiled = self
+            .joined_types
+            .compile_select(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_all(compiled).await
@@ -401,7 +411,9 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
         T: FromRow + Send,
     {
-        let compiled = SqlServerCompiler::compile_select_first(&self.effective_select_query()?)?;
+        let compiled = self
+            .joined_types
+            .compile_select_first(&self.effective_select_query()?)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -412,7 +424,7 @@ impl<E: Entity> DbSetQuery<E> {
     where
         E: SoftDeleteEntity + TenantScopedEntity,
     {
-        let compiled = SqlServerCompiler::compile_aggregate(
+        let compiled = self.joined_types.compile_aggregate(
             &self.scalar_aggregate_query(AggregateProjection::count_as("count"))?,
         )?;
         let shared_connection = self.require_connection()?;
@@ -486,7 +498,7 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
         T: SqlTypeMapping + Send,
     {
-        let compiled = SqlServerCompiler::compile_aggregate(
+        let compiled = self.joined_types.compile_aggregate(
             &self.scalar_aggregate_query(AggregateProjection::expr_as(expr, "value"))?,
         )?;
         let shared_connection = self.require_connection()?;
@@ -504,6 +516,11 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
     {
         let effective = self.effective_select_query()?;
+        self.joined_types.validate_filters(
+            effective.from,
+            &effective.joins,
+            effective.predicate.as_ref(),
+        )?;
         Ok(ExistsQuery {
             from: effective.from,
             joins: effective.joins,
@@ -537,8 +554,6 @@ impl<E: Entity> DbSetQuery<E> {
     {
         let mut query = self.select_query.clone();
 
-        self.joined_types.validate(&query, E::metadata())?;
-
         if let Some(predicate) =
             tenant_predicate_for::<E>(self.active_tenant.as_ref(), TableRef::for_entity::<E>())?
         {
@@ -567,7 +582,7 @@ impl<E: Entity> DbSetQuery<E> {
         alias: Option<&'static str>,
     ) -> Result<Self, OrmError> {
         let join = self.navigation_join::<J>(navigation, join_type, alias)?;
-        self.joined_types.bind(join.table, J::metadata());
+        self.joined_types.bind_join::<J>(join.table.alias);
         self.select_query = self.select_query.join(join);
         Ok(self)
     }
@@ -773,6 +788,7 @@ impl_aggregate_projections_tuple!(A, B, C, D, E, F, G, H, I, J, K, L);
 
 /// Query builder returned by `DbSetQuery::group_by(...)`.
 pub struct DbSetGroupedQuery<E: Entity> {
+    joined_types: ReadOperandTypes,
     connection: Option<SharedConnection>,
     aggregate_query: AggregateQuery,
     _entity: core::marker::PhantomData<fn() -> E>,
@@ -833,7 +849,7 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     where
         T: FromRow + Send,
     {
-        let compiled = SqlServerCompiler::compile_aggregate(&self.aggregate_query)?;
+        let compiled = self.joined_types.compile_aggregate(&self.aggregate_query)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_all(compiled).await
@@ -844,7 +860,9 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     where
         T: FromRow + Send,
     {
-        let compiled = SqlServerCompiler::compile_aggregate_first(&self.aggregate_query)?;
+        let compiled = self
+            .joined_types
+            .compile_aggregate_first(&self.aggregate_query)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
@@ -984,7 +1002,10 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         let navigation = self.navigation;
         let alias = self.alias;
         let tracking_registry = self.query.tracking_registry.clone();
-        let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
+        let compiled = self
+            .query
+            .joined_types
+            .compile_select(&self.effective_select_query()?)?;
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection
@@ -1004,7 +1025,10 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         let navigation = self.navigation;
         let alias = self.alias;
         let tracking_registry = self.query.tracking_registry.clone();
-        let compiled = SqlServerCompiler::compile_select_first(&self.effective_select_query()?)?;
+        let compiled = self
+            .query
+            .joined_types
+            .compile_select_first(&self.effective_select_query()?)?;
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection
@@ -1149,7 +1173,10 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         let navigation = self.navigation;
         let alias = self.alias;
         let tracking_registry = self.query.tracking_registry.clone();
-        let compiled = SqlServerCompiler::compile_select(&self.effective_select_query()?)?;
+        let compiled = self
+            .query
+            .joined_types
+            .compile_select(&self.effective_select_query()?)?;
         let shared_connection = self.query.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         let rows = connection

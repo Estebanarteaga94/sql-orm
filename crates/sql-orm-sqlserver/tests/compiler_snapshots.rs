@@ -680,3 +680,33 @@ fn qry007_known_scalar_functions_require_one_argument_even_when_nested() {
         }
     }
 }
+
+#[test]
+fn qry007_direct_compilation_uses_aliased_metadata_and_preserves_sql_and_params() {
+    use sql_orm_sqlserver::ReadOperandTypes;
+    let mut types = ReadOperandTypes::for_entity::<Customer>();
+    types.bind_join::<Order>(Some("o"));
+    let query = SelectQuery::from_entity_as::<Customer>("c").inner_join_as::<Order>(
+        "o",
+        Predicate::eq(
+            Expr::column_as(Customer::id, "c"),
+            Expr::column_as(Order::customer_id, "o"),
+        ),
+    );
+    let total = Expr::column_as(Order::total_cents, "o");
+    let valid = query
+        .clone()
+        .filter(Predicate::gt(total.clone(), SqlValue::I32(3).into()));
+    assert_eq!(
+        types.compile_select_first(&valid).unwrap(),
+        SqlServerCompiler::compile_select_first(&valid).unwrap()
+    );
+    let invalid = query.filter(Predicate::eq(total, SqlValue::String("abc".into()).into()));
+    assert!(
+        types
+            .compile_select(&invalid)
+            .unwrap_err()
+            .message()
+            .contains("incompatible operands")
+    );
+}
