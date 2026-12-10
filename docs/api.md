@@ -257,7 +257,8 @@ Common query methods:
 
 The query builder produces AST values. SQL generation belongs to `sql-orm-sqlserver`.
 
-`DbSetGroupedQuery<E>` exposes `select_aggregate`, `try_select_aggregate`,
+`DbSetGroupedQuery<E>` exposes `filter`, `join`, `inner_join`, `left_join`, the
+navigation join helpers, `select_aggregate`, `try_select_aggregate`,
 `having`, aggregate `order_by`, `take/limit/paginate`, `all_as` and `first_as`.
 See [aggregations](aggregations.md) for signatures and result types.
 

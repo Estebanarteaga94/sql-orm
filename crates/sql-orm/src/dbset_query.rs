@@ -193,7 +193,12 @@ impl<E: Entity> DbSetQuery<E> {
         alias: Option<&'static str>,
         filter: Predicate,
     ) -> Result<sql_orm_query::Subquery, OrmError> {
-        let join = self.navigation_join::<J>(navigation, JoinType::Inner, alias)?;
+        let join = DbSetQuery::<E>::navigation_join::<J>(
+            self.select_query.from,
+            navigation,
+            JoinType::Inner,
+            alias,
+        )?;
         if join.table == self.select_query.from
             || join
                 .table
@@ -406,7 +411,7 @@ impl<E: Entity> DbSetQuery<E> {
     ///
     /// The returned builder materializes DTOs through `all_as::<T>()` and
     /// `first_as::<T>()`; it does not expose full-entity materialization.
-    pub fn group_by<G>(self, group_by: G) -> Result<DbSetGroupedQuery<E>, OrmError>
+    pub fn group_by<G>(mut self, group_by: G) -> Result<DbSetGroupedQuery<E>, OrmError>
     where
         E: SoftDeleteEntity + TenantScopedEntity,
         G: GroupByExpressions,
@@ -418,21 +423,24 @@ impl<E: Entity> DbSetQuery<E> {
             ));
         }
 
-        let connection = self.connection.clone();
+        // Keep user filters ahead of mandatory policies regardless of when filter() is called.
+        let predicate = self.select_query.predicate.take();
         let effective = self.effective_select_query()?;
-        self.joined_types.validate_filters(
-            effective.from,
-            &effective.joins,
-            effective.predicate.as_ref(),
-        )?;
+        self.joined_types
+            .validate_filters(effective.from, &effective.joins, predicate.as_ref())?;
+        if let Some(policy) = &effective.predicate {
+            self.joined_types
+                .validate_filters(effective.from, &[], Some(policy))?;
+        }
         Ok(DbSetGroupedQuery {
             joined_types: self.joined_types,
-            connection,
+            connection: self.connection,
+            root_policy: effective.predicate,
             aggregate_query: AggregateQuery {
                 from: effective.from,
                 joins: effective.joins,
                 projection: Vec::new(),
-                predicate: effective.predicate,
+                predicate,
                 group_by,
                 having: None,
                 order_by: Vec::new(),
@@ -694,14 +702,19 @@ impl<E: Entity> DbSetQuery<E> {
         join_type: JoinType,
         alias: Option<&'static str>,
     ) -> Result<Self, OrmError> {
-        let join = self.navigation_join::<J>(navigation, join_type, alias)?;
+        let join = DbSetQuery::<E>::navigation_join::<J>(
+            self.select_query.from,
+            navigation,
+            join_type,
+            alias,
+        )?;
         self.joined_types.bind_join::<J>(join.table.alias);
         self.select_query = self.select_query.join(join);
         Ok(self)
     }
 
     fn navigation_join<J: Entity>(
-        &self,
+        root: TableRef,
         navigation: &'static str,
         join_type: JoinType,
         alias: Option<&'static str>,
@@ -750,7 +763,7 @@ impl<E: Entity> DbSetQuery<E> {
             .zip(navigation.target_columns.iter())
             .map(|(local_column, target_column)| {
                 Ok(Predicate::eq(
-                    metadata_column_expr(root_metadata, self.select_query.from, local_column)?,
+                    metadata_column_expr(root_metadata, root, local_column)?,
                     metadata_column_expr(target_metadata, target_table, target_column)?,
                 ))
             })
@@ -901,6 +914,7 @@ impl_aggregate_projections_tuple!(A, B, C, D, E, F, G, H, I, J, K, L);
 
 /// Query builder returned by `DbSetQuery::group_by(...)`.
 pub struct DbSetGroupedQuery<E: Entity> {
+    root_policy: Option<Predicate>,
     joined_types: ReadOperandTypes,
     connection: Option<SharedConnection>,
     aggregate_query: AggregateQuery,
@@ -908,6 +922,86 @@ pub struct DbSetGroupedQuery<E: Entity> {
 }
 
 impl<E: Entity> DbSetGroupedQuery<E> {
+    /// Filters input rows before SQL grouping. Group-level conditions use `having`.
+    pub fn filter(mut self, predicate: Predicate) -> Self {
+        self.aggregate_query = self.aggregate_query.filter(predicate);
+        self
+    }
+
+    /// Adds a manual join to the input rows.
+    pub fn join(mut self, join: Join) -> Self {
+        self.aggregate_query = self.aggregate_query.join(join);
+        self
+    }
+
+    pub fn inner_join<J: Entity>(mut self, on: Predicate) -> Self {
+        self.joined_types.bind_join::<J>(None);
+        self.join(Join::inner_entity::<J>(on))
+    }
+
+    pub fn left_join<J: Entity>(mut self, on: Predicate) -> Self {
+        self.joined_types.bind_join::<J>(None);
+        self.join(Join::left_entity::<J>(on))
+    }
+
+    fn try_join_navigation<J: Entity>(
+        mut self,
+        navigation: &'static str,
+        kind: JoinType,
+        alias: Option<&'static str>,
+    ) -> Result<Self, OrmError> {
+        let join = DbSetQuery::<E>::navigation_join::<J>(
+            self.aggregate_query.from,
+            navigation,
+            kind,
+            alias,
+        )?;
+        self.joined_types.bind_join::<J>(alias);
+        Ok(self.join(join))
+    }
+
+    /// Adds an `INNER JOIN` inferred from navigation metadata.
+    ///
+    /// The navigation must be declared on the root entity `E`, and its target
+    /// table must match `J`. This only builds the SQL join; it does not load or
+    /// materialize the related entity.
+    pub fn try_inner_join_navigation<J: Entity>(
+        self,
+        navigation: &'static str,
+    ) -> Result<Self, OrmError> {
+        self.try_join_navigation::<J>(navigation, JoinType::Inner, None)
+    }
+
+    /// Adds a `LEFT JOIN` inferred from navigation metadata.
+    ///
+    /// The navigation must be declared on the root entity `E`, and its target
+    /// table must match `J`. This only builds the SQL join; it does not load or
+    /// materialize the related entity.
+    pub fn try_left_join_navigation<J: Entity>(
+        self,
+        navigation: &'static str,
+    ) -> Result<Self, OrmError> {
+        self.try_join_navigation::<J>(navigation, JoinType::Left, None)
+    }
+
+    /// Adds an aliased `INNER JOIN` inferred from navigation metadata.
+    pub fn try_inner_join_navigation_as<J: Entity>(
+        self,
+        navigation: &'static str,
+        alias: &'static str,
+    ) -> Result<Self, OrmError> {
+        self.try_join_navigation::<J>(navigation, JoinType::Inner, Some(alias))
+    }
+
+    /// Adds an aliased `LEFT JOIN` inferred from navigation metadata.
+    pub fn try_left_join_navigation_as<J: Entity>(
+        self,
+        navigation: &'static str,
+        alias: &'static str,
+    ) -> Result<Self, OrmError> {
+        self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))
+    }
+
     /// Selects aggregate projections materialized by alias into DTOs.
     pub fn select_aggregate<P>(mut self, projection: P) -> Self
     where
@@ -958,10 +1052,11 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     }
 
     /// Executes the grouped query and materializes projected rows as DTOs.
-    pub async fn all_as<T>(self) -> Result<Vec<T>, OrmError>
+    pub async fn all_as<T>(mut self) -> Result<Vec<T>, OrmError>
     where
         T: FromRow + Send,
     {
+        self.apply_root_policy();
         let compiled = self.joined_types.compile_aggregate(&self.aggregate_query)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
@@ -969,10 +1064,11 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     }
 
     /// Executes the grouped query and materializes the first DTO, if any.
-    pub async fn first_as<T>(self) -> Result<Option<T>, OrmError>
+    pub async fn first_as<T>(mut self) -> Result<Option<T>, OrmError>
     where
         T: FromRow + Send,
     {
+        self.apply_root_policy();
         let compiled = self
             .joined_types
             .compile_aggregate_first(&self.aggregate_query)?;
@@ -981,9 +1077,19 @@ impl<E: Entity> DbSetGroupedQuery<E> {
         connection.fetch_one(compiled).await
     }
 
+    fn apply_root_policy(&mut self) {
+        if let Some(policy) = self.root_policy.take() {
+            self.aggregate_query.predicate = Some(match self.aggregate_query.predicate.take() {
+                Some(user) => Predicate::and(vec![user, policy]),
+                None => policy,
+            });
+        }
+    }
+
     #[cfg(test)]
-    pub(crate) fn aggregate_query(&self) -> &AggregateQuery {
-        &self.aggregate_query
+    fn aggregate_query(mut self) -> AggregateQuery {
+        self.apply_root_policy();
+        self.aggregate_query
     }
 
     fn require_connection(&self) -> Result<SharedConnection, OrmError> {
@@ -1025,6 +1131,7 @@ impl<E: Entity> core::fmt::Debug for DbSetGroupedQuery<E> {
         f.debug_struct("DbSetGroupedQuery")
             .field("entity", &E::metadata().rust_name)
             .field("table", &E::metadata().table)
+            .field("root_policy", &self.root_policy)
             .field("aggregate_query", &self.aggregate_query)
             .finish()
     }
@@ -3742,7 +3849,7 @@ mod tests {
         assert_eq!(aggregate.order_by.len(), 1);
         assert_eq!(aggregate.pagination, Some(Pagination::new(10, 10)));
 
-        let compiled = SqlServerCompiler::compile_aggregate(aggregate).unwrap();
+        let compiled = SqlServerCompiler::compile_aggregate(&aggregate).unwrap();
         assert!(compiled.sql.contains("COUNT(*) AS [entity_count]"));
         assert!(compiled.sql.contains("GROUP BY [dbo].[test_entities].[id]"));
         assert!(compiled.sql.contains("HAVING (COUNT(*) > @P3)"));
@@ -3795,7 +3902,7 @@ mod tests {
         );
         assert_eq!(aggregate.projection[0].alias, "owner_id");
 
-        let compiled = SqlServerCompiler::compile_aggregate(aggregate).unwrap();
+        let compiled = SqlServerCompiler::compile_aggregate(&aggregate).unwrap();
         assert!(compiled.sql.contains(
             "LEFT JOIN [sales].[navigation_targets] AS [orders] ON ([dbo].[navigation_roots].[id] = [orders].[owner_id])"
         ));
@@ -3810,6 +3917,109 @@ mod tests {
                 .contains("[dbo].[navigation_roots].[deleted_at] IS NULL")
         );
         assert_eq!(compiled.params, vec![SqlValue::I64(10), SqlValue::I64(1)]);
+    }
+
+    #[test]
+    fn qry015_late_navigation_join_and_filter_preserve_sql_and_group_window() {
+        let set = DbSet::<NavigationRoot>::disconnected();
+        let owner = NavigationTarget::owner_id.aliased("o");
+        let filter = || Predicate::gt(Expr::from(owner), Expr::value(SqlValue::I64(10)));
+        let before = set
+            .query()
+            .try_left_join_navigation_as::<NavigationTarget>("orders", "o")
+            .unwrap()
+            .filter(filter())
+            .group_by(owner)
+            .unwrap();
+        let after = set
+            .query()
+            .group_by(owner)
+            .unwrap()
+            .filter(filter())
+            .try_left_join_navigation_as::<NavigationTarget>("orders", "o")
+            .unwrap();
+        let compile = |group: super::DbSetGroupedQuery<NavigationRoot>| {
+            let mut report = group
+                .select_aggregate((owner, AggregateProjection::count_as("total")))
+                .having(AggregatePredicate::gt(
+                    AggregateExpr::count_all(),
+                    SqlValue::I64(1),
+                ))
+                .order_by(AggregateOrderBy::asc(AggregateExpr::group_key(owner)))
+                .paginate(PageRequest::new(2, 1));
+            report.apply_root_policy();
+            report
+                .joined_types
+                .compile_aggregate(&report.aggregate_query)
+                .unwrap()
+        };
+        let report = compile(after);
+        assert_eq!(compile(before), report);
+        assert_eq!(report.params, [10, 1, 1, 1].map(SqlValue::I64));
+        assert_eq!(report.sql.matches("[deleted_at] IS NULL").count(), 1);
+        assert!(report.sql.contains("HAVING (COUNT(*) > @P2)"));
+        assert!(
+            report
+                .sql
+                .ends_with("OFFSET @P3 ROWS FETCH NEXT @P4 ROWS ONLY")
+        );
+    }
+
+    #[tokio::test]
+    async fn qry015_manual_typed_join_validates_joined_operands_before_io() {
+        let grouped = DbSet::<TestEntity>::disconnected()
+            .query()
+            .group_by(TestEntity::id)
+            .unwrap()
+            .inner_join::<NavigationTarget>(Predicate::eq(
+                TestEntity::id.into(),
+                NavigationTarget::owner_id.into(),
+            ))
+            .filter(Predicate::gt(
+                NavigationTarget::id.into(),
+                Expr::value(SqlValue::String("invalid".into())),
+            ))
+            .select_aggregate(AggregateProjection::count_as("total"));
+        let err = grouped
+            .first_as::<super::ScalarAggregateRow<i64>>()
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), OrmErrorKind::Compile);
+    }
+
+    #[test]
+    fn qry015_late_row_filters_precede_the_root_tenant_parameter() {
+        use crate::EntityColumnPredicateExt;
+        let make = || {
+            DbSet::<TenantEntity>::disconnected()
+                .query()
+                .with_active_tenant_for_test(ActiveTenant {
+                    column_name: "tenant_id",
+                    value: SqlValue::I64(42),
+                })
+        };
+        let before = make()
+            .filter(TenantEntity::tenant_id.gt(4_i64))
+            .filter(TenantEntity::tenant_id.lt(90_i64))
+            .group_by(TenantEntity::tenant_id)
+            .unwrap();
+        let after = make()
+            .filter(TenantEntity::tenant_id.gt(4_i64))
+            .group_by(TenantEntity::tenant_id)
+            .unwrap()
+            .filter(TenantEntity::tenant_id.lt(90_i64));
+        let compile = |q: super::DbSetGroupedQuery<TenantEntity>| {
+            SqlServerCompiler::compile_aggregate(
+                &q.select_aggregate(AggregateProjection::group_key(TenantEntity::tenant_id))
+                    .aggregate_query(),
+            )
+            .unwrap()
+        };
+        let report = compile(after);
+        assert_eq!(compile(before), report);
+        assert_eq!(report.params, [4, 90, 42].map(SqlValue::I64));
+        assert_eq!(report.sql.matches("[tenant_id] = ").count(), 1);
     }
 
     #[test]
@@ -3831,7 +4041,7 @@ mod tests {
             vec![Expr::from(NavigationTarget::owner_id.aliased("orders"))]
         );
 
-        let error = SqlServerCompiler::compile_aggregate(aggregate).unwrap_err();
+        let error = SqlServerCompiler::compile_aggregate(&aggregate).unwrap_err();
         assert!(error.message().contains("reference orders"));
     }
 
@@ -3852,7 +4062,7 @@ mod tests {
                 AggregateProjection::count_as("tenant_count"),
             ));
 
-        let compiled = SqlServerCompiler::compile_aggregate(grouped.aggregate_query()).unwrap();
+        let compiled = SqlServerCompiler::compile_aggregate(&grouped.aggregate_query()).unwrap();
 
         assert!(
             compiled

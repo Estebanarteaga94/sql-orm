@@ -323,6 +323,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         qry012_check_collection_root_windows(&db).await?;
         qry013_check_independent_paths(&db).await?;
         qry014_check_expression_order(&db).await?;
+        qry015_check_group_page(&db).await?;
         Ok(())
     }
     .await;
@@ -984,5 +985,50 @@ async fn qry014_check_expression_order(db: &RuntimeNavigationDb) -> Result<(), O
         .all()
         .await?;
     assert_eq!(rows.iter().map(|p| p.id).collect::<Vec<_>>(), [6, 2]);
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, FromRow)]
+struct UserPostCount {
+    user_id: i64,
+    post_count: i32,
+}
+
+async fn qry015_check_group_page(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
+    let posts = RuntimePost::id.aliased("p");
+    let before = db
+        .users
+        .query()
+        .try_inner_join_navigation_as::<RuntimePost>("posts", "p")?
+        .filter(posts.gt(99_i64))
+        .group_by(RuntimeUser::id)?;
+    let after = db
+        .users
+        .query()
+        .group_by(RuntimeUser::id)?
+        .try_inner_join_navigation_as::<RuntimePost>("posts", "p")?
+        .filter(posts.gt(99_i64));
+    let page = |group: DbSetGroupedQuery<RuntimeUser>| {
+        group
+            .select_aggregate((
+                AggregateProjection::group_key_as(RuntimeUser::id, "user_id"),
+                AggregateProjection::count_as("post_count"),
+            ))
+            .having(AggregatePredicate::gte(
+                AggregateExpr::count_all(),
+                SqlValue::I32(2),
+            ))
+            .order_by(AggregateOrderBy::desc(AggregateExpr::count_all()))
+            .order_by(AggregateOrderBy::asc(AggregateExpr::group_key(
+                RuntimeUser::id,
+            )))
+            .paginate(PageRequest::new(2, 1))
+    };
+    let expected = vec![UserPostCount {
+        user_id: 1,
+        post_count: 2,
+    }];
+    assert_eq!(page(before).all_as::<UserPostCount>().await?, expected);
+    assert_eq!(page(after).all_as::<UserPostCount>().await?, expected);
     Ok(())
 }

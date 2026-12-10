@@ -461,12 +461,11 @@ Scalar aggregates and grouped DTO queries are implemented. See
 | `DbSetQueryIncludeOne<E, J>` | Yes | Scalar expression ordering, `take/limit/paginate` | `all`, `first` |
 | `DbSetQueryIncludeMany<E, J>` | Yes | Root ordering, limit, take, paginate | `first/all` |
 | `DbSetQueryIncludes<E>` | Yes | Root ordering, limit, take, paginate | `first/all` |
-| `DbSetGroupedQuery<E>` | Configure row filters and joins before `group_by`; `having` is available afterward | Aggregate ordering and group pagination | `all_as`, `first_as` |
+| `DbSetGroupedQuery<E>` | Row filters and joins before or after `group_by`; `having` filters groups | Aggregate ordering and group pagination | `all_as`, `first_as` |
 
 Entering `group_by` preserves sources, joins and effective filters, but
 discards the previous projection, ordering and pagination. Configure the
-aggregate projection and page after grouping. QRY-015 extends grouped-builder
-composition. Selecting columns or aggregate projections replaces the previous
+aggregate projection and page after grouping. Selecting columns or aggregate projections replaces the previous
 projection rather than appending to it.
 
 ## Projections

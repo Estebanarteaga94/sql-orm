@@ -290,7 +290,7 @@ capabilities.
   aliased columns like `T::column.aliased("alias")` in `group_by`,
   `select_aggregate`, `having`, `order_by` or scalar aggregate expressions.
 - `group_by` over an aliased column does not infer a join. If the alias was not
-  added through an explicit join first, the local compiler rejects the missing table source before execution.
+  added to the query before execution, the local compiler rejects the missing table source before execution.
 - Manual joins do not receive automatic `tenant` or `soft_delete` filters for
   joined entities in this first cut, matching the current query-builder limit.
 - `include(...)` and `include_many(...)` do not expose aggregation methods.
@@ -300,8 +300,31 @@ capabilities.
 
 `group_by` preserves sources, joins and effective filters but resets previous
 projection, ordering and pagination. Configure group ordering/pagination
-afterward. The grouped builder currently has no `filter` or join methods;
-configure them before grouping (QRY-015). The local grouped `first_as` limits the result to one group in SQL, preserving any page offset. Multiple scalar aggregates without grouping have an AST form,
+afterward. You can call `filter` and the same manual or navigation join methods
+before or after `group_by`. Both forms constrain the rows entering the aggregate.
+Use `having` to select groups by their totals.
+
+```rust
+let totals = db.users.query()
+    .group_by(User::id)?
+    .try_inner_join_navigation_as::<Order>("orders", "o")?
+    .filter(Order::total_cents.aliased("o").gt(0_i64))
+    .select_aggregate((
+        AggregateProjection::group_key(User::id),
+        AggregateProjection::count_as("orders"),
+    ))
+    .having(AggregatePredicate::gte(AggregateExpr::count_all(), SqlValue::I32(2)))
+    .order_by(AggregateOrderBy::asc(AggregateExpr::group_key(User::id)))
+    .paginate(PageRequest::new(1, 20))
+    .all_as::<UserOrderCount>().await?;
+```
+
+This returns users with at least two positive-value orders. The DTO maps
+`id` and `orders`. Root visibility applies once. For a left join, put
+conditions on optional joined rows in the join's `on` predicate when roots
+without matches should be retained.
+
+The local grouped `first_as` limits the result to one group in SQL, preserving any page offset. Multiple scalar aggregates without grouping have an AST form,
 but no equivalent high-level projection builder (QRY-016).
 
 ## SQL Server Compilation Expectations
