@@ -324,6 +324,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         qry013_check_independent_paths(&db).await?;
         qry014_check_expression_order(&db).await?;
         qry015_check_group_page(&db).await?;
+        api003_check_typed_graph(&connection_string).await?;
         Ok(())
     }
     .await;
@@ -722,34 +723,34 @@ async fn qry010_check_complete_collection(db: &RuntimeNavigationDb) -> Result<()
     Ok(())
 }
 
-async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Result<(), OrmError> {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-    use tracing::{
-        Event, Metadata, Subscriber,
-        instrument::WithSubscriber,
-        span::{Attributes, Id, Record},
-    };
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use tracing::{
+    Event, Metadata, Subscriber,
+    instrument::WithSubscriber,
+    span::{Attributes, Id, Record},
+};
 
-    struct Starts(Arc<AtomicUsize>);
-    impl Subscriber for Starts {
-        fn enabled(&self, meta: &Metadata<'_>) -> bool {
-            meta.target() == "orm.query.start"
-        }
-        fn event(&self, _: &Event<'_>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-        fn new_span(&self, _: &Attributes<'_>) -> Id {
-            Id::from_u64(1)
-        }
-        fn record(&self, _: &Id, _: &Record<'_>) {}
-        fn record_follows_from(&self, _: &Id, _: &Id) {}
-        fn enter(&self, _: &Id) {}
-        fn exit(&self, _: &Id) {}
+struct Starts(Arc<AtomicUsize>);
+impl Subscriber for Starts {
+    fn enabled(&self, meta: &Metadata<'_>) -> bool {
+        meta.target() == "orm.query.start"
     }
+    fn event(&self, _: &Event<'_>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
+}
 
+async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Result<(), OrmError> {
     let db = RuntimeNavigationDb::connect_with_options(
         connection,
         MssqlOperationalOptions::new().with_tracing(MssqlTracingOptions::enabled()),
@@ -833,6 +834,114 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
         Ok(())
     })
     .await
+}
+
+async fn api003_check_typed_graph(connection: &str) -> Result<(), OrmError> {
+    let db = RuntimeNavigationDb::connect_with_options(
+        connection,
+        MssqlOperationalOptions::new().with_tracing(MssqlTracingOptions::enabled()),
+    )
+    .await?;
+    // Twenty-one tied roots: twelve children on the first, none on the second,
+    // one on each remaining root. Crossing the page boundary exercises the PK tie-break.
+    let users = (1..=21)
+        .map(|id| format!("({}, 'tie')", 500 + id))
+        .collect::<Vec<_>>()
+        .join(",");
+    db.raw_exec(format!(
+        "INSERT INTO {USERS_TABLE} (id,name) VALUES {users}"
+    ))
+    .execute()
+    .await?;
+    let posts = (0..12)
+        .map(|i| (1000 + i, 501))
+        .chain((503..=521).map(|id| (1000 + id, id)))
+        .map(|(id, owner)| format!("({id},{owner},'test')"))
+        .collect::<Vec<_>>()
+        .join(",");
+    db.raw_exec(format!(
+        "INSERT INTO {POSTS_TABLE} (id,user_id,title) VALUES {posts}"
+    ))
+    .execute()
+    .await?;
+
+    let f = RuntimeUser::fields();
+    let base = db.users.query().filter(f.id.gt(500)).with(f.posts);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let trace = || Starts(calls.clone());
+    for (id, children) in [(500, None), (501, Some(12)), (502, Some(0))] {
+        let row = base
+            .clone()
+            .filter(f.id.eq(id))
+            .first()
+            .with_subscriber(trace())
+            .await?;
+        assert_eq!(row.map(|r| r.posts.as_slice().len()), children);
+        assert_eq!(
+            calls.swap(0, Ordering::Relaxed),
+            if children.is_some() { 2 } else { 1 }
+        );
+    }
+
+    let base = base.with(f.profile).with(f.posts);
+    let optional_filter = |mut graph: DbSetQueryIncludes<RuntimeUser>, name: Option<&str>| {
+        if let Some(name) = name {
+            graph = graph.filter(f.name.eq(name));
+        }
+        graph
+    };
+    let page = optional_filter(base.clone(), Some("tie"))
+        .order_by(f.name.asc())
+        .paginate(PageRequest::new(1, 20));
+    let rows = page.clone().all().with_subscriber(trace()).await?;
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 3);
+    assert_eq!(
+        rows.iter().map(|r| r.id).collect::<Vec<_>>(),
+        (501..=520).collect::<Vec<_>>()
+    );
+    assert_eq!(rows[0].posts.as_slice().len(), 12);
+    assert!(rows[1].posts.as_slice().is_empty());
+    assert!(
+        rows[2..]
+            .iter()
+            .all(|r| r.posts.as_slice().len() == 1 && r.posts.as_slice()[0].user_id == r.id)
+    );
+    assert_eq!(page.count().with_subscriber(trace()).await?, 21);
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 1);
+    let last = optional_filter(base, None)
+        .order_by(f.name.asc())
+        .paginate(PageRequest::new(2, 20))
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(last.id, 521);
+
+    let joined = db
+        .users
+        .query()
+        .filter(f.id.gt(500))
+        .try_inner_join_navigation_as::<RuntimePost>("posts", "matched")?;
+    let graph = joined.clone().with(f.posts);
+    assert_eq!(joined.count().await?, 31);
+    assert_eq!(graph.clone().count().with_subscriber(trace()).await?, 31);
+    assert_eq!(
+        graph.count_distinct(f.id).with_subscriber(trace()).await?,
+        20
+    );
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 2);
+    let error = db
+        .users
+        .query()
+        .with(f.posts)
+        .take(3)
+        .paginate(PageRequest::new(1, 2))
+        .all()
+        .with_subscriber(trace())
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("window"));
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    Ok(())
 }
 
 // Two additional roots in the fixture, one with three children and one with none.

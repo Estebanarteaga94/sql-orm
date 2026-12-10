@@ -1,0 +1,6 @@
+---
+source: crates/sql-orm/src/dbset_query/split_collection.rs
+expression: "format!(\"{}\\n{:?}\", child.sql, child.params)"
+---
+SELECT [dbo].[parents].[id] AS [parent_key], [children].[id] AS [child__id], [children].[parent_id] AS [child__parent_id], [children].[deleted_at] AS [child__deleted_at], [children].[tenant_id] AS [child__tenant_id] FROM [dbo].[parents] INNER JOIN [dbo].[children] AS [children] ON ((([dbo].[parents].[id] = [children].[parent_id]) AND ([children].[id] > @P1)) AND (([children].[tenant_id] = @P2) AND ([children].[deleted_at] IS NULL))) WHERE ((([dbo].[parents].[tenant_id] = @P3) AND ([dbo].[parents].[deleted_at] IS NULL)) AND ([dbo].[parents].[id] IN (@P4)))
+[I64(4), I64(7), I64(7), I64(9)]

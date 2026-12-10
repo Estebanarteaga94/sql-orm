@@ -1,5 +1,5 @@
 mod graph;
-pub use graph::DbSetQueryIncludes;
+pub use graph::{DbSetQueryIncludes, IncludeCardinality};
 
 use super::{
     DbSetQueryIncludeMany, PrefixedRow, apply_include_policy_filters,
@@ -250,7 +250,7 @@ impl<
         E: FromRow + IncludeCollection<J>,
         J: FromRow + Clone,
     {
-        self.into_graph()?.load(first).await
+        self.into_graph().load(first).await
     }
 }
 
@@ -311,6 +311,47 @@ mod tests {
     }
 
     #[test]
+    fn typed_repeat_selects_the_original_path_and_keeps_cloned_filters_independent() {
+        let set = DbSet::<Parent>::disconnected();
+        let f = Parent::fields();
+        let base = set
+            .query()
+            .with_active_tenant_for_test(crate::context::ActiveTenant {
+                column_name: "tenant_id",
+                value: SqlValue::I64(7),
+            })
+            .with(f.children)
+            .with(f.featured);
+        let filtered = base
+            .clone()
+            .with(f.children)
+            .filter_included(Child::fields().id.aliased("children").gt(4));
+        let plan = filtered.prepare(true).unwrap();
+        let original = base.prepare(true).unwrap();
+        assert_eq!(plan.roots, original.roots);
+        assert_eq!(plan.children.len(), 2);
+        let child_query = |plan: &super::ChildPlan| {
+            sql_orm_sqlserver::ReadOperandTypes::for_entity::<Parent>()
+                .compile_select(&plan.child_batch(&[SqlValue::I64(9)]))
+                .unwrap()
+        };
+        assert_eq!(
+            child_query(&plan.children[1]),
+            child_query(&original.children[1])
+        );
+        assert!(
+            !child_query(&original.children[0])
+                .params
+                .contains(&SqlValue::I64(4))
+        );
+        let child = child_query(&plan.children[0]);
+        insta::assert_snapshot!(
+            "typed_repeated_path_filtered_child",
+            format!("{}\n{:?}", child.sql, child.params)
+        );
+    }
+
+    #[test]
     fn qry013_independent_plans_scope_aliases_policies_and_filters() {
         let set = DbSet::<Parent>::disconnected();
         let graph = set
@@ -365,7 +406,7 @@ mod tests {
             .include_many_as::<Child>("children", "c")
             .unwrap()
             .split_query();
-        let loader = loader.into_graph().unwrap();
+        let loader = loader.into_graph();
         let plan = loader.prepare(false).unwrap();
         assert_eq!(plan.roots.params, [SqlValue::I64(7)]);
         assert!(plan.roots.sql.contains("[p].[deleted_at] IS NULL"));
@@ -437,7 +478,7 @@ mod tests {
             .split_query()
             .filter_collection(Line::id.aliased("included").is_in([11_i64, 12]))
             .order_by(Invoice::id.desc());
-        let loader = loader.into_graph().unwrap();
+        let loader = loader.into_graph();
         let plan = loader.prepare(false).unwrap();
         assert!(plan.roots.sql.contains("EXISTS ("));
         assert!(plan.roots.sql.ends_with("[id] DESC"));
@@ -461,7 +502,6 @@ mod tests {
             .unwrap()
             .filter(Line::id.aliased("lines").eq(3_i64))
             .into_graph()
-            .unwrap()
             .prepare(false);
         assert!(
             invalid
@@ -486,7 +526,7 @@ mod tests {
             .unwrap()
             .order_by(Invoice::priority.desc())
             .paginate(PageRequest::new(2, 3));
-        let loader = loader.into_graph().unwrap();
+        let loader = loader.into_graph();
         let page = loader.prepare(false).unwrap();
         assert!(
             page.roots
@@ -527,7 +567,6 @@ mod tests {
             .include_many::<Line>("lines")
             .unwrap()
             .into_graph()
-            .unwrap()
             .prepare(false)
             .unwrap();
         assert_eq!(before_include.roots, page.roots);
@@ -541,7 +580,6 @@ mod tests {
                 .include_many::<Line>("lines")
                 .unwrap()
                 .into_graph()
-                .unwrap()
         };
         let plan = loader()
             .order_by(Invoice::priority.times(Invoice::id).desc())
@@ -563,7 +601,7 @@ mod tests {
     fn qry012_first_defaults_to_primary_key_and_validates_window_before_io() {
         let set = DbSet::<Invoice>::disconnected();
         let loader = || set.query().include_many::<Line>("lines").unwrap();
-        let plan = loader().into_graph().unwrap().prepare(true).unwrap();
+        let plan = loader().into_graph().prepare(true).unwrap();
         assert!(plan.roots.sql.starts_with("SELECT TOP (1)"));
         assert!(
             plan.roots
@@ -573,7 +611,6 @@ mod tests {
         let ordered = loader()
             .order_by(Invoice::id.desc())
             .into_graph()
-            .unwrap()
             .prepare(true)
             .unwrap();
         assert!(
@@ -586,7 +623,6 @@ mod tests {
             loader()
                 .take(0)
                 .into_graph()
-                .unwrap()
                 .prepare(true)
                 .err()
                 .unwrap()
@@ -598,7 +634,6 @@ mod tests {
                 .order_by(Line::id.aliased("lines").asc())
                 .take(1)
                 .into_graph()
-                .unwrap()
                 .prepare(false)
                 .err()
                 .unwrap()

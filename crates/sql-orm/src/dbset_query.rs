@@ -1,5 +1,5 @@
 mod split_collection;
-pub use split_collection::DbSetQueryIncludes;
+pub use split_collection::{DbSetQueryIncludes, IncludeCardinality};
 
 use crate::context::{ActiveTenant, SharedConnection};
 use crate::page_request::PageRequest;
@@ -23,7 +23,6 @@ use sql_orm_query::{
 use sql_orm_sqlserver::{ReadOperandTypes, SqlServerCompiler};
 use std::collections::BTreeSet;
 
-#[derive(Clone)]
 /// Fluent query builder bound to one `DbSet<E>`.
 ///
 /// `DbSetQuery` stores query intent as AST until execution. SQL text is
@@ -40,6 +39,21 @@ pub struct DbSetQuery<E: Entity> {
     joined_types: ReadOperandTypes,
     visibility: SoftDeleteVisibility,
     _entity: core::marker::PhantomData<fn() -> E>,
+}
+
+impl<E: Entity> Clone for DbSetQuery<E> {
+    fn clone(&self) -> Self {
+        Self {
+            connection: self.connection.clone(),
+            active_tenant: self.active_tenant.clone(),
+            tracking_registry: self.tracking_registry.clone(),
+            select_query: self.select_query.clone(),
+            distinct: self.distinct,
+            joined_types: self.joined_types.clone(),
+            visibility: self.visibility,
+            _entity: core::marker::PhantomData,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

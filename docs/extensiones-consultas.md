@@ -13,7 +13,7 @@ QRY-017 documenta seis capacidades futuras. Los nombres de tipos y métodos que 
 | Ventanas | Se pueden ordenar y paginar filas y grupos. | Diferir hasta necesitar un ranking o acumulado dentro de cada partición. |
 | `UNION` | Una consulta ya puede proyectar un DTO y aplicar `DISTINCT`. | Diferir hasta necesitar combinar dos proyecciones compatibles en un único resultado paginado. |
 
-Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. API-002 ya expone campos y relaciones tipados en el checkout de desarrollo. Las rutas anidadas siguen en API-004, después de incorporar estos descriptores a la carga de relaciones en API-003. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
+Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. API-002 ya expone campos y relaciones tipados en el checkout de desarrollo. Las rutas anidadas siguen en API-004, sobre la carga de relaciones directas de API-003. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
 
 ## Columnas con tipo de campo
 
@@ -41,6 +41,10 @@ let filas = db.invoices.query()
 | Runtime | Comparar filas consultadas por ambas APIs sobre una raíz con alias, dos tenants, campos nulos y una fila con borrado lógico. Ambas pasan por la ruta de políticas de la raíz. |
 
 ## Includes anidados
+
+En el checkout de desarrollo, `.with(Order::fields().items)` carga una relación directa y permite seguir con `filter`, `order_by`, `paginate` y `first/all`. Para cargar dos relaciones de la misma raíz se encadenan dos llamadas a `with`. El ORM lee primero las raíces y hace una consulta por relación y lote de claves. Repetir un descriptor reutiliza la carga. Una raíz ausente produce `None` y una colección sin coincidencias se materializa vacía. La carga por lotes requiere una clave primaria de raíz de una columna.
+
+Se puede clonar la consulta con sus filtros para ejecutar `count()` antes de paginar. El total conserva la cardinalidad de los joins explícitos. Si un join produce varias filas por pedido, `count_distinct(Order::fields().id)` cuenta los pedidos únicos. La página usa la clave primaria para resolver empates de orden. [Ejemplo compilado de filtro opcional, total y página](../crates/sql-orm/src/query_contract.md#current-consumer-compile-checked)
 
 **Caso.** Obtener una página de pedidos con todos sus ítems visibles, el producto opcional de cada ítem y los pagos del pedido. La propuesta compone descriptores de relación en una ruta con origen, destino y cardinalidad por tramo. La entrada tipada prevista es `.query().with(ruta)`. Los métodos actuales `include` e `include_many` siguen disponibles para relaciones directas.
 

@@ -48,6 +48,7 @@ pub use context::{
 pub use dbset_query::{
     AggregateProjections, CollectionIncludeStrategy, DbSetGroupedQuery, DbSetQuery,
     DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes, GroupByExpressions,
+    IncludeCardinality,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
