@@ -71,7 +71,7 @@ impl crate::SqlServerCompiler {
             }
 
             sql.push(' ');
-            sql.push_str(&compile_pagination(pagination, &mut parameters));
+            sql.push_str(&compile_pagination(pagination, &mut parameters)?);
         }
 
         Ok(parameters.finish_read_only(sql))
@@ -225,7 +225,7 @@ impl crate::SqlServerCompiler {
             }
 
             sql.push(' ');
-            sql.push_str(&compile_pagination(pagination, &mut parameters));
+            sql.push_str(&compile_pagination(pagination, &mut parameters)?);
         }
 
         Ok(parameters.finish_read_only(sql))
@@ -878,11 +878,15 @@ fn compile_aggregate_order_by(
     Ok(parts.join(", "))
 }
 
-fn compile_pagination(pagination: Pagination, parameters: &mut ParameterBuilder) -> String {
-    let offset = parameters.push(SqlValue::I64(pagination.offset as i64));
-    let limit = parameters.push(SqlValue::I64(pagination.limit as i64));
+fn compile_pagination(
+    pagination: Pagination,
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    let (offset, limit) = pagination.checked_bounds()?;
+    let offset = parameters.push(SqlValue::I64(offset));
+    let limit = parameters.push(SqlValue::I64(limit));
 
-    format!("OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY")
+    Ok(format!("OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"))
 }
 
 fn compile_column_values(
@@ -1290,6 +1294,49 @@ mod tests {
 
         assert_eq!(compiled.sql, "SELECT * FROM [sales].[customers]");
         assert!(compiled.params.is_empty());
+    }
+
+    #[test]
+    fn qry002_validates_pagination_before_binding_parameters() {
+        let max = i64::MAX as u64;
+        let compile = |page| {
+            SqlServerCompiler::compile_select(
+                &SelectQuery::from_entity::<Customer>()
+                    .order_by(OrderBy::asc(Customer::id))
+                    .paginate(page),
+            )
+        };
+        for page in [0, 1] {
+            assert_eq!(
+                Pagination::try_page(page, 10).unwrap(),
+                Pagination::new(0, 10)
+            );
+        }
+        assert_eq!(
+            compile(Pagination::new(max, max)).unwrap().params,
+            vec![SqlValue::I64(i64::MAX), SqlValue::I64(i64::MAX)]
+        );
+        for invalid in [
+            Pagination::new(0, 0),
+            Pagination::new(0, max + 1),
+            Pagination::new(max + 1, 1),
+            Pagination::new(0, u64::MAX),
+            Pagination::page(u64::MAX, 2),
+        ] {
+            assert_eq!(compile(invalid).unwrap_err().kind(), OrmErrorKind::Compile);
+        }
+        assert!(Pagination::try_page(u64::MAX, 2).is_err());
+    }
+
+    #[test]
+    fn qry002_grouped_query_rejects_zero_limit() {
+        let query = AggregateQuery::from_entity::<Order>()
+            .group_by([Expr::from(Order::customer_id)])
+            .project([AggregateProjection::count_as("order_count")])
+            .order_by(AggregateOrderBy::desc(AggregateExpr::count_all()))
+            .paginate(Pagination::new(0, 0));
+        let error = SqlServerCompiler::compile_aggregate(&query).unwrap_err();
+        assert_eq!(error.message(), "pagination limit must be positive");
     }
 
     #[test]

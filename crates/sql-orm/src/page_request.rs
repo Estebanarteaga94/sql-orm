@@ -11,6 +11,11 @@ impl PageRequest {
         Self { page, page_size }
     }
 
+    /// Checks the request immediately, including SQL Server parameter bounds.
+    pub fn try_to_pagination(self) -> Result<Pagination, sql_orm_core::OrmError> {
+        Pagination::try_page(self.page, self.page_size)
+    }
+
     pub const fn to_pagination(self) -> Pagination {
         Pagination::page(self.page, self.page_size)
     }

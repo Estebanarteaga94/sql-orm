@@ -107,9 +107,10 @@ SQL Server pagination requires deterministic ordering.
 
 The compiler checks that an `ORDER BY` exists; it does not prove that the
 chosen columns uniquely order rows. Page 0 and page 1 both map to offset zero.
-Use positive page sizes and values within signed 64-bit bounds. The current
-page calculation can overflow and SQL parameter conversion uses an unchecked
-`u64` to `i64` cast; QRY-002 adds validation. Calling `take` or `paginate`
+In the local development version, select and grouped pagination reject a zero
+limit or bounds exceeding `i64::MAX` before execution. Existing constructors
+remain infallible. Use `request.try_to_pagination()` or `Pagination::try_page`
+for immediate validation. Calling `take` or `paginate`
 again replaces the previous pagination value.
 
 ## First Row
