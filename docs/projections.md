@@ -133,6 +133,12 @@ let rows = db
     .await?;
 ```
 
+The SQL Server compiler requires exactly one argument for `Lower`, `Upper`,
+`Len`, `Trim`, `Year`, `Month` and `Day`. A missing or extra argument produces
+an `OrmError::Compile` before execution, including inside a nested expression.
+For `Expr::unsafe_function(name, args)`, the compiler checks the function
+identifier and compiles each argument. SQL Server resolves its signature.
+
 ## Joins and Aliases
 
 Projections can select columns from explicitly joined tables. Use

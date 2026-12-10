@@ -680,12 +680,18 @@ fn compile_expr(expr: &Expr, parameters: &mut ParameterBuilder) -> Result<String
             compile_expr(expr, parameters)?,
         )),
         Expr::Function { function, args } => {
-            let args = args
-                .iter()
-                .map(|arg| compile_expr(arg, parameters))
-                .collect::<Result<Vec<_>, _>>()?;
-
-            Ok(format!("{}({})", function.sql_name(), args.join(", ")))
+            let [arg] = args.as_slice() else {
+                return Err(OrmError::compile(format!(
+                    "{} expects one argument, received {}",
+                    function.sql_name(),
+                    args.len()
+                )));
+            };
+            Ok(format!(
+                "{}({})",
+                function.sql_name(),
+                compile_expr(arg, parameters)?
+            ))
         }
         Expr::UnsafeFunction { name, args } => {
             validate_unsafe_function_name(name)?;

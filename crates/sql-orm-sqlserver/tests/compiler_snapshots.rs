@@ -637,3 +637,46 @@ fn qry005_first_limits_groups_after_grouping() {
     assert!(!paged.sql.contains("TOP"));
     assert_eq!(paged.params, [SqlValue::I64(5), SqlValue::I64(1)]);
 }
+
+#[test]
+fn qry007_known_scalar_functions_require_one_argument_even_when_nested() {
+    use sql_orm_query::{SelectProjection, SqlFunction};
+
+    for function in [
+        SqlFunction::Lower,
+        SqlFunction::Upper,
+        SqlFunction::Len,
+        SqlFunction::Trim,
+        SqlFunction::Year,
+        SqlFunction::Month,
+        SqlFunction::Day,
+    ] {
+        for arity in [0, 1, 2] {
+            let args = vec![Expr::value(SqlValue::Null); arity];
+            let inner = Expr::function(function, args);
+            let expr = Expr::unsafe_function("COALESCE", vec![inner, Expr::value(SqlValue::Null)]);
+            let query = SelectQuery::from_entity::<Customer>()
+                .select(vec![SelectProjection::expr_as(expr, "result")]);
+            let result = SqlServerCompiler::compile_select(&query);
+            if arity == 1 {
+                let compiled = result.unwrap();
+                assert!(
+                    compiled
+                        .sql
+                        .contains(&format!("COALESCE({}(@P1), @P2)", function.sql_name()))
+                );
+                assert_eq!(compiled.params, [SqlValue::Null, SqlValue::Null]);
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.kind(), sql_orm_core::OrmErrorKind::Compile);
+                assert_eq!(
+                    error.message(),
+                    format!(
+                        "{} expects one argument, received {arity}",
+                        function.sql_name()
+                    )
+                );
+            }
+        }
+    }
+}
