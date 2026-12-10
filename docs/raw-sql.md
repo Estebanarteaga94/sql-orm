@@ -221,7 +221,7 @@ Coverage includes:
 
 SQL-001 adds `sql_orm_sqlserver::static_sql::analyze(sql, parameter_count)`
 behind the `static-sql` Cargo feature. This is the analysis stage for the
-proposed `sql!` macro. The input SQL is borrowed unchanged. Successful
+public `sql!` macro. The input SQL is borrowed unchanged. Successful
 analysis returns half-open UTF-8 byte ranges into that input for each
 projection, source (including its alias), and occurrence of a parameter.
 Diagnostics distinguish syntax, unsupported constructs and parameter binding.
@@ -308,3 +308,43 @@ used for the check.
 The [offline consumer regression](../.github/scripts/test-static-catalog.sh)
 runs a valid build, edits only the snapshot and requires the next build to
 diagnose the renamed column.
+
+### Using the checked SQL macro
+
+Enable the `static-sql` feature on the development version of `sql-orm`.
+The macro is exported as `sql_orm::sql!` and in the prelude. It takes a
+context expression, a result type, a SQL string literal and the arguments
+in `@P1`, `@P2`, … order. For example, with the checked-in snapshot
+containing `sales.orders`:
+
+```rust
+use sql_orm::prelude::*;
+
+#[derive(FromRow)]
+struct OrderId { id: i64 }
+
+async fn lookup(db: &impl DbContext, customer_id: i64) -> Result<Vec<OrderId>, OrmError> {
+    sql!(db, OrderId, r#"
+        SELECT o.id FROM sales.orders AS o WHERE o.customer_id = @P1
+    "#, customer_id).all().await
+}
+```
+
+Place `model_snapshot.json` at the consumer manifest root, or set
+`SQL_ORM_SNAPSHOT` for the compiler. A query can override either setting with
+`snapshot = "schema/model_snapshot.json",` immediately before the SQL literal.
+Relative paths use the consumer's `CARGO_MANIFEST_DIR`. Unqualified tables
+use `dbo`. Cargo tracks the selected file on a successful expansion.
+
+At compile time, the macro checks the SQL subset, catalog names and the number
+of arguments. A repeated placeholder reuses its bound value. Stable Rust
+highlights the literal and the diagnostic prints the SQL line, character
+column and an indicator within the decoded text. Rust escapes such as
+`\n` count as their SQL characters. Raw Rust literals preserve their text.
+
+The expression produces a deferred `RawQuery<OrderId>`. Each argument is
+evaluated once and converted through `RawParam`. Calling `.first().await`
+or `.all().await` executes it. `FromRow` maps returned column names and types
+at execution time. The macro does not check DTO field compatibility or
+server-side implicit type conversions. As with `raw()`, write tenant and
+soft-delete predicates explicitly. Retry behavior follows the raw query default.

@@ -1,0 +1,5 @@
+error: expected string literal
+ --> tests/ui/sql003_dynamic_string.rs:4:26
+  |
+4 |     let _ = sql!(db, (), statement);
+  |                          ^^^^^^^^^

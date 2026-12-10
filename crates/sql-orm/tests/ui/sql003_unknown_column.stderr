@@ -1,0 +1,9 @@
+error: SQL Catalog at line 1, column 21: unknown column 'o.erróneo' in this query scope
+       SELECT 'Bogotá 東京', o.erróneo
+                             ^^^^^^^^^
+ --> tests/ui/sql003_unknown_column.rs:4:26
+  |
+4 |       let _ = sql!(db, (), r#"SELECT 'Bogotá 東京', o.erróneo
+  |  __________________________^
+5 | | FROM sales.orders AS o"#);
+  | |________________________^

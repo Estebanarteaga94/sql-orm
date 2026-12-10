@@ -7,6 +7,18 @@ use syn::{
     Token, Type, parse_macro_input, punctuated::Punctuated, spanned::Spanned,
 };
 
+#[cfg(feature = "static-sql")]
+mod checked_sql;
+
+/// Validates a literal SELECT against a consumer snapshot and builds a typed raw query.
+#[cfg(feature = "static-sql")]
+#[proc_macro]
+pub fn sql(input: TokenStream) -> TokenStream {
+    checked_sql::expand(parse_macro_input!(input as checked_sql::Input))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
 #[proc_macro_derive(Entity, attributes(orm))]
 pub fn derive_entity(input: TokenStream) -> TokenStream {
     match derive_entity_impl(parse_macro_input!(input as DeriveInput)) {

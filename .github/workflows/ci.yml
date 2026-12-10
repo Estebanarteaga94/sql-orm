@@ -45,6 +45,9 @@ jobs:
       - name: Test the static T-SQL corpus
         run: cargo test --locked -p sql-orm-sqlserver --features static-sql --test static_select
 
+      - name: Verify checked SQL macro diagnostics
+        run: cargo test --locked -p sql-orm --features static-sql --test sql_macro_ui
+
       - name: Verify offline snapshot rebuilds
         run: bash .github/scripts/test-static-catalog.sh
 

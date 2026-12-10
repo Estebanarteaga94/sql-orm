@@ -15,7 +15,12 @@ categories.workspace = true
 [lib]
 proc-macro = true
 
+[features]
+static-sql = ["dep:sql-orm-sqlserver", "dep:unicode-width"]
+
 [dependencies]
+unicode-width = { version = "0.2", optional = true }
+sql-orm-sqlserver = { workspace = true, optional = true, features = ["static-sql"] }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }

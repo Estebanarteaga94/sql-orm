@@ -1,0 +1,7 @@
+error: SQL Syntax at line 3, column 11: expected a column, literal or @Pn parameter
+       WHERE id =
+                 ^
+ --> tests/ui/sql003_syntax.rs:4:26
+  |
+4 |     let _ = sql!(db, (), "SELECT id\nFROM sales.orders\nWHERE id =");
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

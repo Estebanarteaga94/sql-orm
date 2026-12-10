@@ -200,3 +200,36 @@ async fn cleanup_test_table(db: &RawSqlDb, keep_tables: bool) -> Result<(), OrmE
 
     Ok(())
 }
+
+#[cfg(feature = "static-sql")]
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn sql003_checked_query_binds_arguments_and_maps_rows() -> Result<(), OrmError> {
+    #[derive(FromRow)]
+    struct Echo {
+        id: i64,
+        label: String,
+        repeated: i64,
+    }
+
+    let connection = test_connection_string().expect("SQL Server test connection is required");
+    let db = RawSqlDb::connect(&connection).await?;
+    let label = "Ana's order @P3";
+    let rows = sql!(
+        db,
+        Echo,
+        snapshot = "../sql-orm-sqlserver/tests/fixtures/static_catalog/model_snapshot.json",
+        "SELECT @P1 AS id, @P2 AS [label], @P1 AS repeated WHERE @P1 = @P3",
+        41_i64 + 1,
+        label,
+        42_i64,
+    )
+    .all()
+    .await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].id, rows[0].label.as_str(), rows[0].repeated),
+        (42, label, 42)
+    );
+    Ok(())
+}

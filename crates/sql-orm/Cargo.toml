@@ -14,6 +14,7 @@ categories.workspace = true
 
 [features]
 default = []
+static-sql = ["sql-orm-macros/static-sql"]
 pool-bb8 = ["sql-orm-tiberius/pool-bb8"]
 
 [dependencies]

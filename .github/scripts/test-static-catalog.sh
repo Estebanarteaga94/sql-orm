@@ -27,11 +27,36 @@ fn main() {
     catalog.check("SELECT c.[apellído] FROM sales.customers AS c", 0, "dbo").unwrap();
 }
 RUST
-cargo check --offline
-# Change only the snapshot. A cached success would miss the renamed column.
-sed -i 's/apellído/surname/g' model_snapshot.json
-if cargo check --offline > build.log 2>&1; then
-    echo "expected the catalog change to invalidate the build" >&2
-    exit 1
-fi
-grep -Fq "unknown column 'c.apellído'" build.log || { cat build.log >&2; exit 1; }
+verify_rebuild() {
+    cargo check --offline
+    # Change only the snapshot. A cached success would miss the renamed column.
+    sed -i 's/apellído/surname/g' model_snapshot.json
+    if cargo check --offline > build.log 2>&1; then
+        echo "expected the catalog change to invalidate the build" >&2
+        exit 1
+    fi
+    grep -Fq "unknown column 'c.apellído'" build.log || { cat build.log >&2; exit 1; }
+}
+verify_rebuild
+
+# Check the public macro independently: no build script tracks the file here.
+rm build.rs
+cp "$root/crates/sql-orm-sqlserver/tests/fixtures/static_catalog/model_snapshot.json" .
+sed -i '/^\[build-dependencies\]/,$d' Cargo.toml
+cat >> Cargo.toml <<TOML
+[dependencies]
+sql-orm = { path = "$root/crates/sql-orm", features = ["static-sql"] }
+TOML
+cat > src/main.rs <<'RUST'
+use sql_orm::prelude::*;
+
+#[derive(FromRow)]
+struct Customer { surname: String }
+
+fn query(db: &impl DbContext) -> RawQuery<Customer> {
+    sql!(db, Customer, "SELECT c.[apellído] AS surname FROM sales.customers AS c")
+}
+
+fn main() {}
+RUST
+verify_rebuild

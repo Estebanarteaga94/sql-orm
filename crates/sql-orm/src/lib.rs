@@ -23,6 +23,8 @@ mod tracking;
 
 pub use sql_orm_core as core;
 pub use sql_orm_macros as macros;
+#[cfg(feature = "static-sql")]
+pub use sql_orm_macros::sql;
 pub use sql_orm_migrate as migrate;
 pub use sql_orm_query as query;
 pub use sql_orm_sqlserver as sqlserver;
@@ -946,6 +948,8 @@ pub mod prelude {
     pub use crate::AliasedEntityColumn;
     #[cfg(feature = "pool-bb8")]
     pub use crate::connect_shared_from_pool;
+    #[cfg(feature = "static-sql")]
+    pub use crate::sql;
     pub use crate::{
         ActiveRecord, ActiveTenant, AggregateProjections, AuditEntity, Collection,
         CollectionIncludeStrategy, DbContext, DbContextEntitySet, DbSet, DbSetGroupedQuery,
