@@ -131,6 +131,8 @@ Implementado con un adaptador de `cargo check` para rust-analyzer. La prueba abr
 - Entregable: Preparar una base efímera en el workflow, ejecutar casos de CRUD, transacciones, aislamiento por tenant y relaciones y exigir evidencia de conexión y pruebas ejecutadas. Mantener los checks rápidos del workspace.
 - Aceptación: El trabajo falla si falta la conexión o no corre ningún caso real. Con la base disponible verifica commit/rollback y filas de dos tenants. Deja un resumen reproducible, sin credenciales; los flujos con `pool-bb8` prueban la feature activa.
 
+Completada. GitHub Actions ejecutó los 32 casos de integración contra SQL Server Developer, incluidos los recorridos de transacciones y aislamiento. [Registro del trabajo](https://github.com/Estebanarteaga94/sql-orm/actions/runs/48717199501/job/149754544276)
+
 ### VAL-002
 
 **P1 · Aplicar el límite de filas del include durante la lectura.**
@@ -157,7 +159,7 @@ Implementado con un adaptador de `cargo check` para rust-analyzer. La prueba abr
 
 La [prueba de certificación](../crates/sql-orm/tests/stage20/nested_paths.rs) ejecuta ambas API sobre las mismas órdenes, líneas y pagos. Compara las identidades y colecciones de cada página con un `JOIN` y un `EXISTS` escritos en SQL, y los totales por orden con un `GROUP BY` independiente. Hay datos de otro tenant y filas con borrado lógico tanto en las raíces como en los hijos. La página vacía ejecuta una lectura. Con capacidad para dos claves por lote, cargar pagos de 1, 2, 3 y 5 órdenes requiere respectivamente 1, 1, 2 y 3 lecturas de hijos.
 
-El [script de integración](../.github/scripts/test-sqlserver.sh) ejecuta el caso por su nombre exacto, `val004_certifies_policy_scoped_graphs_and_groups`. Verificado localmente con SQL Server Developer 2022. La ejecución alojada de GitHub Actions sigue pendiente.
+El [script de integración](../.github/scripts/test-sqlserver.sh) ejecuta el caso por su nombre exacto, `val004_certifies_policy_scoped_graphs_and_groups`. Verificado localmente con SQL Server Developer 2022. La ejecución alojada pasó el mismo caso. [Registro de GitHub Actions](https://github.com/Estebanarteaga94/sql-orm/actions/runs/48717199501/job/149754544276)
 
 ## Persistencia con claves compuestas
 
