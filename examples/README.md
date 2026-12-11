@@ -4,6 +4,8 @@ This directory contains runnable examples for `sql-orm`.
 
 ## Available Examples
 
+- [Order graph](../crates/sql-orm/examples/order_graph.rs) creates an order with its lines through both write APIs, edits a filtered collection and explicitly deletes a line. [Run the example](../docs/relaciones-y-escritura-de-grafos.md#ejemplo-ejecutable)
+
 - [`todo-app`](todo-app/README.md): async web-style example with a relational domain, public query builder usage, HTTP handlers, optional pooling, health checks, and migration snapshot export.
 
 ## Running Examples

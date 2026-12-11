@@ -279,6 +279,8 @@ Implementada con `#[orm(relation = Order::Lines)]` en la entrada. La prueba de S
 - Compilar ejemplos de consumidor y documentar el alcance efectivo de ambas rutas de escritura junto con la carga filtrada y las operaciones explícitas de eliminación.
 - Criterio de aceptación. Ejecutar en SQL Server creación inmediata y diferida, edición, fallo intermedio, reintento tras rollback confirmado y rollback externo. Contrastar filas persistidas, identidades devueltas y estado del tracker. Ejecutar regresiones de wrappers y CRUD plano.
 
+Validada localmente en SQL Server Developer 2022. La suite ejecuta el ejemplo de consumidor, los casos de rollback y reintento, cuatro regresiones de navegación explícita y el CRUD plano. [Cómo ejecutar el ejemplo y la suite](relaciones-y-escritura-de-grafos.md#ejemplo-ejecutable)
+
 ## Mapeo externo y dominio independiente
 
 [Contrato propuesto y ejemplo de uso](mapeo-externo-de-entidades.md). MAP-001 a MAP-004 forman el primer recorrido de lectura. Las fichas REL conservan la especificación de escritura de grafos.

@@ -1,5 +1,17 @@
 # Relaciones y escritura de órdenes con sus líneas
 
+## Ejemplo ejecutable
+
+Con `SQL_ORM_TEST_CONNECTION_STRING` apuntando a una base de pruebas de SQL Server, ejecuta desde la raíz del repositorio:
+
+```bash
+cargo run --locked -p sql-orm --example order_graph
+```
+
+El ejemplo crea y elimina dos tablas en una transacción. La conexión necesita permisos para ambas operaciones. Puedes seguir los dos recorridos en la función `write_and_edit`. Con `insert`, las líneas de entrada solo aportan su título y el resultado ya contiene sus claves. Con `add_tracked`, las claves llegan al objeto rastreado cuando se ejecuta `save_changes`. Después, `first_tracked` carga una sola línea para editarla. Para borrarla, el ejemplo la marca con `remove_tracked`, la retira del vector y guarda. Al volver a consultar, verifica que la línea excluida por el filtro sigue en la base. [Código completo](../crates/sql-orm/examples/order_graph.rs)
+
+Para comprobar también qué ocurre si falla la segunda línea o si se revierte la transacción externa, ejecuta `bash .github/scripts/test-sqlserver.sh` sobre una base desechable. Las pruebas contrastan los datos persistidos con las claves del objeto y el estado del tracker antes de reintentar. [Casos de rollback y reintento](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
 ## Qué permite el ORM hoy
 
 En el checkout de desarrollo, una orden declara la columna que guarda la clave y el campo por el que se navega. La relación inversa es opcional. Estos son los campos relevantes de una relación pedido–cliente con la sintaxis actual de `#[derive(Entity)]`.

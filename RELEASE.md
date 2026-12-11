@@ -44,6 +44,8 @@ The macros crate has an optional dependency on the SQL Server compiler for
 
 ## Release Notes
 
+- The SQL Server release suite runs the order graph example and the explicit navigation regression cases alongside flat CRUD. [Runnable example](crates/sql-orm/examples/order_graph.rs)
+
 - Immediate graph inserts propagate simple parent keys into mapped child inputs. The SQL Server release suite covers failure on the second child and rollback in an ambient transaction. [Insert mapping](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
 
 - `first_tracked()` captures the included graph for editing through `save_changes()`. SQL Server coverage includes filtered dependents, reference changes, rowversion conflicts and rollback. [Integration test](crates/sql-orm/tests/stage21_graph_runtime.rs)
