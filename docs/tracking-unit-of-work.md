@@ -1070,5 +1070,4 @@ This design deliberately excludes:
 - SQL generation inside tracking,
 - and Tiberius-specific state in the registry.
 
-Composite primary-key persistence is not part of the current runtime slice, but
-its future implementation contract is defined above.
+Composite-key persistence through DbSet is available. PK-002 tracks the remaining work on tracked identities and Active Record. [DbSet CRUD](api.md#composite-keys-in-dbset-crud)

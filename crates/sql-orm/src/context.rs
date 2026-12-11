@@ -1,5 +1,5 @@
 use crate::audit_runtime::apply_audit_values;
-use crate::dbset_query::{DbSetQuery, tenant_value_matches_column_type};
+use crate::dbset_query::{DbSetQuery, value_matches_column_type};
 use crate::soft_delete_runtime::{
     SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues, SoftDeleteValues,
     apply_soft_delete_values,
@@ -896,7 +896,7 @@ impl<E: Entity> DbSet<E> {
 
     /// Finds one entity by its single-column primary key.
     ///
-    /// Composite primary keys are rejected in this stage. Tenant and
+    /// For composite keys use [`Self::find_by_key`]. Tenant and
     /// soft-delete policies are applied through the normal query path.
     pub async fn find<K>(&self, key: K) -> Result<Option<E>, OrmError>
     where
@@ -904,6 +904,20 @@ impl<E: Entity> DbSet<E> {
         K: SqlTypeMapping,
     {
         self.query_with(self.find_select_query(key)?).first().await
+    }
+
+    /// Finds one visible row using all named primary-key columns in any order.
+    pub async fn find_by_key(
+        &self,
+        key: impl IntoIterator<Item = ColumnValue>,
+    ) -> Result<Option<E>, OrmError>
+    where
+        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
+        self.query()
+            .filter(self.named_key_predicate(key)?)
+            .first()
+            .await
     }
 
     /// Loads an entity by its single-column primary key and wraps it in the
@@ -1443,26 +1457,29 @@ impl<E: Entity> DbSet<E> {
         K: SqlTypeMapping,
         C: Changeset<E>,
     {
-        let key = key.to_sql_value();
-        let concurrency_token = changeset.concurrency_token()?;
-        let compiled = SqlServerCompiler::compile_update(&self.update_query_sql_value_audited(
-            key.clone(),
+        self.update_matching(
+            self.primary_key_predicate(key)?,
             changeset.changes(),
-            concurrency_token.clone(),
-        )?)?;
-        let shared_connection = self.require_connection()?;
-        let mut connection = shared_connection.lock().await?;
-        let updated = connection.fetch_one(compiled).await?;
-        drop(connection);
+            changeset.concurrency_token()?,
+        )
+        .await
+    }
 
-        if updated.is_none()
-            && concurrency_token.is_some()
-            && self.exists_by_sql_value_internal(key).await?
-        {
-            return Err(OrmError::concurrency_conflict());
-        }
-
-        Ok(updated)
+    /// Updates a row identified by its complete named key, checking the changeset's rowversion.
+    pub async fn update_by_key<C: Changeset<E>>(
+        &self,
+        key: impl IntoIterator<Item = ColumnValue>,
+        changeset: C,
+    ) -> Result<Option<E>, OrmError>
+    where
+        E: AuditEntity + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
+        self.update_matching(
+            self.named_key_predicate(key)?,
+            changeset.changes(),
+            changeset.concurrency_token()?,
+        )
+        .await
     }
 
     /// Deletes one row by single-column primary key.
@@ -1478,6 +1495,18 @@ impl<E: Entity> DbSet<E> {
         self.delete_by_sql_value(key.to_sql_value(), None).await
     }
 
+    /// Deletes the row identified by its complete named key, applying the entity's delete policy.
+    pub async fn delete_by_key(
+        &self,
+        key: impl IntoIterator<Item = ColumnValue>,
+    ) -> Result<bool, OrmError>
+    where
+        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
+        self.delete_matching(self.named_key_predicate(key)?, None)
+            .await
+    }
+
     pub(crate) async fn delete_by_sql_value(
         &self,
         key: SqlValue,
@@ -1486,10 +1515,22 @@ impl<E: Entity> DbSet<E> {
     where
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
+        self.delete_matching(self.primary_key_predicate_value(key)?, concurrency_token)
+            .await
+    }
+
+    async fn delete_matching(
+        &self,
+        key: Predicate,
+        concurrency_token: Option<SqlValue>,
+    ) -> Result<bool, OrmError>
+    where
+        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
         let shared_connection = self.require_connection()?;
         let soft_delete_provider = shared_connection.soft_delete_provider();
         let soft_delete_request_values = shared_connection.soft_delete_request_values();
-        let compiled = self.delete_compiled_query_sql_value(
+        let compiled = self.delete_compiled_query(
             key.clone(),
             concurrency_token.clone(),
             soft_delete_provider.as_deref(),
@@ -1501,8 +1542,7 @@ impl<E: Entity> DbSet<E> {
 
         drop(connection);
 
-        if !deleted && concurrency_token.is_some() && self.exists_by_sql_value_internal(key).await?
-        {
+        if !deleted && concurrency_token.is_some() && self.exists_matching(key).await? {
             return Err(OrmError::concurrency_conflict());
         }
 
@@ -1520,20 +1560,23 @@ impl<E: Entity> DbSet<E> {
         self.delete_by_sql_value(key, concurrency_token).await
     }
 
-    async fn find_by_sql_value_internal(&self, key: SqlValue) -> Result<Option<E>, OrmError>
+    async fn exists_matching(&self, key: Predicate) -> Result<bool, OrmError>
     where
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
-        self.query_with_internal_visibility(self.find_select_query_sql_value(key)?)
+        Ok(self
+            .query_with_internal_visibility(SelectQuery::from_entity::<E>().filter(key))
             .first()
-            .await
+            .await?
+            .is_some())
     }
 
     pub(crate) async fn exists_by_sql_value_internal(&self, key: SqlValue) -> Result<bool, OrmError>
     where
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
-        Ok(self.find_by_sql_value_internal(key).await?.is_some())
+        self.exists_matching(self.primary_key_predicate_value(key)?)
+            .await
     }
 
     pub(crate) async fn insert_entity_values(
@@ -1567,7 +1610,24 @@ impl<E: Entity> DbSet<E> {
     where
         E: AuditEntity + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
-        let compiled = SqlServerCompiler::compile_update(&self.update_query_sql_value_audited(
+        self.update_matching(
+            self.primary_key_predicate_value(key)?,
+            changes,
+            concurrency_token,
+        )
+        .await
+    }
+
+    async fn update_matching(
+        &self,
+        key: Predicate,
+        changes: Vec<sql_orm_core::ColumnValue>,
+        concurrency_token: Option<SqlValue>,
+    ) -> Result<Option<E>, OrmError>
+    where
+        E: AuditEntity + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
+        let compiled = SqlServerCompiler::compile_update(&self.update_query_audited(
             key.clone(),
             changes,
             concurrency_token.clone(),
@@ -1577,10 +1637,7 @@ impl<E: Entity> DbSet<E> {
         let updated = connection.fetch_one(compiled).await?;
         drop(connection);
 
-        if updated.is_none()
-            && concurrency_token.is_some()
-            && self.exists_by_sql_value_internal(key).await?
-        {
+        if updated.is_none() && concurrency_token.is_some() && self.exists_matching(key).await? {
             return Err(OrmError::concurrency_conflict());
         }
 
@@ -2016,6 +2073,30 @@ where
         })
 }
 
+fn key_equality<E: Entity>(column: &sql_orm_core::ColumnMetadata, value: SqlValue) -> Predicate {
+    Predicate::eq(
+        Expr::Column(ColumnRef::new(
+            TableRef::for_entity::<E>(),
+            column.rust_field,
+            column.column_name,
+        )),
+        Expr::Value(value),
+    )
+}
+
+fn validate_key_value(
+    value: &SqlValue,
+    column: &sql_orm_core::ColumnMetadata,
+) -> Result<(), OrmError> {
+    if !value_matches_column_type(value, column) {
+        return Err(OrmError::compile(format!(
+            "primary-key column `{}` requires a non-null {:?} value",
+            column.column_name, column.sql_type
+        )));
+    }
+    Ok(())
+}
+
 impl<E: Entity> DbSet<E> {
     fn find_select_query<K>(&self, key: K) -> Result<SelectQuery, OrmError>
     where
@@ -2043,7 +2124,6 @@ impl<E: Entity> DbSet<E> {
     where
         E: AuditEntity + TenantScopedEntity,
     {
-        let active_tenant = self.active_tenant();
         let audit_provider = self
             .connection
             .as_ref()
@@ -2052,18 +2132,14 @@ impl<E: Entity> DbSet<E> {
             .connection
             .as_ref()
             .and_then(SharedConnection::audit_request_values);
-        let values = apply_audit_values::<E>(
-            AuditOperation::Insert,
+        self.insert_query_values_with_runtime(
             values,
             audit_provider.as_deref(),
             audit_request_values.as_deref(),
-        )?;
-        let values = self.tenant_insert_values(values, active_tenant.as_ref())?;
-        Ok(InsertQuery::for_entity::<E, _>(&RawInsertable(values)))
+        )
     }
 
-    #[cfg(test)]
-    fn insert_query_values_with_runtime_for_test(
+    fn insert_query_values_with_runtime(
         &self,
         values: Vec<sql_orm_core::ColumnValue>,
         audit_provider: Option<&dyn AuditProvider>,
@@ -2080,6 +2156,25 @@ impl<E: Entity> DbSet<E> {
             audit_request_values,
         )?;
         let values = self.tenant_insert_values(values, active_tenant.as_ref())?;
+        let metadata = E::metadata();
+        if metadata.primary_key.columns.len() > 1 {
+            for &name in metadata.primary_key.columns {
+                let column = metadata.column(name).ok_or_else(|| {
+                    OrmError::compile(format!("unmapped primary-key column `{name}`"))
+                })?;
+                if let Some(part) = values.iter().find(|part| part.column_name == name) {
+                    validate_key_value(&part.value, column)?;
+                } else if column.identity.is_none()
+                    && column.default_sql.is_none()
+                    && !column.is_computed()
+                    && !column.rowversion
+                {
+                    return Err(OrmError::compile(format!(
+                        "missing primary-key column `{name}`"
+                    )));
+                }
+            }
+        }
         Ok(InsertQuery::for_entity::<E, _>(&RawInsertable(values)))
     }
 
@@ -2113,7 +2208,7 @@ impl<E: Entity> DbSet<E> {
             )));
         }
 
-        if !tenant_value_matches_column_type(&active_tenant.value, tenant_column) {
+        if !value_matches_column_type(&active_tenant.value, tenant_column) {
             return Err(OrmError::compile(format!(
                 "active tenant value is not compatible with entity tenant column `{}`",
                 tenant_column.column_name
@@ -2174,9 +2269,9 @@ impl<E: Entity> DbSet<E> {
         Ok(query)
     }
 
-    fn update_query_sql_value_audited(
+    fn update_query_audited(
         &self,
-        key: SqlValue,
+        key: Predicate,
         changes: Vec<sql_orm_core::ColumnValue>,
         concurrency_token: Option<SqlValue>,
     ) -> Result<UpdateQuery, OrmError>
@@ -2193,7 +2288,7 @@ impl<E: Entity> DbSet<E> {
             .as_ref()
             .and_then(SharedConnection::audit_request_values);
 
-        self.update_query_sql_value_with_audit_runtime(
+        self.update_query_with_audit_runtime(
             key,
             changes,
             concurrency_token,
@@ -2203,9 +2298,9 @@ impl<E: Entity> DbSet<E> {
         )
     }
 
-    fn update_query_sql_value_with_audit_runtime(
+    fn update_query_with_audit_runtime(
         &self,
-        key: SqlValue,
+        key: Predicate,
         changes: Vec<sql_orm_core::ColumnValue>,
         concurrency_token: Option<SqlValue>,
         active_tenant: Option<&ActiveTenant>,
@@ -2222,17 +2317,12 @@ impl<E: Entity> DbSet<E> {
             audit_request_values,
         )?;
 
-        self.update_query_sql_value_with_active_tenant(
-            key,
-            changes,
-            concurrency_token,
-            active_tenant,
-        )
+        self.update_query_with_active_tenant(key, changes, concurrency_token, active_tenant)
     }
 
-    fn update_query_sql_value_with_active_tenant(
+    fn update_query_with_active_tenant(
         &self,
-        key: SqlValue,
+        key: Predicate,
         changes: Vec<sql_orm_core::ColumnValue>,
         concurrency_token: Option<SqlValue>,
         active_tenant: Option<&ActiveTenant>,
@@ -2240,8 +2330,7 @@ impl<E: Entity> DbSet<E> {
     where
         E: TenantScopedEntity,
     {
-        let mut query = UpdateQuery::for_entity::<E, _>(&RawChangeset(changes))
-            .filter(self.primary_key_predicate_value(key)?);
+        let mut query = UpdateQuery::for_entity::<E, _>(&RawChangeset(changes)).filter(key);
 
         if let Some(predicate) = self.tenant_write_predicate(active_tenant)? {
             query = query.filter(predicate);
@@ -2280,24 +2369,23 @@ impl<E: Entity> DbSet<E> {
         E: TenantScopedEntity,
     {
         let active_tenant = self.active_tenant();
-        self.delete_query_sql_value_with_active_tenant(
-            key,
+        self.delete_query_with_active_tenant(
+            self.primary_key_predicate_value(key)?,
             concurrency_token,
             active_tenant.as_ref(),
         )
     }
 
-    fn delete_query_sql_value_with_active_tenant(
+    fn delete_query_with_active_tenant(
         &self,
-        key: SqlValue,
+        key: Predicate,
         concurrency_token: Option<SqlValue>,
         active_tenant: Option<&ActiveTenant>,
     ) -> Result<DeleteQuery, OrmError>
     where
         E: TenantScopedEntity,
     {
-        let mut query =
-            DeleteQuery::from_entity::<E>().filter(self.primary_key_predicate_value(key)?);
+        let mut query = DeleteQuery::from_entity::<E>().filter(key);
 
         if let Some(predicate) = self.tenant_write_predicate(active_tenant)? {
             query = query.filter(predicate);
@@ -2310,9 +2398,9 @@ impl<E: Entity> DbSet<E> {
         Ok(query)
     }
 
-    fn delete_compiled_query_sql_value(
+    fn delete_compiled_query(
         &self,
-        key: SqlValue,
+        key: Predicate,
         concurrency_token: Option<SqlValue>,
         soft_delete_provider: Option<&dyn SoftDeleteProvider>,
         request_values: Option<&SoftDeleteRequestValues>,
@@ -2321,7 +2409,7 @@ impl<E: Entity> DbSet<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
     {
         let active_tenant = self.active_tenant();
-        self.delete_compiled_query_sql_value_with_active_tenant(
+        self.delete_compiled_query_with_active_tenant(
             key,
             concurrency_token,
             soft_delete_provider,
@@ -2330,9 +2418,9 @@ impl<E: Entity> DbSet<E> {
         )
     }
 
-    fn delete_compiled_query_sql_value_with_active_tenant(
+    fn delete_compiled_query_with_active_tenant(
         &self,
-        key: SqlValue,
+        key: Predicate,
         concurrency_token: Option<SqlValue>,
         soft_delete_provider: Option<&dyn SoftDeleteProvider>,
         request_values: Option<&SoftDeleteRequestValues>,
@@ -2355,14 +2443,14 @@ impl<E: Entity> DbSet<E> {
                 ));
             }
 
-            SqlServerCompiler::compile_update(&self.update_query_sql_value_with_active_tenant(
+            SqlServerCompiler::compile_update(&self.update_query_with_active_tenant(
                 key,
                 changes,
                 concurrency_token,
                 active_tenant,
             )?)
         } else {
-            SqlServerCompiler::compile_delete(&self.delete_query_sql_value_with_active_tenant(
+            SqlServerCompiler::compile_delete(&self.delete_query_with_active_tenant(
                 key,
                 concurrency_token,
                 active_tenant,
@@ -2399,7 +2487,7 @@ impl<E: Entity> DbSet<E> {
             )));
         }
 
-        if !tenant_value_matches_column_type(&active_tenant.value, tenant_column) {
+        if !value_matches_column_type(&active_tenant.value, tenant_column) {
             return Err(OrmError::compile(format!(
                 "active tenant value is not compatible with entity tenant column `{}`",
                 tenant_column.column_name
@@ -2427,22 +2515,50 @@ impl<E: Entity> DbSet<E> {
         let metadata = E::metadata();
         let primary_key = metadata.primary_key_columns();
 
-        if primary_key.len() != 1 {
+        if metadata.primary_key.columns.len() != 1 || primary_key.len() != 1 {
             return Err(OrmError::compile(
                 "DbSet currently supports this operation only for entities with a single primary key column",
             ));
         }
 
-        let column = primary_key[0];
+        Ok(key_equality::<E>(primary_key[0], key))
+    }
 
-        Ok(Predicate::eq(
-            Expr::Column(ColumnRef::new(
-                TableRef::for_entity::<E>(),
-                column.rust_field,
-                column.column_name,
-            )),
-            Expr::Value(key),
-        ))
+    fn named_key_predicate(
+        &self,
+        key: impl IntoIterator<Item = ColumnValue>,
+    ) -> Result<Predicate, OrmError> {
+        let metadata = E::metadata();
+        let mut values = std::collections::BTreeMap::new();
+        for part in key {
+            if !metadata.primary_key.columns.contains(&part.column_name) {
+                return Err(OrmError::compile(format!(
+                    "unknown primary-key column `{}`",
+                    part.column_name
+                )));
+            }
+            if values.insert(part.column_name, part.value).is_some() {
+                return Err(OrmError::compile(format!(
+                    "duplicate primary-key column `{}`",
+                    part.column_name
+                )));
+            }
+        }
+        let mut predicates = Vec::new();
+        for &name in metadata.primary_key.columns {
+            let column = metadata.column(name).ok_or_else(|| {
+                OrmError::compile(format!("unmapped primary-key column `{name}`"))
+            })?;
+            let value = values
+                .remove(name)
+                .ok_or_else(|| OrmError::compile(format!("missing primary-key column `{name}`")))?;
+            validate_key_value(&value, column)?;
+            predicates.push(key_equality::<E>(column, value));
+        }
+        if predicates.is_empty() {
+            return Err(OrmError::compile("entity has no primary key"));
+        }
+        Ok(Predicate::and(predicates))
     }
 
     fn ensure_tracking_primary_key_scope(&self) -> Result<(), OrmError> {
@@ -4390,6 +4506,22 @@ mod tests {
     }
 
     #[test]
+    fn named_key_binds_in_primary_key_metadata_order() {
+        let set = DbSet::<CompositeKeyEntity>::disconnected();
+        let filter = set
+            .named_key_predicate([
+                ColumnValue::new("id", SqlValue::I64(23)),
+                ColumnValue::new("tenant_id", SqlValue::I64(7)),
+            ])
+            .unwrap();
+        let delete = DeleteQuery::from_entity::<CompositeKeyEntity>().filter(filter);
+        let statement = super::SqlServerCompiler::compile_delete(&delete).unwrap();
+        assert_eq!(statement.params, [SqlValue::I64(7), SqlValue::I64(23)]);
+        assert!(statement.sql.contains("[tenant_id] = @P1"));
+        assert!(statement.sql.contains("[id] = @P2"));
+    }
+
+    #[test]
     fn dbset_find_rejects_composite_primary_keys() {
         let dbset = DbSet::<CompositeKeyEntity>::disconnected();
 
@@ -5875,8 +6007,8 @@ mod tests {
         .unwrap();
         let update = super::SqlServerCompiler::compile_update(
             &dbset
-                .update_query_sql_value_with_active_tenant(
-                    SqlValue::I64(7),
+                .update_query_with_active_tenant(
+                    dbset.primary_key_predicate(7_i64).unwrap(),
                     vec![ColumnValue::new(
                         "name",
                         SqlValue::String("tenant row updated".to_string()),
@@ -5889,8 +6021,8 @@ mod tests {
         .unwrap();
         let delete = super::SqlServerCompiler::compile_delete(
             &dbset
-                .delete_query_sql_value_with_active_tenant(
-                    SqlValue::I64(7),
+                .delete_query_with_active_tenant(
+                    dbset.primary_key_predicate(7_i64).unwrap(),
                     None,
                     Some(&active_tenant),
                 )
@@ -5898,8 +6030,8 @@ mod tests {
         )
         .unwrap();
         let soft_delete = dbset
-            .delete_compiled_query_sql_value_with_active_tenant(
-                SqlValue::I64(7),
+            .delete_compiled_query_with_active_tenant(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 Some(SqlValue::Bytes(vec![9, 8, 7])),
                 Some(&provider),
                 None,
@@ -6030,8 +6162,8 @@ mod tests {
         };
 
         let query = dbset
-            .update_query_sql_value_with_active_tenant(
-                SqlValue::I64(7),
+            .update_query_with_active_tenant(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 changes,
                 Some(SqlValue::Bytes(vec![1, 2, 3, 4])),
                 Some(&active_tenant),
@@ -6063,8 +6195,8 @@ mod tests {
         )]);
 
         let query = dbset
-            .update_query_sql_value_with_audit_runtime(
-                SqlValue::I64(7),
+            .update_query_with_audit_runtime(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 vec![ColumnValue::new(
                     "name",
                     SqlValue::String("tracked audited row".to_string()),
@@ -6100,8 +6232,8 @@ mod tests {
         };
 
         let query = dbset
-            .update_query_sql_value_with_active_tenant(
-                SqlValue::I64(7),
+            .update_query_with_active_tenant(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 vec![ColumnValue::new(
                     "name",
                     SqlValue::String("tracked tenant row".to_string()),
@@ -6133,8 +6265,8 @@ mod tests {
         let provider = TestAuditProvider;
 
         let query = dbset
-            .update_query_sql_value_with_audit_runtime(
-                SqlValue::I64(7),
+            .update_query_with_audit_runtime(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 vec![ColumnValue::new(
                     "name",
                     SqlValue::String("audited row".to_string()),
@@ -6188,7 +6320,7 @@ mod tests {
         )]);
 
         let query = dbset
-            .insert_query_values_with_runtime_for_test(
+            .insert_query_values_with_runtime(
                 vec![ColumnValue::new(
                     "name",
                     SqlValue::String("tracked audited insert".to_string()),
@@ -6239,7 +6371,7 @@ mod tests {
         )]);
 
         let query = dbset
-            .insert_query_values_with_runtime_for_test(
+            .insert_query_values_with_runtime(
                 vec![ColumnValue::new(
                     "name",
                     SqlValue::String("audited insert".to_string()),
@@ -6268,8 +6400,8 @@ mod tests {
         let dbset = DbSet::<TenantWriteEntity>::disconnected();
 
         let error = dbset
-            .update_query_sql_value_with_active_tenant(
-                SqlValue::I64(7),
+            .update_query_with_active_tenant(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 vec![ColumnValue::new(
                     "name",
                     SqlValue::String("blocked".to_string()),
@@ -6299,8 +6431,8 @@ mod tests {
         };
 
         let compiled = dbset
-            .delete_compiled_query_sql_value_with_active_tenant(
-                SqlValue::I64(7),
+            .delete_compiled_query_with_active_tenant(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 Some(SqlValue::Bytes(vec![9, 8, 7])),
                 None,
                 Some(&request_values),
@@ -6403,7 +6535,11 @@ mod tests {
         };
 
         let query = dbset
-            .delete_query_sql_value_with_active_tenant(SqlValue::I64(7), None, Some(&active_tenant))
+            .delete_query_with_active_tenant(
+                dbset.primary_key_predicate(7_i64).unwrap(),
+                None,
+                Some(&active_tenant),
+            )
             .unwrap();
         let compiled = super::SqlServerCompiler::compile_delete(&query).unwrap();
 
@@ -6419,7 +6555,12 @@ mod tests {
         let dbset = DbSet::<TestEntity>::disconnected();
 
         let compiled = dbset
-            .delete_compiled_query_sql_value(SqlValue::I64(7), None, None, None)
+            .delete_compiled_query(
+                dbset.primary_key_predicate(7_i64).unwrap(),
+                None,
+                None,
+                None,
+            )
             .unwrap();
 
         assert_eq!(
@@ -6435,7 +6576,12 @@ mod tests {
 
         let provider = TestSoftDeleteProvider;
         let compiled = dbset
-            .delete_compiled_query_sql_value(SqlValue::I64(7), None, Some(&provider), None)
+            .delete_compiled_query(
+                dbset.primary_key_predicate(7_i64).unwrap(),
+                None,
+                Some(&provider),
+                None,
+            )
             .unwrap();
 
         assert_eq!(
@@ -6457,8 +6603,8 @@ mod tests {
 
         let provider = TestSoftDeleteProvider;
         let compiled = dbset
-            .delete_compiled_query_sql_value(
-                SqlValue::I64(7),
+            .delete_compiled_query(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 Some(SqlValue::Bytes(vec![9, 8, 7])),
                 Some(&provider),
                 None,
@@ -6489,8 +6635,8 @@ mod tests {
         };
 
         let compiled = dbset
-            .delete_compiled_query_sql_value_with_active_tenant(
-                SqlValue::I64(7),
+            .delete_compiled_query_with_active_tenant(
+                dbset.primary_key_predicate(7_i64).unwrap(),
                 Some(SqlValue::Bytes(vec![9, 8, 7])),
                 Some(&provider),
                 None,
@@ -6518,7 +6664,12 @@ mod tests {
         let dbset = DbSet::<SoftDeleteEntityUnderTest>::disconnected();
 
         let error = dbset
-            .delete_compiled_query_sql_value(SqlValue::I64(7), None, None, None)
+            .delete_compiled_query(
+                dbset.primary_key_predicate(7_i64).unwrap(),
+                None,
+                None,
+                None,
+            )
             .unwrap_err();
 
         assert_eq!(
@@ -6575,8 +6726,14 @@ mod tests {
         );
 
         let provider = TestSoftDeleteProvider;
-        let compiled = DbSet::<SoftDeleteEntityUnderTest>::disconnected()
-            .delete_compiled_query_sql_value(SqlValue::I64(7), None, Some(&provider), None)
+        let dbset = DbSet::<SoftDeleteEntityUnderTest>::disconnected();
+        let compiled = dbset
+            .delete_compiled_query(
+                dbset.primary_key_predicate(7_i64).unwrap(),
+                None,
+                Some(&provider),
+                None,
+            )
             .expect("soft delete should compile as logical update");
 
         assert!(

@@ -614,7 +614,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | Backend support | SQL Server only |
 | `Tracked<T>` | Stable for explicit single-primary-key tracking |
 | `save_changes()` | Stable for explicit single-primary-key tracking |
-| Composite primary keys | Metadata exists, public persistence support is limited |
+| Composite primary keys | DbSet supports named keys for CRUD. Active Record and tracking require a simple key. [Examples](docs/api.md#composite-keys-in-dbset-crud) |
 | Tracking ownership | Pending `Added`, `Modified`, and `Deleted` work is registry-owned after wrapper drop/consume; detached loaded identities can reattach to registry snapshots; one live tracked handle per persisted identity is allowed per context |
 | Relationship graph persistence | In rc.2, persist dependents explicitly. The development branch adds tracked dependent inserts, FK moves and optional removal via `SET NULL` for simple foreign keys. See [when writes occur](docs/api.md#when-writes-occur). |
 | Many-to-many navigation | Use an explicit join entity |

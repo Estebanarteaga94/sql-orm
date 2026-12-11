@@ -169,6 +169,8 @@ El [script de integración](../.github/scripts/test-sqlserver.sh) ejecuta el cas
 - Entregable: Partir del [diseño de claves compuestas](tracking-unit-of-work.md#composite-primary-key-design). Representar explícitamente la clave ordenada y completar find/insert/update/delete con todos sus componentes y políticas.
 - Aceptación: Dos filas con el primer componente igual se leen y modifican por separado. Probar clave incompleta, tipos erróneos, aislamiento por tenant, concurrencia y compatibilidad con clave simple.
 
+Implementado en `DbSet` con componentes por nombre y parámetros ordenados por metadatos. La prueba en SQL Server cubre inserción, actualización con rowversion, borrado, claves inválidas y aislamiento por tenant. [API](api.md#composite-keys-in-dbset-crud) · [Prueba de integración](../crates/sql-orm/tests/composite_crud.rs)
+
 ### PK-002
 
 **P3 · Integrar claves compuestas con Active Record y tracking.**

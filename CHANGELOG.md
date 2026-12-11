@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- DbSet CRUD supports composite primary keys. Use `find_by_key`, `update_by_key` and `delete_by_key` with named components in any order. [Examples](docs/api.md#composite-keys-in-dbset-crud)
+
 - **Breaking change.** Navigation APIs now take typed relationship descriptors.
   Migrate string-based includes to `query.include(User::Posts)`. The generated
   constant and `User::fields().posts` select the same navigation. Replace

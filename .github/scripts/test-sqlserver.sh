@@ -29,6 +29,7 @@ run_case() {
 }
 
 run_case sql-orm stage5_public_crud public_dbset_crud_api_roundtrips_against_real_sql_server
+run_case sql-orm composite_crud pk001_named_keys_roundtrip
 run_case sql-orm stage5_public_crud public_dbcontext_transaction_commits_on_ok
 run_case sql-orm stage5_public_crud public_dbcontext_transaction_rolls_back_on_err
 run_case sql-orm stage5_public_crud public_dbcontext_pool_transaction_commits_and_rolls_back --features pool-bb8

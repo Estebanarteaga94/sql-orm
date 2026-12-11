@@ -1132,7 +1132,7 @@ fn tenant_predicate_for<E: TenantScopedEntity>(
         )));
     }
 
-    if !tenant_value_matches_column_type(&active_tenant.value, tenant_column) {
+    if !value_matches_column_type(&active_tenant.value, tenant_column) {
         return Err(OrmError::compile(format!(
             "active tenant value is not compatible with entity tenant column `{}`",
             tenant_column.column_name
@@ -1366,7 +1366,7 @@ fn metadata_column_expr(
     )))
 }
 
-pub(crate) fn tenant_value_matches_column_type(value: &SqlValue, column: &ColumnMetadata) -> bool {
+pub(crate) fn value_matches_column_type(value: &SqlValue, column: &ColumnMetadata) -> bool {
     if value.is_null() {
         return false;
     }
@@ -1460,8 +1460,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        DbSetQuery, identity_mapped_navigation_value, tenant_value_matches_column_type,
-        validate_aggregate_projection_aliases,
+        DbSetQuery, identity_mapped_navigation_value, validate_aggregate_projection_aliases,
+        value_matches_column_type,
     };
     use crate::RelationLoadExt;
     use crate::context::{ActiveTenant, DbSet};
@@ -2516,7 +2516,7 @@ mod tests {
 
     #[test]
     fn tenant_value_type_matching_rejects_null_even_for_nullable_columns() {
-        assert!(!tenant_value_matches_column_type(
+        assert!(!value_matches_column_type(
             &SqlValue::Null,
             &TENANT_POLICY_COLUMNS[0],
         ));

@@ -204,6 +204,28 @@ The current inventory of deferred and blocked public surfaces is tracked in
 [Stability audit](stability-audit.md). The criteria used to stabilize tracking are tracked in
 [Tracking stability criteria](tracking-stability.md).
 
+### Composite keys in DbSet CRUD
+
+Mark each key field with `#[orm(primary_key)]`. Use the generated column
+symbols to pass named components in any order. The ORM binds them in the order
+declared by primary-key metadata.
+
+```rust
+let key = || [
+    ColumnValue::new(Line::order_id.column_name(), SqlValue::I64(42)),
+    ColumnValue::new(Line::line_no.column_name(), SqlValue::I32(2)),
+];
+let line = db.lines.find_by_key(key()).await?;
+let updated = db.lines.update_by_key(key(), edit).await?;
+let deleted = db.lines.delete_by_key(key()).await?;
+```
+
+Use `insert(new_line)` with all application-assigned key components. The
+returned entity includes database-generated values. Named lookups reject
+missing, duplicate, unknown, null and type-incompatible components before
+execution. Updates accept the same rowversion changeset as scalar-key updates.
+Active Record and tracking support for composite keys is planned in PK-002.
+
 ## When writes occur
 
 | Application operation | SQL and tracking effect |
@@ -476,7 +498,7 @@ These are useful for tests, tooling, snapshots, and advanced diagnostics. Normal
   and `COUNT(DISTINCT expression)`.
 - Query construction still has type, null, pagination, projection and alias
   validation gaps documented in [the query guide](query-builder.md).
-- Composite primary-key persistence is not complete across public CRUD and Active Record.
+- Active Record and change tracking currently require a simple primary key.
 - `database downgrade` does not infer reverse SQL from snapshots and does not
   read `migration.rs`; migrations without executable `down.sql` are treated as
   non-reversible.

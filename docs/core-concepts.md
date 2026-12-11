@@ -121,7 +121,7 @@ The derived context provides connection helpers such as `connect(...)`, `connect
 - `add_tracked(entity)`
 - `remove_tracked(&mut tracked)`
 
-The public CRUD and tracking routes are currently centered on simple primary keys. Composite primary key metadata exists, but complete public persistence workflows for composite keys are not implemented.
+DbSet supports simple and composite primary keys for CRUD. For composite keys, supply each component by column name. Active Record and tracking currently require a simple key. [Composite key examples](api.md#composite-keys-in-dbset-crud)
 
 The tracking unit of work stores pending `Added`, `Modified` and `Deleted`
 work in the context registry after a `Tracked<T>` wrapper is dropped or
