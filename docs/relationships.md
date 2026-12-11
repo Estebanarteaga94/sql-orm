@@ -1,39 +1,109 @@
-# Relationships and Joins
+# Relationships and joins
 
-The [graph persistence design](relaciones-y-escritura-de-grafos.md) describes typed navigation, proposed Rust-native relationship fields, and creating or editing orders with their lines.
+A foreign key describes which rows are related. A navigation field gives Rust a place to put the related values when you request them. On `main` you can declare a foreign key with zero, one or two navigations. The same distinction applies to derived entities and to domain models mapped from infrastructure.
 
+## Declaring a foreign key
 
-In `sql-orm`, a relationship declared with `foreign_key` produces relational metadata, migration snapshots, diffs, and SQL Server DDL. Queries remain explicit: declaring a foreign key does not make joins implicit, and navigation loading must be requested through the public query APIs.
-
-See also [Core concepts](core-concepts.md) and
-[Navigation properties](navigation.md).
-
-## Declaring a Foreign Key
-
-A one-to-many relationship is declared on the dependent entity field that stores the local column.
+Suppose employees may belong to a department. Start with the columns needed by the database:
 
 ```rust
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "users", schema = "todo")]
-pub struct User {
+use sql_orm::prelude::*;
+
+#[derive(Entity, Clone)]
+struct Department {
     #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
+    id: i64,
+    active: bool,
 }
 
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "todo_lists", schema = "todo")]
-pub struct TodoList {
+#[derive(Entity, Clone)]
+struct Employee {
     #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
-
-    #[orm(foreign_key(entity = User, column = id))]
-    pub owner_id: i64,
+    id: i64,
+    #[orm(foreign_key(entity = Department, column = id))]
+    department_id: Option<i64>,
 }
 ```
 
-The structured form is preferred because it points to a Rust entity type and a generated target column symbol. The macro validates at compile time that the referenced column exists.
+The dependent (`Employee`) stores the FK. `Option<i64>` allows SQL `NULL`. Use `i64` for a required department. Even without navigation fields, the structured FK supplies a typed link for queries:
+
+```rust
+let employees = db.employees.query()
+    .where_has(Employee::Department, Department::active.eq(true))?
+    .all().await?;
+```
+
+This returns employees whose department is visible and active. Use `where_missing` with the same predicate to find employees with no such match, including those with a null FK. Use `inner_join_relation` or `left_join_relation` to select columns from both tables into a DTO. Repeated FKs such as `home_id` and `backup_id` have separate selectors. For a map declared in infrastructure, the FK link belongs to the map, for example `EmployeeMap::Department`. [Derived and external FK query tests](../crates/sql-orm/tests/foreign_key_queries.rs)
+
+## Choose the directions to load
+
+Extend the preceding model with the fields for the reads your application needs. To load in **both** directions, add this field to `Employee`:
+
+```rust
+#[orm(belongs_to(foreign_key = department_id))]
+department: Option<Department>,
+```
+
+And this field to `Department`:
+
+```rust
+#[orm(has_many(foreign_key = department_id))]
+employees: Vec<Employee>,
+```
+
+| Fields present in the model | Available includes |
+| --- | --- |
+| Only the scalar FK | Query through the FK. Neither model has a field to populate with an include. |
+| Only `Employee.department` | `db.employees.query().include(Employee::Department)` |
+| Only `Department.employees` | `db.departments.query().include(Department::Employees)` |
+| Both | Either include, or a nested path using both selectors |
+
+The navigation `Option<Department>` can be empty even for a required FK, for example when the navigation was omitted or its target was hidden by a policy. Column nullability comes from `department_id`. A plain `Vec` starts empty. If the application needs to distinguish an unloaded collection from a loaded empty collection, the lazy state wrappers expose that distinction. Reading a field performs no database I/O. [Navigation fields and wrappers](navigation.md)
+
+## Configure the same relationship in infrastructure
+
+An external map puts the relationship declaration on the dependent. With both fields present in the domain and both maps registered, the relevant lines of `EmployeeMap::configure` are:
+
+```rust
+b.property::<Option<i64>>(Employee::department_id);
+b.belongs_to::<DepartmentMap>()
+    .foreign_key(Employee::department_id)
+    .navigation(Employee::Department)
+    .inverse_many(Department::Employees);
+```
+
+Keep only the navigation modifiers that have corresponding domain fields. The four combinations in the table produce the same FK and migration snapshot. Import the generated selector traits from the mapping module when querying. The runnable directory example uses only the inverse collection and a domain factory to initialize it. [Complete map](../examples/external-mapping/src/lib.rs) · [Snapshot equivalence tests](../crates/sql-orm/tests/external_relationships.rs)
+
+**One-to-one.** Enforce uniqueness on the dependent FK. For a derived model, mark the FK column `#[orm(unique)]` and use `has_one` for a principal-side reference if you need it. For an external map, chain `.unique()` on the relationship and optionally `.inverse_one(...)`. Use `Option<Box<T>>` when two singular fields would otherwise make the Rust types recursively sized. [One-to-one configuration](../crates/sql-orm/tests/external_relationships.rs)
+
+**Many-to-many.** Model the link table as an entity with two foreign keys, such as `UserRole { user_id, role_id }`. Query through that entity and insert or delete its row to change membership. [Composite-key CRUD](api.md#composite-keys-in-dbset-crud)
+
+## Read a graph or project a report
+
+With both navigations declared, this query loads departments, their employees, and the department of each employee on the selected page:
+
+```rust
+let departments = db.departments.query()
+    .include(Department::Employees.then(Employee::Department))
+    .order_by(Department::id.asc())
+    .paginate(PageRequest::new(1, 20))
+    .all().await?;
+```
+
+Each `then` starts at the preceding destination. Chain another `include` on the query for an independent root path. The default loader batches keys. Paging counts departments and loads the visible employees for those roots. To request joined loading for an edge, use `.include(Employee::Department.joined())`. To load a collection on an existing department, use `db.departments.load_collection(&mut department, Department::Employees).await?`. [Nested graph tests](../crates/sql-orm/tests/stage20/nested_paths.rs) · [Loading strategies](query-builder.md#split-collection-loading)
+
+Choose `where_has` to qualify roots by the existence of a child. Choose `filter_included` to restrict the children placed in a loaded collection. For a flat report, choose a join and `select_as::<Dto>(...)`. Inferred relationship joins and navigation loads apply the destination's configured tenant and soft-delete rules. With a manual join, supply the destination predicates explicitly. [Policies by query path](entity-policies.md#read-policies-by-query-path)
+
+## Save related rows
+
+| Intent | Operation on main |
+| --- | --- |
+| Create a new order and its lines immediately | For a derived `Insertable` input, mark its child inputs with `#[orm(relation = Order::Lines)]` and call `db.orders.insert(input).await?`. |
+| Stage the aggregate | Pass the populated model to `add_tracked`, then call `db.save_changes().await?`. The context propagates the generated parent key to the new dependents. This path also supports writable external maps. |
+| Edit an existing line through its order | Load `Order::Lines` with `first_tracked().await?`, edit the loaded child and call `save_changes()`. A filtered include tracks the children actually loaded. |
+| Remove a relationship or delete a child | A nullable FK permits unlinking. A required FK needs a valid parent or an explicit delete. To delete a persisted line, mark it with `remove_tracked` and save. Removing an item from a vector alone does not request a SQL `DELETE`. |
+
+Ordinary `first` and `all` are read terminals. Graph writes require simple keys. `MappedDbSet::insert` writes the mapped root's scalar values. The tracked aggregate path handles its children. [Executable order example](../crates/sql-orm/examples/order_graph.rs) · [External graph writes and rollback](mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
 
 ## Legacy String Syntax
 
@@ -86,424 +156,3 @@ ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY ... REFERENCES ...
 and preserves `ON DELETE` when applicable.
 
 The public derive syntax declares foreign keys from individual fields. Snapshots, diffs, and DDL already have shapes for composite foreign keys, but automatically deriving them from public attributes is outside this phase.
-
-## Explicit Joins
-
-Foreign keys describe the model. Joins decide how a specific query uses related tables.
-
-```rust
-let rows = db
-    .todo_lists
-    .query()
-    .inner_join::<User>(TodoList::owner_id.eq(User::id))
-    .filter(User::id.eq(7_i64))
-    .all()
-    .await?;
-```
-
-Use `left_join::<T>(...)` when the relationship can be missing or when you need to preserve rows from the base entity.
-
-## Materialization
-
-The default public `DbSetQuery<T>` materializes entities from the base table (`T`). Joins are used to filter or order through related tables. Use `include(relation)` for a batched graph and `include(relation.joined())` for a joined single navigation.
-
-## Navigation Surface
-
-For the full navigation guide, including wrapper behavior, eager loading,
-explicit loading, many-to-many modeling, policies, tracking limits and runtime
-validation, see [Navigation properties](navigation.md).
-
-Navigation properties are available in the current workspace cut. The implemented surface supports syntax, metadata, table aliases, explicit join inference from navigation metadata, eager loading for one `belongs_to` / `has_one` navigation, join-based `has_many` eager loading, explicit `has_many` collection loading from materialized roots, and opt-in lazy state wrappers that never perform I/O by themselves. Fields can declare navigation attributes, the derive excludes those fields from column metadata, and `EntityMetadata.navigations` exposes neutral relationship metadata.
-
-The relationship kinds are:
-
-- `belongs_to`: the dependent entity stores the foreign key and points to one principal entity.
-- `has_one`: the principal entity points to at most one dependent entity.
-- `has_many`: the principal entity points to a collection of dependent entities.
-- `many_to_many`: initially modeled through an explicit join entity. Direct many-to-many navigation remains a later layer until update semantics are stable.
-
-The supported field shapes are marker wrappers, not persisted columns:
-
-```rust
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "todo_lists", schema = "todo")]
-pub struct TodoList {
-    #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
-
-    #[orm(foreign_key(entity = User, column = id))]
-    pub owner_id: i64,
-
-    #[orm(belongs_to(User, foreign_key = owner_id))]
-    pub owner: Navigation<User>,
-}
-
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "users", schema = "todo")]
-pub struct User {
-    #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
-
-    #[orm(has_many(TodoList, foreign_key = owner_id))]
-    pub lists: Collection<TodoList>,
-}
-```
-
-`Navigation<T>` and `Collection<T>` are public marker/value wrappers. The derive does not turn those fields into `ColumnMetadata`; it only uses them to generate navigation metadata. Materializing an entity without an explicit include/load initializes these wrappers empty.
-
-`LazyNavigation<T>` and `LazyCollection<T>` are opt-in lazy-state wrappers. They
-are accepted by the same `belongs_to`, `has_one` and `has_many` attributes, are
-also excluded from column metadata, and start unloaded when materialized from a
-row. They do not store a connection or context and do not query from ordinary
-field access.
-
-### Many-To-Many Through an Explicit Entity
-
-Direct `#[orm(many_to_many(...))]` navigation is intentionally rejected in this
-release line. Model many-to-many relationships with an explicit join entity so
-schema, inserts, deletes, audit, tenant and soft-delete behavior stay ordinary
-and visible.
-
-```rust
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "users", schema = "todo")]
-pub struct User {
-    #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
-
-    #[orm(has_many(UserRole, foreign_key = user_id))]
-    pub user_roles: Collection<UserRole>,
-}
-
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "roles", schema = "todo")]
-pub struct Role {
-    #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
-
-    #[orm(has_many(UserRole, foreign_key = role_id))]
-    pub user_roles: Collection<UserRole>,
-}
-
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "user_roles", schema = "todo")]
-pub struct UserRole {
-    #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
-
-    #[orm(foreign_key(entity = User, column = id))]
-    pub user_id: i64,
-
-    #[orm(foreign_key(entity = Role, column = id))]
-    pub role_id: i64,
-
-    #[orm(belongs_to(User, foreign_key = user_id))]
-    pub user: Navigation<User>,
-
-    #[orm(belongs_to(Role, foreign_key = role_id))]
-    pub role: Navigation<Role>,
-}
-```
-
-Query through the join entity using explicit joins, navigation joins or
-`include(...)` on the supported `belongs_to` and
-`has_many` edges. Persisting direct many-to-many relationship changes is also
-explicit: insert or delete `UserRole` rows directly. Mutating
-`User.roles`-style direct collections is not supported because `save_changes()`
-does not define stable relationship-update semantics for added/removed links,
-duplicate links, composite keys, tenant boundaries or soft-deleted join rows.
-
-### Explicit Navigation Joins
-
-`DbSetQuery` can build a SQL join predicate from a declared navigation:
-
-```rust
-let lists = db
-    .users
-    .query()
-    .try_left_join_navigation(User::fields().lists.aliased("lists"))?
-    .filter(TodoList::id.aliased("lists").gt(0_i64))
-    .all()
-    .await?;
-```
-
-The helper validates that the navigation exists on the root entity and that its
-target table matches the joined entity type. It uses `local_columns` and
-`target_columns` from `NavigationMetadata` to construct the `ON` predicate.
-This is not eager loading: the query still materializes the root entity or an
-explicit projection only.
-
-### `include(relation.joined())` for a joined single navigation
-
-The current eager-loading API is explicit and supports `belongs_to` / `has_one`:
-
-```rust
-let lists = db
-    .todo_lists
-    .query()
-    .include(TodoList::fields().owner.joined())
-    .all()
-    .await?;
-```
-
-The implementation uses a left join, projects root columns with their normal
-aliases, projects included columns with an internal prefix, materializes the
-related row through `FromRow`, and attaches it to the root `Navigation<T>`.
-When the joined side is absent, the navigation stays empty.
-
-If the included entity declares `tenant` or `soft_delete`, those filters are
-applied inside the include join predicate. This preserves `LEFT JOIN`
-semantics: a related row hidden by tenant or soft-delete policy leaves the
-navigation empty instead of dropping the root entity. Tenant-scoped included
-entities fail closed when the context has no compatible active tenant.
-
-`include(TodoList::fields().owner.aliased("owner_alias").joined())` is available when the query needs a
-specific SQL table alias.
-
-The include query can still be refined before execution with root or aliased
-related predicates:
-
-```rust
-let lists = db
-    .todo_lists
-    .query()
-    .include(TodoList::fields().owner.joined())
-    .filter(User::id.aliased("owner").gt(0_i64))
-    .order_by(User::id.aliased("owner").desc())
-    .take(20)
-    .all()
-    .await?;
-```
-
-Projection DTOs remain separate from includes; `include` materializes root
-entities and attaches a `Navigation<T>`.
-
-### `include(...)` for Collection Navigations
-
-`has_many` collection eager loading is exposed separately:
-
-```rust
-let users = db
-    .users
-    .query()
-    .include(User::fields().lists.joined().max_joined_rows(2_000))
-    .all()
-    .await?;
-
-let lists = users[0].lists.as_slice();
-```
-
-The explicitly joined unwindowed loader uses a left join and groups joined rows by the root
-entity primary key before assigning `Collection<T>`. This avoids returning
-duplicate root entities to the caller. For a page or `first()`, the ORM selects ordered roots first
-and then fetches their visible children in batches.
-
-The default join strategy has a safety limit of 10,000 joined rows before
-grouping. `max_joined_rows(...)` adjusts that limit for a query, and
-`unbounded_join()` is available only as an explicit opt-out. For larger collections,
-`include(relation).all()` fetches roots first and related rows in key batches.
-Each root keeps its position and receives an empty collection if no child matches.
-See [split collection loading](query-builder.md#split-collection-loading) for
-parameter limits, transaction visibility, and child filters.
-
-### Explicit Loading
-
-The current explicit loading cut supports `has_many` collections from a
-materialized root entity:
-
-```rust
-let mut user = db.users.find(7_i64).await?.expect("user");
-
-db.users
-    .load_collection(&mut user, User::fields().lists)
-    .await?;
-
-let lists = user.lists.as_slice();
-```
-
-For tracked entities, use the tracked variant:
-
-```rust
-let mut user = db.users.find_tracked(7_i64).await?.expect("user");
-
-db.users
-    .load_collection_tracked(&mut user, User::fields().lists)
-    .await?;
-```
-
-The tracked variant attaches the collection without marking the entity as
-`Modified`. This first cut supports single-column root primary keys where the
-`has_many` local column is that primary key. It is an explicit async call; no
-field access performs I/O.
-
-### Change Tracking Boundary
-
-Choose the terminal according to what happens after the read. On main, `include(Order::Lines).first_tracked()` records the loaded path so `save_changes()` can persist edits to its children. This also works for writable external maps in the context. [Order example](../crates/sql-orm/examples/order_graph.rs) · [External graph tracking](mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
-
-For ordinary reads and explicit wrapper loads:
-
-- `include(...)` materializes ordinary entity values;
-  they do not automatically register the root or included entities in the
-  tracking registry.
-- `load_collection_tracked(...)` attaches a collection to the current tracked
-  root without changing its state from `Unchanged` to `Modified`. If a related
-  row is already tracked in the same context, the collection receives the
-  registry-owned current snapshot for that identity.
-- `include(...)` and ordinary `load_collection(...)` also
-  reuse registry-owned snapshots for related rows that are already tracked in
-  the same context.
-- Related entities loaded into `Navigation<T>`, `Collection<T>`,
-  `LazyNavigation<T>` or `LazyCollection<T>` are not automatically tracked.
-- Mutating a navigation field through tracked relationship helpers is persisted
-  by `save_changes()` only for the validated simple-FK slice: dependent insert,
-  FK move and optional removal as `SET NULL`. Required removals without
-  explicit dependent delete fail before SQL. Direct many-to-many updates remain
-  out of scope.
-
-This is identity-map reuse plus a narrow graph-persistence slice, not broad
-graph tracking. Navigation loading still does not register loaded graphs
-automatically. Wrapper mutations are translated only for simple FK/PK
-relationship commands; many-to-many link updates still go through explicit join
-entities.
-
-### Identity Map Design
-
-The navigation/tracking integration is built around one identity map owned by
-the context. The key is deterministic:
-
-```text
-(entity Rust type, schema, table, primary-key column values)
-```
-
-For tracked root queries and navigation loading, materialization can consult
-that identity map before returning or attaching a related entity:
-
-1. Build the entity from the row using `FromRow`.
-2. Compute its identity key from metadata and primary-key values.
-3. Reuse the existing tracked instance when the key is already present.
-4. Insert one tracked instance when the key is new.
-5. Attach navigation wrappers to those canonical instances.
-
-This path avoids stale related values when a matching tracked snapshot already
-exists in the same context. It preserves the current explicitness rules: raw
-SQL does not join the identity map automatically, newly materialized related
-rows are not registered automatically, and disconnected entities remain plain
-values unless the caller explicitly tracks them.
-
-Relationship persistence remains deliberately scoped. The current identity-map
-cut defines snapshot reuse for already tracked identities, and the graph
-planner handles simple FK/PK commands from tracked wrapper mutations. It still
-does not infer direct many-to-many changes or composite relationship
-persistence from wrapper mutations.
-
-### Opt-In Lazy Loading
-
-Lazy loading is not a default behavior. The first executable cut is limited to
-opt-in wrapper state and explicit loading integration. Normal entity field
-access never performs I/O.
-
-The shape is explicit at the entity type:
-
-```rust
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "todo_lists", schema = "todo")]
-pub struct TodoList {
-    #[orm(primary_key)]
-    pub id: i64,
-
-    #[orm(foreign_key(entity = User, column = id))]
-    pub owner_id: i64,
-
-    #[orm(belongs_to(User, foreign_key = owner_id))]
-    pub owner: LazyNavigation<User>,
-
-    #[orm(has_many(TodoItem, foreign_key = list_id))]
-    pub items: LazyCollection<TodoItem>,
-}
-```
-
-Lazy wrappers expose memory-only state APIs:
-
-```rust
-assert!(!list.owner.is_loaded());
-assert_eq!(list.owner.as_ref(), None);
-```
-
-The current executable contract is:
-
-- `LazyNavigation<T>` / `LazyCollection<T>` are separate wrappers from eager-loaded `Navigation<T>` / `Collection<T>`.
-- `include(...)` can populate lazy wrappers and mark them loaded.
-- `load_collection(...)` / `load_collection_tracked(...)` can populate `LazyCollection<T>` and mark it loaded.
-- A future single-navigation explicit loader may populate `LazyNavigation<T>` outside an include; it must receive an explicit context-bearing value, such as `&DbSet<E>` or a future entry API.
-- Lazy wrappers do not store an open SQL Server connection by themselves.
-- A loaded value is cached inside the wrapper for that entity instance until the caller clears or refreshes it through an explicit method.
-- The wrapper exposes state inspection, for example `is_loaded()`, so code can avoid accidental repeated loads.
-- Missing single navigations produce an empty loaded state, matching `Navigation<T>`.
-
-This keeps the I/O boundary visible in Rust syntax: `await` appears where the query happens, and ordinary field reads remain memory-only.
-
-#### Why Implicit Loading Is Not The First Executable Cut
-
-Rust async and ownership make transparent lazy loading a poor default for this ORM:
-
-- `async` work cannot run inside a normal `Deref` or field accessor, so implicit loading would require blocking, hidden runtimes, or surprising APIs.
-- Storing context or connection handles inside every entity would blur the current architecture where execution stays in `sql-orm-tiberius` and public entity values remain plain data.
-- Entity clones would need clear rules for whether they share lazy state, cached values, and connection capability.
-- Long-lived entities holding context references would introduce lifetime constraints that are hard to compose with web handlers, transactions and pools.
-- Hidden per-row loads create N+1 query regressions that are hard to see in review and telemetry.
-
-For those reasons, the stable path remains explicit eager loading with
-`include(...)`, explicit collection loading with
-`load_collection(...)`, explicit joins for query shaping, and raw SQL for fully
-manual shapes.
-
-#### Required Guardrails Before Implementation
-
-A broader automatic lazy-loading implementation would need all of these
-guardrails before becoming available:
-
-- Opt-in field types only; existing `Navigation<T>` and `Collection<T>` must not become lazy by default.
-- No query from `Deref`, `as_ref`, `as_slice`, `Debug`, `Clone`, serialization or equality operations.
-- Explicit context parameter on every load call, so no entity silently owns a connection.
-- Compatibility with `tenant` and default `soft_delete` filters equal to explicit loading.
-- Clear behavior inside transactions: a load inside a transaction must use that transaction's context-bearing value, not a separate pooled connection.
-- Repeated-load semantics, cache invalidation and refresh behavior documented and tested.
-- Diagnostics or API friction for collection lazy loading, because `LazyCollection<T>` is the highest N+1 risk.
-- Tests proving that constructing, cloning, reading and formatting lazy wrappers do not execute SQL.
-
-### Policies and Projections
-
-Navigation loading must preserve existing safety behavior:
-
-- `tenant` filters apply to included tenant-scoped entities inside the include `JOIN ... ON` predicate and fail closed when the active tenant is missing or incompatible.
-- default `soft_delete` visibility applies to included soft-deleted entities inside the include `JOIN ... ON` predicate; a future API may add an explicit include-time visibility override.
-- Raw SQL remains explicit, does not infer navigation filters and does not attach `Navigation<T>` / `Collection<T>`.
-- `select(...)`, `all_as::<T>()`, `first_as::<T>()` and DTO projections remain separate from entity graph materialization; include builders intentionally do not expose projection methods.
-
-### Required Infrastructure
-
-Navigation support depends on earlier internal work:
-
-- navigation metadata in `sql-orm-core`;
-- macro validation for navigation fields that are not columns;
-- table aliases in `sql-orm-query`;
-- SQL Server alias compilation in `sql-orm-sqlserver`;
-- explicit navigation join inference in `DbSetQuery`;
-- materialization that can separate root columns from included-entity columns;
-- grouping by root primary key for `has_many` collection includes;
-- tests for repeated joins, self-joins, `tenant`, `soft_delete`, and row ordering.
-
-## Limits
-
-- Chain independent root relationships on the same include builder.
-- `include(relation.joined())` supports one `belongs_to` or `has_one` navigation.
-- A joined collection defaults to 10,000 rows. Windowed collection reads load the children of the selected roots in batches.
-- `load_collection(&mut entity, relation)` currently supports `has_many` collection loading for single-column root primary keys.
-- Lazy wrappers exist, but they do not query by themselves; there is no automatic single-navigation lazy loader yet.
-- No automatic projection of joined entity graphs.
-- Tenant and soft-delete automatic filters apply to the root entity and to explicitly included entities; filters on manually joined entities must be explicit.
