@@ -64,6 +64,8 @@ Verified locally. An external consumer ran the [transaction example](transaction
 
 **Rebuild the migration and CLI guide.** Depends on DOC-009 and DOC-010. Cover snapshots, migration generation, SQL review, execution, history, destructive changes and downgrade. Reproduce creation, update and rollback on a disposable database. Verify each command against the stated CLI version and resulting schema.
 
+Verified locally. The [migration walkthrough](migrations.md#recommended-flow) uses both snapshot inputs. On SQL Server Developer, repeating the update kept two history rows, rolling back the column left one, and rolling back the reviewed initial migration left zero. The guide records how to handle the generated attempt to drop the built-in schema.
+
 ### DOC-018
 
 **Publish a version and upgrade reference.** Depends on DOC-006, DOC-011 and DOC-013. Build a feature and compatibility matrix with links to tags, changelog, rustdoc and tests. Give before-and-after examples for replaced methods and list retained aliases and removals. Assign each difference to a release or Unreleased and identify replacements where available.

@@ -1,280 +1,124 @@
 # Migrations
 
-This guide describes the migration surface currently available in the repository.
+A migration captures the difference between two **local model snapshots**. The CLI writes editable SQL to Git. SQL Server enters the workflow when you apply that SQL and record the migration in the database history.
 
-See also [Core concepts](core-concepts.md).
+The migration commands below apply to `0.2.0-rc.2` and to the development CLI. The directory example uses the external mappings on `main`. Install the CLI from the same release or revision as the library. [Installation](use-without-downloading.md#cli) · [First project](quickstart.md)
 
-## Current Surface
+<a id="current-surface"></a>
 
-- `ModelSnapshot` can be generated from entity metadata.
-- Snapshots serialize to and from JSON.
-- Diffing supports schemas, tables, columns, indexes, foreign keys, and explicit renames.
-- `migration add` can consume a current snapshot from a file or from a consumer snapshot binary.
-- `up.sql` is generated from SQL Server migration operations.
-- `down.sql` is generated when all operations are reversible with the available payload.
-- Destructive changes are blocked by default unless explicitly allowed.
-- `database update` generates an idempotent script and can execute it with `--execute`.
-- `database downgrade --target <MigrationId|0>` generates an idempotent rollback script from local `down.sql` artifacts and can execute it with `--execute`.
+## Recommended flow
 
-## Recommended Flow
+1. Change the entity or external mapping and register it in the context.
+2. From the project directory that owns `migrations/`, run `migration add` with a snapshot exporter or a JSON file. The working directory determines where the CLI reads and writes migrations, even when the exporter lives elsewhere.
+3. Review the generated files, including the rollback, and commit them with the model change.
+4. Generate the update script, apply it to a disposable database, inspect its schema and rehearse the downgrade before deploying.
 
-1. Change Rust entities and metadata first.
-2. Export the current model snapshot. For a mixed or externally mapped context, see [Check the registered schema before generating a migration](configuracion.md#4-verify-the-map-before-migrating).
-3. Run `migration add`.
-4. Review `up.sql`, `down.sql`, and `model_snapshot.json`.
-5. Commit the model change and migration together.
-6. Run `database update` to generate or apply the script.
+## Snapshot binary
 
-## Snapshot Binary
-
-A consumer project can expose a binary that prints the current snapshot:
+A consumer binary can print the JSON for its registered context. Replace `Directory` with your context type.
 
 ```rust
-use sql_orm::prelude::*;
-
-fn main() {
-    print!(
+fn main() -> Result<(), sql_orm::core::OrmError> {
+    println!(
         "{}",
-        sql_orm::model_snapshot_json_from_source::<AppDbContext>()
-            .expect("snapshot should serialize")
+        sql_orm::model_snapshot_json_from_source::<directory_storage::Directory>()?
     );
+    Ok(())
 }
 ```
 
-Then create a migration:
+The exporter must write only snapshot JSON to standard output. A mixed context can export derived entities and external maps together. [Complete exporter](../examples/external-mapping/src/bin/model_snapshot.rs) · [Verify a registered map](configuracion.md#4-verify-the-map-before-migrating)
 
-```bash
-sql-orm-cli migration add CreateCustomers \
-  --manifest-path path/to/Cargo.toml \
-  --snapshot-bin model_snapshot
+<a id="recreating-the-todo-app-migration-flow"></a>
+
+## Migration artifact
+
+To reproduce this walkthrough, start in the ORM checkout with the development CLI on your path. Use an empty temporary directory to keep the example's migrations separate from your own.
+
+```sh
+manifest="$PWD/examples/external-mapping/Cargo.toml"
+cd "$(mktemp -d)"
+sql-orm-cli migration add CreateDirectory --manifest-path "$manifest" --snapshot-bin model_snapshot
+first=$(basename migrations/*)
 ```
 
-## Migration Artifact
+Open `migrations/$first/`. Review `up.sql` for the SQL that creates the mapped objects, `down.sql` for the SQL that removes them, and `model_snapshot.json` for the baseline used by the next diff. The directory model creates three tables in `dbo` and a foreign key from employees to departments. **Remove the generated `DROP SCHEMA [dbo];` from the initial `down.sql` before using it.** SQL Server owns this schema and rejects that statement. Keep the constraint and table drops.
 
-The current editable migration artifact is:
+For the next migration, an application would add a nullable nickname to its employee mapping and run the exporter again. To reproduce the same schema change from this checkout, use `jq` to prepare a second snapshot as a separate input file. This also exercises the file-based CLI workflow.
 
-- `up.sql`
-- `down.sql`
-- `model_snapshot.json`
-
-The master plan mentions `migration.rs`, but it is explicitly deferred until a Rust migration API can be designed without duplicating or contradicting the current snapshot/diff/DDL pipeline.
-
-## Destructive Changes
-
-`migration add` blocks destructive plans by default. The current detection includes:
-
-- dropping a table;
-- dropping a column;
-- reducing column length;
-- changing a column type;
-- changing nullable to non-nullable without a default.
-
-Use `--allow-destructive` only after reviewing the generated plan.
-
-## `down.sql`
-
-`down.sql` is generated only when the full plan can be reversed with the available payload.
-
-Examples of reversible operations include:
-
-- `CreateSchema`
-- `CreateTable`
-- `AddColumn`
-- `AlterColumn`
-- `RenameTable`
-- `RenameColumn`
-- `CreateIndex`
-- `AddForeignKey`
-
-Operations such as `DropTable`, `DropColumn`, `DropIndex`, and `DropForeignKey` remain manual because the current payload does not reconstruct the removed object.
-
-## Listing Migrations
-
-```bash
+```sh
+jq '(.schemas[].tables[] | select(.name == "employees").columns) |=
+    . + [(.[] | select(.name == "name") | .name = "nickname" | .nullable = true)]' \
+    "migrations/$first/model_snapshot.json" > current.json
+sql-orm-cli migration add AddNickname --model-snapshot current.json
 sql-orm-cli migration list
 ```
 
-The output lists each local migration directory and its artifacts.
+Expect two local migration IDs and paths. The second `up.sql` adds one nullable column. Its `down.sql` drops that column. Providing neither snapshot option to `migration add` creates an editable scaffold with a default snapshot. Use an explicit snapshot for model-driven diffs.
 
-## Database Update
+## Destructive changes
 
-By default, `database update` prints the accumulated SQL script:
+The CLI rejects a destructive diff before writing its migration directory. Examples include dropping a table or column, narrowing a length, changing a column type, or making a column required without a default. Check whether a rename needs explicit rename metadata and whether existing rows need a data migration. Once the change is intentional, rerun the same `migration add` command with `--allow-destructive`, then review the resulting SQL.
 
-```bash
-sql-orm-cli database update
+## `down.sql`
+
+The CLI writes reverse operations when it has enough information to reverse the entire plan. Removing a table, column, index or foreign key can leave a manual rollback scaffold. Replace its template with executable SQL before relying on downgrade. Recreating a dropped column cannot restore its previous values. Even an automatically generated rollback can discard data or refer to a pre-existing schema, as in the directory example.
+
+## Listing migrations
+
+`migration list` reads local directories in ID order. Use the database history below to see which of those migrations have run on a particular database.
+
+## Database update
+
+Set `DATABASE_URL` to the connection string for an empty SQL Server database. Generate the script first, then execute it from the same migration directory.
+
+```sh
+sql-orm-cli database update > update.sql
+sql-orm-cli database update --execute
+sql-orm-cli database update --execute
 ```
 
-You can archive or inspect the script before applying it:
+The second execution skips both previously applied migrations when their checksums match. Both update and downgrade accept an explicit `--connection-string` with `--execute`. Otherwise execution checks `DATABASE_URL`, then `SQL_ORM_TEST_CONNECTION_STRING`. Script generation works offline.
 
-```bash
-sql-orm-cli database update > database_update.sql
+## Migration history
+
+Run these queries in the target database after each step.
+
+```sql
+SELECT id, name, checksum FROM dbo.__sql_orm_migrations ORDER BY id;
+SELECT OBJECT_ID(N'dbo.employees', N'U') AS employees_object_id,
+       COL_LENGTH(N'dbo.employees', N'nickname') AS nickname_bytes;
 ```
 
-To execute directly:
+After the update, expect two history rows and two non-null values in the second query. Each migration's transaction stores its history row along with its schema changes. The checksum covers the bytes of `up.sql`, so even a formatting edit after deployment can trigger a mismatch. Make subsequent changes in a new migration.
 
-```bash
-sql-orm-cli database update --execute \
-  --connection-string "$DATABASE_URL"
+## Database downgrade
+
+The target is the **last migration to keep**. Use the full local ID captured above to remove only the nickname column.
+
+```sh
+sql-orm-cli database downgrade --target "$first" > rollback.sql
+sql-orm-cli database downgrade --target "$first" --execute
 ```
 
-Connection-string resolution order for `--execute`:
+The history query now returns one row. The employee table still exists and `nickname_bytes` is null. To undo the initial migration too, first verify that its reviewed rollback preserves `dbo`, then run:
 
-1. `--connection-string`
-2. `DATABASE_URL`
-3. `SQL_ORM_TEST_CONNECTION_STRING`
-
-## SQL Script Parsing
-
-`database update` and `database downgrade` read editable `up.sql` and
-`down.sql` files using a deliberately small SQL Server script parser before
-wrapping each executable unit in `EXEC(N'...')`.
-
-The accepted script rules are:
-
-- Semicolons split statements only outside string literals, bracketed
-  identifiers, double-quoted identifiers, line comments, and block comments.
-- `GO` is treated as a batch separator only when it appears alone on a line
-  after trimming whitespace; matching is case-insensitive.
-- Comment-only and whitespace-only statements or batches are ignored.
-- String literals may contain escaped single quotes (`''`), semicolons,
-  `--`, `/* */`, and text such as `GO` without splitting the statement.
-- Bracketed identifiers may contain semicolons or escaped closing brackets
-  (`]]`) without splitting the statement.
-
-This parser is intended for migration DDL and hand-reviewed rollback scripts.
-It is not a general sqlcmd replacement and does not implement sqlcmd commands
-or `GO <count>`.
-
-## Migration History
-
-The generated script uses a `__sql_orm_migrations` history table. It records migration identity and checksum. Editing an already-applied migration is treated as drift and should fail intentionally.
-
-## Database Downgrade
-
-`database downgrade` rolls back applied migrations using the artifacts that already exist today:
-
-- local migration directories under `migrations/`;
-- `down.sql` for rollback SQL;
-- `up.sql` checksums;
-- `model_snapshot.json` for local ordering and identity;
-- the existing `[dbo].[__sql_orm_migrations]` history table.
-
-The command is script-first, matching `database update`:
-
-```bash
-sql-orm-cli database downgrade --target <MigrationId>
+```sh
+sql-orm-cli database downgrade --target 0 --execute
 ```
 
-By default the command prints a SQL script:
+Expect zero history rows. The employee, department and office tables are gone. The history table remains.
 
-```bash
-sql-orm-cli database downgrade --target <MigrationId> > database_downgrade.sql
-```
+### Downgrade safety rules
 
-To execute directly:
+- The CLI requires an explicit known local ID or `0`. During script generation it reads every local migration newer than the target and requires a readable `up.sql` and an executable `down.sql` for each, even if that database has never applied it.
+- At execution, the script rejects history IDs missing locally. If a later migration is applied, the specified nonzero target must also appear in history. The script skips rollback blocks for unapplied migrations.
+- Applied migrations are processed newest first. Each block checks the stored checksum against local `up.sql`, executes `down.sql`, and deletes the history row in one transaction. A failed block preserves that migration and its row. Earlier successful blocks in the same invocation have already committed.
 
-```bash
-sql-orm-cli database downgrade --target <MigrationId> --execute \
-  --connection-string "$DATABASE_URL"
-```
+<a id="limits"></a>
 
-The target is the last migration that should remain applied after the downgrade. Rolling back everything requires the explicit sentinel target `0`; there is no implicit "previous migration" default.
+## SQL script parsing
 
-The script generation flow is:
+The CLI splits editable SQL at semicolons outside literals, quoted identifiers and comments. A line containing only `GO` (case-insensitive, surrounding whitespace allowed) separates batches. Comment-only units are ignored. Each executable unit is wrapped in its own `EXEC(N'…')`. Keep statements that require shared batch scope together and review the emitted script. The parser does not implement sqlcmd directives or `GO <count>`.
 
-1. Read local migrations in ascending order.
-2. Generate SQL guards that query `[dbo].[__sql_orm_migrations]`.
-3. Validate that the requested target is explicit and known, unless it is the empty-database sentinel.
-4. Select applied migrations after the target.
-5. Process those migrations in reverse order.
-6. For each migration, verify that the stored checksum matches the checksum of local `up.sql`.
-7. Execute the local `down.sql` inside a transaction.
-8. Delete the migration row from `[dbo].[__sql_orm_migrations]` only after `down.sql` succeeds.
-
-This implementation does not introduce `migration.rs`. Hand-authored rollback logic belongs in `down.sql` for this phase.
-
-Connection-string resolution order for `--execute` matches `database update`:
-
-1. `--connection-string`
-2. `DATABASE_URL`
-3. `SQL_ORM_TEST_CONNECTION_STRING`
-
-Safety requirements:
-
-- reject missing target;
-- reject unknown target;
-- reject an applied migration that does not exist locally;
-- reject missing or comment-only `down.sql`;
-- reject unresolved scaffold/template `down.sql` that still contains only manual rollback guidance;
-- reject checksum mismatch before running rollback SQL;
-- run each migration rollback in its own transaction;
-- fail clearly when rollback cannot be proven reversible from the local artifacts.
-
-### Downgrade Safety Rules
-
-`database downgrade` treats rollback as a potentially destructive operation and fails closed. These rules are implementation requirements, not optional documentation guidance.
-
-Target rules:
-
-- `--target` is required for both script generation and `--execute`.
-- The target value must be either a known local migration id or the explicit empty-database sentinel `0`.
-- The target is inclusive: after downgrade completes, that migration should still be present in `[dbo].[__sql_orm_migrations]`.
-- A target newer than or equal to the latest applied migration is a no-op script, not an error.
-- A target that exists locally but is not present in the applied history is ambiguous and must fail instead of guessing how far to rollback.
-- A target that is not local and is not `0` must fail before reading or executing `down.sql`.
-- The command does not support an implicit "previous" target.
-
-History and checksum rules:
-
-- Every applied migration selected for rollback must exist as a local migration directory.
-- The local `up.sql` checksum must match the checksum stored in `[dbo].[__sql_orm_migrations]` before any corresponding `down.sql` is executed.
-- Checksum mismatch must abort the entire downgrade script for that migration and all older migrations.
-- A missing local migration or missing checksum must produce a deterministic error naming the migration id.
-- Local migrations that are newer than the database history but are not applied must be ignored for rollback selection.
-
-`down.sql` rules:
-
-- `down.sql` must exist for every migration selected for rollback.
-- `down.sql` must contain at least one executable statement after comments and blank lines are ignored.
-- Template-only or comment-only `down.sql` must be treated as non-reversible.
-- Missing `up.sql` must fail before rollback because the local checksum cannot be compared to migration history.
-- The implementation must not infer reverse SQL from `model_snapshot.json` at downgrade time.
-- The implementation must not read or require `migration.rs`.
-
-Transaction rules:
-
-- Each migration rollback must run in its own SQL Server transaction.
-- The history row for that migration must be deleted in the same transaction as its `down.sql`.
-- If any statement in `down.sql` fails, the transaction must roll back and the history row must remain.
-- The script must stop at the first failed rollback; it must not continue to older migrations after an error.
-- Nested user transactions are outside the first implementation. Generated scripts should manage their own `BEGIN TRY` / `BEGIN CATCH` / `BEGIN TRANSACTION` block per migration.
-
-Script and execution rules:
-
-- Script generation is the default mode and must be usable for review before execution.
-- `--execute` must use the same script body generated for review.
-- `--connection-string` is valid only with `--execute`, matching `database update`.
-- Connection-string resolution for execution should match `database update`: `--connection-string`, then `DATABASE_URL`, then `SQL_ORM_TEST_CONNECTION_STRING`.
-- The generated script should be idempotent with respect to migrations that are no longer applied, but it must still fail checksum mismatches for applied migrations before rollback.
-
-Ambiguity rules:
-
-- Downgrade across a migration that was applied in the database but is missing locally must fail.
-- Downgrade across a migration whose local `down.sql` is not executable must fail.
-- Downgrade from a database history that is not a prefix of the local migration list must fail. This catches edited, deleted, reordered, or branch-diverged migration histories.
-- The CLI should prefer explicit error messages over partial progress whenever it can detect ambiguity before execution.
-
-## Recreating the Todo App Migration Flow
-
-```bash
-examples/todo-app/scripts/migration_e2e.sh
-```
-
-The script generates an initial migration from the current example model, a no-op incremental migration, and a `database_update.sql` script in a temporary directory.
-
-## Limits
-
-- `database downgrade --execute` is available and has optional real SQL Server coverage through `sql-orm-cli` tests when `SQL_ORM_TEST_CONNECTION_STRING` is configured.
-- `migration.rs` is outside the current MVP.
-- Composite foreign-key derivation from public attributes is not part of the current derive surface.
-- Review SQL carefully for computed columns, foreign keys, indexes, and explicit renames.
+For offline SQL validation catalogs, see the [raw SQL guide](raw-sql.md).
