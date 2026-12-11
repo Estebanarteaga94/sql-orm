@@ -269,6 +269,8 @@ Implementada y validada con SQL Server Developer 2022. El caso REL-005 compara d
 - Definir el mapeo de NewOrder y NewLine sobre las relaciones declaradas. Ejecutar inmediatamente el plan y devolver el grafo materializado con claves y valores generados por el servidor.
 - Criterio de aceptación. El consumidor llama una vez a insert sin suministrar order_id en NewLine. Verificar listas vacías y múltiples, entrada plana previa y error al insertar la segunda línea sin filas parciales.
 
+Implementada con `#[orm(relation = Order::Lines)]` en la entrada. La prueba de SQL Server verifica una colección vacía, dos líneas, tres niveles de inserción, una raíz con valores predeterminados, IDs y rowversion, políticas de tenant y auditoría, y rollback con conexión directa y pool. [Prueba de integración](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
 ### REL-007
 
 **P2 · Validar y publicar ejemplos de lectura y escritura de grafos.**

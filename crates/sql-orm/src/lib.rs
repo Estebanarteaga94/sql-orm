@@ -11,6 +11,10 @@ mod active_record;
 mod added_graph;
 mod audit_runtime;
 mod context;
+mod insert_graph;
+pub use insert_graph::InsertInput;
+#[doc(hidden)]
+pub use insert_graph::InsertPlan;
 mod dbset_query;
 mod page_request;
 mod predicate_composition;

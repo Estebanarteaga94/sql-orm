@@ -163,7 +163,7 @@ The main data-access API is:
 `DbSet<T>` exposes CRUD and query operations:
 
 - `find(key).await`
-- `insert(model).await`
+- `insert(model).await` accepts a flat input or an input with typed dependent collections. [Order and lines example](relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
 - `update(key, changeset).await`
 - `delete(key).await`
 - `query()`

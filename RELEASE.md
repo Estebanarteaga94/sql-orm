@@ -44,6 +44,8 @@ The macros crate has an optional dependency on the SQL Server compiler for
 
 ## Release Notes
 
+- Immediate graph inserts propagate simple parent keys into mapped child inputs. The SQL Server release suite covers failure on the second child and rollback in an ambient transaction. [Insert mapping](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
+
 - `first_tracked()` captures the included graph for editing through `save_changes()`. SQL Server coverage includes filtered dependents, reference changes, rowversion conflicts and rollback. [Integration test](crates/sql-orm/tests/stage21_graph_runtime.rs)
 
 - Tracked creation of native collections is covered by the SQL Server release suite, including empty collections, existing customer references and rollback followed by retry. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
@@ -66,5 +68,4 @@ when the implementation and its acceptance tests land.
 | Capability | Release evidence |
 | --- | --- |
 | External entity maps | A separate domain crate compiles independently of the ORM, and the mapped query materializes its domain type. [External mapping design](docs/mapeo-externo-de-entidades.md) |
-| Immediate graph inserts | SQL Server tests cover immediate graph insert and transaction rollback. [Relationship write design](docs/relaciones-y-escritura-de-grafos.md) |
 | Queries over a foreign key without a navigation field | For both derive and external maps, verify `where_has`, `where_missing` and inferred joins. Compile tests must reject `include` and `then` in directions without a loadable field. [MAP-010 acceptance criteria](docs/tareas-mejoras-orm.md#map-010) |

@@ -73,6 +73,7 @@ fn entity_derive_ui() {
     tests.compile_fail("tests/ui/entity_foreign_key_same_target_requires_name.rs");
     tests.compile_fail("tests/ui/entity_rowversion_invalid_type.rs");
     tests.compile_fail("tests/ui/insertable_missing_entity.rs");
+    tests.compile_fail("tests/ui/insertable_relation_invalid.rs");
     tests.compile_fail("tests/ui/changeset_field_not_option.rs");
     tests.compile_fail("tests/ui/from_row_tuple_struct.rs");
     tests.compile_fail("tests/ui/from_row_unit_struct.rs");

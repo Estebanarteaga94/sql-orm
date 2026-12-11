@@ -406,11 +406,14 @@ impl SharedConnection {
         self.ensure_can_use_active_transaction_scope()?;
         match self.inner.as_ref() {
             SharedConnectionInner::Direct(connection) => {
-                Ok(SharedConnectionGuard::Direct(connection.lock().await))
+                let guard = connection.lock().await;
+                self.ensure_can_use_active_transaction_scope()?;
+                Ok(SharedConnectionGuard::Direct(guard))
             }
             #[cfg(feature = "pool-bb8")]
             SharedConnectionInner::Pool(pool) => {
                 let pinned_connection = self.runtime.pinned_pool_connection.lock().await;
+                self.ensure_can_use_active_transaction_scope()?;
                 if pinned_connection.is_some() {
                     return Ok(SharedConnectionGuard::PinnedPool(pinned_connection));
                 }
@@ -471,9 +474,8 @@ impl SharedConnection {
         let mut connection = self.lock().await?;
         connection.begin_transaction_scope().await?;
         let retry_options = connection.replace_retry_options(MssqlRetryOptions::disabled());
-        drop(connection);
-
         self.enter_transaction_scope(transaction_scope);
+        drop(connection);
 
         let result = operation(self.clone()).await;
 
@@ -1624,21 +1626,17 @@ impl<E: Entity> DbSet<E> {
         }
     }
 
-    /// Inserts a new row and materializes the inserted entity.
+    /// Inserts and materializes the entity and any collections mapped by the input.
+    /// Graph inputs propagate simple generated parent keys in one transaction.
     ///
     /// The insert path applies tenant insert fill/validation and audit runtime
     /// values for entities that opt into those policies.
     pub async fn insert<I>(&self, insertable: I) -> Result<E, OrmError>
     where
         E: AuditEntity + FromRow + Send + TenantScopedEntity,
-        I: Insertable<E>,
+        I: crate::InsertInput<E>,
     {
-        let compiled = SqlServerCompiler::compile_insert(&self.insert_query(&insertable)?)?;
-        let shared_connection = self.require_connection()?;
-        let mut connection = shared_connection.lock().await?;
-        let inserted = connection.fetch_one(compiled).await?;
-
-        inserted.ok_or_else(|| OrmError::mapping("insert query did not return a row"))
+        insertable.into_insert_plan().execute(self).await
     }
 
     /// Updates one row by single-column primary key and materializes the
@@ -1774,12 +1772,10 @@ impl<E: Entity> DbSet<E> {
     where
         E: AuditEntity + FromRow + Send + TenantScopedEntity,
     {
-        let compiled = SqlServerCompiler::compile_insert(&self.insert_query_values(values)?)?;
+        let compiled = self.compile_insert_values(values)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
-        let inserted = connection.fetch_one(compiled).await?;
-
-        inserted.ok_or_else(|| OrmError::mapping("insert query did not return a row"))
+        fetch_inserted(&mut connection, compiled).await
     }
 
     pub(crate) async fn insert_entity(&self, entity: &E) -> Result<E, OrmError>
@@ -1920,7 +1916,7 @@ impl<E: Entity> DbSet<E> {
         Arc::clone(&self.tracking_registry)
     }
 
-    fn require_connection(&self) -> Result<SharedConnection, OrmError> {
+    pub(crate) fn require_connection(&self) -> Result<SharedConnection, OrmError> {
         self.connection
             .as_ref()
             .cloned()
@@ -2024,7 +2020,16 @@ impl<E: Entity> std::fmt::Debug for DbSet<E> {
     }
 }
 
-#[allow(dead_code)]
+pub(crate) async fn fetch_inserted<E: FromRow + Send>(
+    connection: &mut MssqlConnection<TokioConnectionStream>,
+    compiled: sql_orm_query::CompiledQuery,
+) -> Result<E, OrmError> {
+    connection
+        .fetch_one(compiled)
+        .await?
+        .ok_or_else(|| OrmError::mapping("insert query did not return a row"))
+}
+
 pub(crate) fn merge_relationship_values(
     mut entity_values: Vec<ColumnValue>,
     relationship_values: &[ColumnValue],
@@ -2062,21 +2067,6 @@ pub(crate) fn principal_relationship_command_context<E>(
 where
     E: EntityPrimaryKey,
 {
-    if !matches!(
-        navigation.kind,
-        NavigationKind::HasMany | NavigationKind::HasOne
-    ) {
-        return Err(OrmError::compile(
-            "principal relationship command context requires an inverse navigation",
-        ));
-    }
-
-    if navigation.local_columns.len() != 1 || navigation.target_columns.len() != 1 {
-        return Err(OrmError::compile(
-            "has_many relationship command context currently supports only simple foreign keys",
-        ));
-    }
-
     let target_metadata = context_entities
         .iter()
         .copied()
@@ -2092,6 +2082,48 @@ where
             ))
         })?;
 
+    let (assignment, required) = principal_foreign_key(principal, navigation, target_metadata)?;
+    Ok(RelationshipCommandBatchContext::for_principal(
+        principal_registration_id,
+        vec![assignment.clone()],
+        vec![ColumnValue::new(assignment.column_name, SqlValue::Null)],
+        required,
+    ))
+}
+
+pub(crate) fn principal_foreign_key<E: EntityPrimaryKey>(
+    principal: &E,
+    navigation: &NavigationMetadata,
+    target_metadata: &EntityMetadata,
+) -> Result<(ColumnValue, bool), OrmError> {
+    if !matches!(
+        navigation.kind,
+        NavigationKind::HasMany | NavigationKind::HasOne
+    ) {
+        return Err(OrmError::compile(
+            "principal relationship command context requires an inverse navigation",
+        ));
+    }
+
+    if navigation.local_columns.len() != 1 || navigation.target_columns.len() != 1 {
+        return Err(OrmError::compile(
+            "has_many relationship command context currently supports only simple foreign keys",
+        ));
+    }
+
+    if navigation.target_rust_name != target_metadata.rust_name
+        || navigation.target_table != target_metadata.table
+        || navigation.target_schema != target_metadata.schema
+    {
+        return Err(OrmError::compile(
+            "graph write relation targets a different entity",
+        ));
+    }
+    if navigation.local_columns != E::metadata().primary_key.columns {
+        return Err(OrmError::compile(
+            "graph writes require a relation to the principal primary key",
+        ));
+    }
     if let Some(foreign_key_name) = navigation.foreign_key_name {
         let foreign_key = target_metadata.foreign_key(foreign_key_name).ok_or_else(|| {
             OrmError::compile(format!(
@@ -2119,10 +2151,8 @@ where
     })?;
     let principal_key = principal.primary_key_value()?;
 
-    Ok(RelationshipCommandBatchContext::for_principal(
-        principal_registration_id,
-        vec![ColumnValue::new(target_column.column_name, principal_key)],
-        vec![ColumnValue::new(target_column.column_name, SqlValue::Null)],
+    Ok((
+        ColumnValue::new(target_column.column_name, principal_key),
         !target_column.nullable,
     ))
 }
@@ -2324,12 +2354,14 @@ impl<E: Entity> DbSet<E> {
         Ok(SelectQuery::from_entity::<E>().filter(self.primary_key_predicate(key)?))
     }
 
-    fn insert_query<I>(&self, insertable: &I) -> Result<InsertQuery, OrmError>
+    pub(crate) fn compile_insert_values(
+        &self,
+        values: Vec<ColumnValue>,
+    ) -> Result<sql_orm_query::CompiledQuery, OrmError>
     where
         E: AuditEntity + TenantScopedEntity,
-        I: Insertable<E>,
     {
-        self.insert_query_values(insertable.values())
+        SqlServerCompiler::compile_insert(&self.insert_query_values(values)?)
     }
 
     fn insert_query_values(
@@ -6105,7 +6137,7 @@ mod tests {
             active: true,
         };
 
-        let query = dbset.insert_query(&insertable).unwrap();
+        let query = dbset.insert_query_values(insertable.values()).unwrap();
 
         assert_eq!(
             query,

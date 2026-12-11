@@ -120,19 +120,27 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_insert(query: &InsertQuery) -> Result<CompiledQuery, OrmError> {
-        if query.values.is_empty() {
-            return Err(OrmError::compile(
-                "SQL Server insert compilation requires at least one value",
-            ));
-        }
-        validate_insert_query(query)?;
-
+        let metadata = validate_insert_query(query)?;
+        let table = quote_table_ref(&query.into)?;
         let mut parameters = ParameterBuilder::default();
-        let (columns, values) = compile_column_values(&query.values, &mut parameters)?;
-        let sql = format!(
-            "INSERT INTO {} ({columns}) OUTPUT INSERTED.* VALUES ({values})",
-            quote_table_ref(&query.into)?,
-        );
+        let sql = if query.values.is_empty() {
+            if let Some(column) = metadata.columns.iter().find(|column| {
+                !column.nullable
+                    && column.identity.is_none()
+                    && column.default_sql.is_none()
+                    && !column.is_computed()
+                    && !column.rowversion
+            }) {
+                return Err(OrmError::compile(format!(
+                    "empty insert requires a value for column `{}`",
+                    column.column_name
+                )));
+            }
+            format!("INSERT INTO {table} OUTPUT INSERTED.* DEFAULT VALUES")
+        } else {
+            let (columns, values) = compile_column_values(&query.values, &mut parameters)?;
+            format!("INSERT INTO {table} ({columns}) OUTPUT INSERTED.* VALUES ({values})")
+        };
 
         Ok(parameters.finish_write(sql))
     }
@@ -316,7 +324,7 @@ impl crate::SqlServerCompiler {
     }
 }
 
-fn validate_insert_query(query: &InsertQuery) -> Result<(), OrmError> {
+fn validate_insert_query(query: &InsertQuery) -> Result<&EntityMetadata, OrmError> {
     let Some(metadata) = query.entity else {
         return Err(OrmError::compile(
             "SQL Server insert compilation requires entity metadata",
@@ -348,7 +356,7 @@ fn validate_insert_query(query: &InsertQuery) -> Result<(), OrmError> {
         validate_insert_column(metadata, column)?;
     }
 
-    Ok(())
+    Ok(metadata)
 }
 
 fn validate_insert_column(

@@ -2284,36 +2284,51 @@ fn derive_insertable_impl(input: DeriveInput) -> Result<TokenStream2> {
         .expect("validated persistence model must include entity");
     let fields = extract_named_fields(&ident, input.data, "Insertable")?;
 
-    let values = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "Insertable requiere campos nombrados"))?;
-            let field_config = parse_persistence_field_config(field, "Insertable")?;
-            let field_ty = &field.ty;
-            let column_name =
-                persistence_column_name_expr(entity, field_ident, field_config.column.as_ref());
-
-            Ok(quote! {
-                ::sql_orm::core::ColumnValue::new(
-                    #column_name,
-                    <#field_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
-                        ::core::clone::Clone::clone(&self.#field_ident)
-                    ),
-                )
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    Ok(quote! {
-        impl ::sql_orm::core::Insertable<#entity> for #ident {
-            fn values(&self) -> ::std::vec::Vec<::sql_orm::core::ColumnValue> {
-                ::std::vec![#(#values),*]
+    let mut values = Vec::new();
+    let mut collections = Vec::new();
+    for field in &fields {
+        let field_ident = field.ident.as_ref().expect("named insert field");
+        let config = parse_persistence_field_config(field, "Insertable")?;
+        if let Some(relation) = config.relation {
+            if config.column.is_some() {
+                return Err(Error::new_spanned(
+                    field,
+                    "un campo Insertable no puede declarar column y relation",
+                ));
             }
+            collections.push(quote_spanned! {field_ident.span()=>
+                plan.collection(#relation, self.#field_ident);
+            });
+        } else {
+            let ty = &field.ty;
+            let column = persistence_column_name_expr(entity, field_ident, config.column.as_ref());
+            values.push(quote! {
+                ::sql_orm::core::ColumnValue::new(#column,
+                    <#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
+                        ::core::clone::Clone::clone(&self.#field_ident)
+                    ))
+            });
         }
-    })
+    }
+    if collections.is_empty() {
+        Ok(quote! {
+            impl ::sql_orm::core::Insertable<#entity> for #ident {
+                fn values(&self) -> ::std::vec::Vec<::sql_orm::core::ColumnValue> {
+                    ::std::vec![#(#values),*]
+                }
+            }
+        })
+    } else {
+        Ok(quote! {
+            impl ::sql_orm::InsertInput<#entity> for #ident {
+                fn into_insert_plan(self) -> ::sql_orm::InsertPlan<#entity> {
+                    let mut plan = ::sql_orm::InsertPlan::new(::std::vec![#(#values),*]);
+                    #(#collections)*
+                    plan
+                }
+            }
+        })
+    }
 }
 
 fn derive_changeset_impl(input: DeriveInput) -> Result<TokenStream2> {
@@ -2571,6 +2586,11 @@ fn parse_persistence_field_config(
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("column") {
                 config.column = Some(parse_lit_str(meta.value()?.parse()?)?);
+            } else if derive_name == "Insertable" && meta.path.is_ident("relation") {
+                if config.relation.is_some() {
+                    return Err(meta.error("relation duplicada"));
+                }
+                config.relation = Some(meta.value()?.parse()?);
             } else {
                 return Err(meta.error(format!(
                     "atributo orm no soportado en campos de {derive_name}"
@@ -3613,6 +3633,7 @@ struct PersistenceModelConfig {
 
 #[derive(Default)]
 struct PersistenceFieldConfig {
+    relation: Option<Path>,
     column: Option<LitStr>,
 }
 

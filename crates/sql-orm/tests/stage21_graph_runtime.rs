@@ -554,6 +554,20 @@ struct NewGraphDb {
     users: DbSet<NewPrincipal>,
 }
 
+async fn policy_graph_db(connection: &str) -> Result<NewGraphDb, OrmError> {
+    let db = NewGraphDb::connect(connection)
+        .await?
+        .with_tenant(GraphTenant { tenant_id: 7 })
+        .with_audit_request_values(AuditRequestValues::new(vec![ColumnValue::new(
+            "created_by",
+            SqlValue::String("graph writer".into()),
+        )]));
+    for table in [USERS_TABLE, POSTS_TABLE] {
+        db.raw_exec(format!("ALTER TABLE {table} ADD tenant_id BIGINT NOT NULL CHECK (tenant_id = 7), created_by NVARCHAR(120) NOT NULL CHECK (created_by = 'graph writer')")).execute().await?;
+    }
+    Ok(db)
+}
+
 #[tokio::test]
 #[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
 async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(), OrmError> {
@@ -561,26 +575,36 @@ async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(
     let _guard = graph_runtime_fixture_lock().await;
     reset_graph_tables(&connection).await?;
     let result = async {
-        let db = NewGraphDb::connect(&connection).await?
-            .with_tenant(GraphTenant { tenant_id: 7 })
-            .with_audit_request_values(AuditRequestValues::new(vec![ColumnValue::new(
-                "created_by", SqlValue::String("graph writer".into()),
-            )]));
-        for table in [USERS_TABLE, POSTS_TABLE] {
-            db.raw_exec(format!("ALTER TABLE {table} ADD tenant_id BIGINT NOT NULL CHECK (tenant_id = 7), created_by NVARCHAR(120) NOT NULL CHECK (created_by = 'graph writer')")).execute().await?;
-        }
-        let child = |title: &str, user_id| db.posts.add_tracked(NewDependent { id: 0, user_id, title: title.into() });
+        let db = policy_graph_db(&connection).await?;
+        let child = |title: &str, user_id| {
+            db.posts.add_tracked(NewDependent {
+                id: 0,
+                user_id,
+                title: title.into(),
+            })
+        };
         let first = child("first", 0);
         let mut second = child("second", -99);
-        let mut owner = db.users.add_tracked(NewPrincipal { id: 0, name: "owner".into(), posts: Collection::empty() });
+        let mut owner = db.users.add_tracked(NewPrincipal {
+            id: 0,
+            name: "owner".into(),
+            posts: Collection::empty(),
+        });
         owner.posts.push_tracked_related(&first)?;
         owner.posts.push_tracked_related(&first)?;
         owner.posts.push_tracked_related(&second)?;
 
-        let mut other = db.users.add_tracked(NewPrincipal { id: 0, name: "other".into(), posts: Collection::empty() });
+        let mut other = db.users.add_tracked(NewPrincipal {
+            id: 0,
+            name: "other".into(),
+            posts: Collection::empty(),
+        });
         other.posts.push_tracked_related(&first)?;
         let error = db.save_changes().await.unwrap_err();
-        assert!(error.message().contains("different new principals"), "{error}");
+        assert!(
+            error.message().contains("different new principals"),
+            "{error}"
+        );
         assert_eq!(db.users.query().count().await?, 0);
         other.detach();
 
@@ -591,7 +615,11 @@ async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(
         assert_eq!(db.posts.query().count().await?, 0);
 
         second.user_id = 0;
-        db.raw_exec(format!("ALTER TABLE {POSTS_TABLE} ADD CONSTRAINT valid_graph_title CHECK (title <> 'invalid')")).execute().await?;
+        db.raw_exec(format!(
+            "ALTER TABLE {POSTS_TABLE} ADD CONSTRAINT valid_graph_title CHECK (title <> 'invalid')"
+        ))
+        .execute()
+        .await?;
         second.title = "invalid".into();
         let error = db.save_changes().await.unwrap_err();
         assert!(error.message().contains("valid_graph_title"), "{error}");
@@ -599,11 +627,13 @@ async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(
         assert_eq!(db.users.query().count().await?, 0);
         assert_eq!(db.posts.query().count().await?, 0);
         second.title = "second".into();
-        let aborted = db.transaction(|tx| async move {
-            assert_eq!(tx.save_changes().await?, 3);
-            assert_eq!(tx.save_changes().await?, 0);
-            Err::<(), _>(OrmError::transaction("abort graph"))
-        }).await;
+        let aborted = db
+            .transaction(|tx| async move {
+                assert_eq!(tx.save_changes().await?, 3);
+                assert_eq!(tx.save_changes().await?, 0);
+                Err::<(), _>(OrmError::transaction("abort graph"))
+            })
+            .await;
         assert_eq!(aborted.unwrap_err().message(), "abort graph");
         assert_eq!((owner.id, first.id, second.id), (0, 0, 0));
         assert_eq!((first.user_id, second.user_id), (0, 0));
@@ -619,7 +649,8 @@ async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(
         assert_eq!(db.posts.query().count().await?, 2);
         assert_eq!(db.save_changes().await?, 0);
         Ok(())
-    }.await;
+    }
+    .await;
     cleanup_graph_tables(&connection, keep_test_tables()).await?;
     result
 }
@@ -629,7 +660,10 @@ async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(
 struct Customer {
     #[orm(primary_key, identity)]
     id: i64,
+    #[orm(unsafe_default_sql = "N'generated'")]
     name: String,
+    #[orm(has_many(foreign_key = customer_id))]
+    orders: Vec<Order>,
 }
 
 #[derive(Entity, Debug, Clone, PartialEq)]
@@ -1011,5 +1045,204 @@ async fn edit_filtered_orders(connection: &str) -> Result<(), OrmError> {
     db.lines.remove_tracked(&mut detail);
     assert_eq!(db.save_changes().await?, 1);
     assert!(db.lines.find(detail_id).await?.is_none());
+    Ok(())
+}
+
+#[derive(Insertable)]
+#[orm(entity = Order)]
+struct NewOrder {
+    customer_id: i64,
+    title: String,
+    #[orm(relation = Order::Lines)]
+    lines: Vec<NewLine>,
+}
+
+#[derive(Insertable)]
+#[orm(entity = OrderLine)]
+struct NewLine {
+    title: String,
+}
+
+#[derive(Insertable)]
+#[orm(entity = Order)]
+struct DuplicateOrderLines {
+    #[orm(relation = Order::Lines)]
+    first: Vec<NewLine>,
+    #[orm(relation = Order::Lines)]
+    second: Vec<NewLine>,
+}
+
+#[derive(Insertable)]
+#[orm(entity = Customer)]
+struct NewCustomerWithOrders {
+    #[orm(relation = Customer::Orders)]
+    orders: Vec<NestedOrder>,
+}
+
+#[derive(Insertable)]
+#[orm(entity = Order)]
+struct NestedOrder {
+    title: String,
+    #[orm(relation = Order::Lines)]
+    items: Vec<NewLine>,
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn rel006_insert_returns_atomic_order_graph() -> Result<(), OrmError> {
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = graph_runtime_fixture_lock().await;
+    reset_graph_tables(&connection).await?;
+    let result = async {
+        insert_order_graph(order_fixture(&connection).await?).await?;
+        #[cfg(feature = "pool-bb8")]
+        {
+            reset_graph_tables(&connection).await?;
+            order_fixture(&connection).await?;
+            let pool = sql_orm::MssqlPool::builder()
+                .max_size(1)
+                .connect(&connection)
+                .await?;
+            insert_order_graph(OrderDb::from_pool(pool)).await?;
+        }
+        reset_graph_tables(&connection).await?;
+        insert_policy_graph(&connection).await
+    }
+    .await;
+    cleanup_graph_tables(&connection, keep_test_tables()).await?;
+    result
+}
+
+async fn insert_order_graph(db: OrderDb) -> Result<(), OrmError> {
+    db.raw_exec(format!(
+        "ALTER TABLE {OPTIONAL_POSTS_TABLE} ADD CONSTRAINT valid_line CHECK (title <> 'invalid')"
+    ))
+    .execute()
+    .await?;
+    let input = |title: &str, lines: &[&str]| NewOrder {
+        customer_id: 1,
+        title: title.into(),
+        lines: lines
+            .iter()
+            .map(|name| NewLine {
+                title: (*name).into(),
+            })
+            .collect(),
+    };
+    let duplicate = DuplicateOrderLines {
+        first: vec![],
+        second: vec![],
+    };
+    assert!(
+        db.orders
+            .insert(duplicate)
+            .await
+            .unwrap_err()
+            .message()
+            .contains("more than once")
+    );
+    assert_eq!(db.orders.query().count().await?, 0);
+    let empty = db.orders.insert(input("empty", &[])).await?;
+    assert!(empty.id > 0 && empty.lines.is_empty());
+    let order = db.orders.insert(input("two", &["first", "second"])).await?;
+    assert_eq!(order.lines.len(), 2);
+    assert_ne!(order.lines[0].id, order.lines[1].id);
+    for (line, title) in order.lines.iter().zip(["first", "second"]) {
+        assert_eq!(line.title, title);
+        assert!(line.id > 0);
+        assert_eq!(line.order_id, order.id);
+        assert_eq!(line.version.len(), 8);
+        assert_eq!(db.lines.find(line.id).await?.as_ref(), Some(line));
+    }
+    assert_eq!(db.save_changes().await?, 0);
+    let error = db
+        .orders
+        .insert(input("failed", &["good", "invalid"]))
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("valid_line"), "{error}");
+    assert_eq!(db.orders.query().count().await?, 2);
+    assert_eq!(db.lines.query().count().await?, 2);
+
+    let aborted = db
+        .transaction(|tx| async move {
+            tx.orders.insert(input("external", &["one"])).await?;
+            Err::<(), _>(OrmError::transaction("abort immediate graph"))
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(aborted.message(), "abort immediate graph");
+    assert_eq!(db.orders.query().count().await?, 2);
+    assert_eq!(db.lines.query().count().await?, 2);
+
+    db.transaction(|tx| async move {
+        tx.orders.insert(input("keep", &["kept"])).await?;
+        let error = tx
+            .orders
+            .insert(input("discard", &["good", "invalid"]))
+            .await
+            .unwrap_err();
+        assert!(error.message().contains("valid_line"), "{error}");
+        Ok(())
+    })
+    .await?;
+    assert_eq!(db.orders.query().count().await?, 3);
+    assert_eq!(db.lines.query().count().await?, 3);
+    assert_eq!(db.customers.query().count().await?, 1);
+    db.raw_exec(format!(
+        "ALTER TABLE {USERS_TABLE} ADD DEFAULT N'generated' FOR name"
+    ))
+    .execute()
+    .await?;
+    let customer = db
+        .customers
+        .insert(NewCustomerWithOrders {
+            orders: vec![NestedOrder {
+                title: "nested order".into(),
+                items: vec![NewLine {
+                    title: "last level".into(),
+                }],
+            }],
+        })
+        .await?;
+    assert_eq!(customer.name, "generated");
+    let nested = &customer.orders[0];
+    assert_eq!(nested.customer_id, customer.id);
+    assert_eq!(nested.lines[0].order_id, nested.id);
+    assert_eq!(
+        db.lines.find(nested.lines[0].id).await?.as_ref(),
+        Some(&nested.lines[0])
+    );
+    Ok(())
+}
+
+#[derive(Insertable)]
+#[orm(entity = NewPrincipal)]
+struct PrincipalInput {
+    name: String,
+    #[orm(relation = NewPrincipal::Posts)]
+    posts: Vec<PostInput>,
+}
+
+#[derive(Insertable)]
+#[orm(entity = NewDependent)]
+struct PostInput {
+    title: String,
+}
+
+async fn insert_policy_graph(connection: &str) -> Result<(), OrmError> {
+    let db = policy_graph_db(connection).await?;
+    let parent = db
+        .users
+        .insert(PrincipalInput {
+            name: "owner".into(),
+            posts: vec![PostInput {
+                title: "child".into(),
+            }],
+        })
+        .await?;
+    let child = &parent.posts.as_slice()[0];
+    assert_eq!(child.user_id, parent.id);
+    assert_eq!(db.posts.find(child.id).await?.as_ref(), Some(child));
     Ok(())
 }

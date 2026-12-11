@@ -27,13 +27,13 @@ let pedidos = db.orders.query()
 
 Cada `then` parte del destino anterior y Rust comprueba la continuidad de la ruta. Los `include` sucesivos cargan ramas de la misma raíz. El descriptor simple solicita carga por lotes. Una relación directa admite `.joined()` y una colección admite, por ejemplo, `Order::Lines.joined().max_joined_rows(500)`. Las páginas seleccionan primero las raíces para cargar sus colecciones completas. Se discutieron una clausura como `include(|o| o.customer)` y cambiar la estrategia predeterminada de las referencias. La sintaxis elegida fue la constante asociada y el comportamiento predeterminado sigue siendo por lotes. [Prueba de navegación anidada](../crates/sql-orm/tests/stage20/nested_paths.rs)
 
-Hoy `db.orders.insert(entrada).await?` devuelve la orden insertada. Para crear también las líneas con la API inmediata, se utiliza `db.transaction(...)`, se inserta la raíz con el contexto transaccional y se pasa el ID devuelto a cada inserción de línea dentro de esa transacción. La vía con seguimiento ya admite inserciones dependientes, movimientos de FK y desvinculaciones opcionales mediante operaciones explícitas sobre wrappers con FK simple. [Implementación de insert](../crates/sql-orm/src/context.rs) · [Contrato del seguimiento actual](tracking-unit-of-work.md#relationship-change-semantics)
+Hoy `db.orders.insert(entrada).await?` devuelve la orden insertada. Para crear sus líneas en la misma operación, la entrada declara qué colección recibe los hijos mediante el descriptor generado por el modelo. La vía con seguimiento ya admite inserciones dependientes, movimientos de FK y desvinculaciones opcionales mediante operaciones explícitas sobre wrappers con FK simple. [Implementación de insert](../crates/sql-orm/src/context.rs) · [Contrato del seguimiento actual](tracking-unit-of-work.md#relationship-change-semantics)
 
 Un modelo derivado también puede declarar únicamente la FK. Hoy eso ya permite filtrar por su valor y hacer un join con un predicado explícito. En cambio, `where_has`, `where_missing` y los joins inferidos buscan una navegación declarada. MAP-010 propone que estas consultas también acepten un selector generado a partir de la FK, compartido con la modalidad de mapeo externo. Para cargar con `include` o `then` se sigue requiriendo un campo en la dirección recorrida. [Pruebas actuales de metadata](../crates/sql-orm/tests/stage9_relationship_metadata.rs) · [Alcance de MAP-010](tareas-mejoras-orm.md#map-010)
 
 ## Modelo con tipos nativos de Rust
 
-En la versión de desarrollo, el derive infiere el destino a partir del campo anotado y utiliza la FK indicada para distinguir relaciones entre las mismas entidades. La creación diferida con `add_tracked` está disponible. La edición de grafos cargados está disponible mediante `first_tracked`. La creación inmediata del grafo con `insert` corresponde a REL-006.
+En la versión de desarrollo, el derive infiere el destino a partir del campo anotado y utiliza la FK indicada para distinguir relaciones entre las mismas entidades. La creación diferida con `add_tracked` está disponible. La edición de grafos cargados está disponible mediante `first_tracked`. La creación inmediata con `insert` devuelve el grafo materializado.
 
 ```rust,ignore
 #[derive(Entity, Debug, Clone)]
@@ -65,7 +65,26 @@ La nulabilidad de la **columna** la expresa `customer_id`. La **navegación** `c
 
 ## Crear una orden con insert
 
-Para una operación inmediata, el contrato propuesto es una llamada que devuelve la orden guardada, incluidas las líneas con sus IDs y sus FK definitivas. Los nombres de las entradas son ejemplos de tipos definidos por la aplicación.
+Para una operación inmediata, deriva `Insertable` en ambos tipos de entrada. Vincula la colección al descriptor `Order::Lines`. El compilador verifica la entidad propietaria, la cardinalidad y el destino de los elementos.
+
+```rust,ignore
+#[derive(Insertable)]
+#[orm(entity = Order)]
+struct NewOrder {
+    customer_id: i64,
+    #[orm(relation = Order::Lines)]
+    lines: Vec<NewLine>,
+}
+
+#[derive(Insertable)]
+#[orm(entity = Line)]
+struct NewLine {
+    product_id: i64,
+    quantity: i32,
+}
+```
+
+La FK de la orden se obtiene de la relación. El resultado ya contiene las líneas en el orden de entrada.
 
 ```rust,ignore
 let orden = db.orders.insert(NewOrder {
@@ -77,7 +96,9 @@ let orden = db.orders.insert(NewOrder {
 }).await?;
 ```
 
-El destino de escritura de `NewOrder.lines` debe estar declarado en el mapeo de la entrada. El ORM inserta la orden, obtiene su clave generada y la propaga a las dos líneas. El cliente y los productos son referencias a filas existentes. Una lista vacía inserta únicamente la raíz. Si falla la segunda línea, la operación revierte también la primera y la orden. Dentro de una transacción del consumidor se respeta su control del commit. Una entrada plana de tipo `Insertable<Order>` conserva el contrato actual.
+Una entrada hija también puede declarar sus propias colecciones. Si todos los campos de la raíz admiten valores generados, predeterminados o nulos, la entrada puede contener únicamente la colección. El ORM crea la raíz con `DEFAULT VALUES` y devuelve los valores que asignó SQL Server.
+
+El ORM inserta la orden, obtiene su clave generada y la propaga a las dos líneas. El cliente y los productos son referencias a filas existentes. Una lista vacía inserta únicamente la raíz. Si falla la segunda línea, la operación revierte también la primera y la orden. Dentro de una transacción externa, el ORM usa un punto de guardado. Si la transacción sigue siendo confirmable, el consumidor puede capturar el error y conservar escrituras anteriores. Las claves devueltas por un `insert` exitoso en esa transacción son provisionales hasta el commit. Las entradas planas de tipo `Insertable<Order>` siguen usando una sola sentencia. Un helper genérico que acepte tanto entradas planas como grafos puede usar el límite `I: sql_orm::InsertInput<Order>`.
 
 ## Crear o editar con save_changes
 
