@@ -82,6 +82,8 @@ The shared package README, facade rustdoc, examples and contributor guide link t
 
 **Automate documentation checks.** Depends on DOC-008 and expands as chapters land. Build the guide in CI from a clean checkout. Check menu entries, links, fragments and orphan pages. Tie examples to doctests, compile fixtures or SQL Server tests as appropriate. Demonstrate failure on a broken link and on an obsolete signature. Test each walkthrough against its advertised dependency.
 
+The ORM guide CI job builds the site in strict mode and compiles both collection-read snippets using their consumer lockfiles. Local failure checks covered a missing page, an unknown fragment, a broken menu entry, an orphan chapter and the removed `include_many` signature on main. The existing SQL Server job runs the published and development walkthroughs. [Local validation](../CONTRIBUTING.md#preview-the-guide)
+
 ### DOC-021
 
 **Validate the complete guide and its distribution.** Depends on DOC-019 and DOC-020. Walk through onboarding, navigation and upgrades on GitHub and the generated site. Document distribution. If GitHub Pages is selected, configure deployment and the repository base URL. Check resources and deep links under the actual preview or publication path and record the tested revision and reader URL.

@@ -107,3 +107,7 @@ uvx --with mkdocs-material==9.6.21 --from mkdocs==1.6.1 mkdocs serve
 ```
 
 Open the local address printed by the command. Replace `serve` with `build` to render the guide under `target/guia/`. The [guide home page](docs/README.md) also defines the site menu. Each level-two section lists its chapters. Add new pages to Git and to the menu so they appear in the preview. The strict build checks internal links and anchors.
+
+The **ORM guide** CI job builds the tracked pages from a fresh checkout. A missing menu destination, an unlisted chapter, a broken internal link or an unknown chapter fragment fails the strict build. Stage new chapters before running this check locally because the guide uses the Git index to select pages.
+
+Run `python3 .github/scripts/check-guide-examples.py` to compile the two Rust blocks in the [upgrade walkthrough](docs/version-compatibility.md#upgrade-a-collection-read-from-rc2). It uses the quickstart lockfile for the released example and the external mapping consumer for the checkout example. The SQL Server integration job exercises both consumer applications on empty databases, including their migrations and writes.
