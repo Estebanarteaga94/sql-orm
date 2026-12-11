@@ -40,6 +40,8 @@ Verified locally. The [query macro guide](macro-consultas.md) compares fluent an
 
 **Integrate relationships and navigation.** Depends on DOC-010 and DOC-011. Build on REL-011 through REL-014 and DOC-004 through DOC-005. Cover foreign keys with zero, one or two navigation fields, cardinality, link entities, optional references, collections, wrappers, loading strategies and explicit loading. Show the roots and children returned by `where_has`, `where_missing` and `include_filtered`. Identify alias, visibility and mapping limits.
 
+Verified locally. The [relationship guide](relationships.md#choose-the-directions-to-load) shows which directions support loading for derived models and external maps. The [navigation example](navigation.md#what-comes-back-for-the-same-product-filter) compares the three result graphs against the same SQL Server rows.
+
 ### DOC-014
 
 **Explain writes, tracking and graphs.** Depends on DOC-010 and DOC-013. Compare direct CRUD, insert and update payloads, tracking, `save_changes`, concurrency and graph transactions. Use an order with new lines to demonstrate key propagation, partial edits, unlinking, deletion and rollback. Identify when each operation sends SQL and which mappings and key shapes it supports.

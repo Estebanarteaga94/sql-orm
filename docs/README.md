@@ -8,7 +8,7 @@ sql-orm maps Rust models to SQL Server. Register entities or external mappings i
 | --- | --- |
 | Create an application | [Install the published release](use-without-downloading.md) and [run your first migration and CRUD operations](quickstart.md). |
 | Use an existing domain model | [Declare a mapping in infrastructure](mapeo-externo-de-entidades.md) and follow the [runnable example](../examples/external-mapping/README.md). |
-| Load related records | [Choose the relationship direction](relationships.md), then [load or filter a collection](navigation.md). |
+| Load related records | [Choose the relationship direction](relationships.md), then [compare root and child filters on the same orders](navigation.md#what-comes-back-for-the-same-product-filter). |
 | Save an order and its lines | [Choose immediate insertion or a tracked graph](relaciones-y-escritura-de-grafos.md). |
 | Change the database schema | [Generate a migration, review the SQL and apply it](migrations.md). |
 
@@ -38,7 +38,7 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 - [Query builder](query-builder.md)
 - [DTO projections](projections.md)
 - [Grouping and aggregation](aggregations.md)
-- [Loading navigations](navigation.md)
+- [Load navigations and filter related rows](navigation.md)
 - [Queries with query!](macro-consultas.md)
 - [Raw SQL and literal validation](raw-sql.md)
 

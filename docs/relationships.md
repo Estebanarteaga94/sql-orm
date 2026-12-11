@@ -2,6 +2,8 @@
 
 A foreign key describes which rows are related. A navigation field gives Rust a place to put the related values when you request them. On `main` you can declare a foreign key with zero, one or two navigations. The same distinction applies to derived entities and to domain models mapped from infrastructure.
 
+The typed examples on this page target the development branch. The published rc.2 loader accepts navigation names such as `include_many::<Employee>("employees")?`. See the [loader migration table](query-builder.md#migrating-relation-names) when upgrading.
+
 ## Declaring a foreign key
 
 Suppose employees may belong to a department. Start with the columns needed by the database:
@@ -90,9 +92,9 @@ let departments = db.departments.query()
     .all().await?;
 ```
 
-Each `then` starts at the preceding destination. Chain another `include` on the query for an independent root path. The default loader batches keys. Paging counts departments and loads the visible employees for those roots. To request joined loading for an edge, use `.include(Employee::Department.joined())`. To load a collection on an existing department, use `db.departments.load_collection(&mut department, Department::Employees).await?`. [Nested graph tests](../crates/sql-orm/tests/stage20/nested_paths.rs) · [Loading strategies](query-builder.md#split-collection-loading)
+Each `then` starts at the preceding destination. Chain another `include` on the query for an independent root path. The default loader batches keys. Paging counts departments and loads the visible employees for those roots. To request joined loading for an edge, use `.include(Employee::Department.joined())`. For a department from a derived set, use `db.entry(&mut department).load(Department::Employees).await?` to load the collection after fetching the root. For an external map, request the navigation through the originating mapped set when building the query. [Nested graph tests](../crates/sql-orm/tests/stage20/nested_paths.rs) · [Loading strategies](query-builder.md#split-collection-loading)
 
-Choose `where_has` to qualify roots by the existence of a child. Use `where_missing(path, predicate)` for the complementary roots, including parents with an empty collection. Pass a direct descriptor or a nested `then` path. Choose `include_filtered(path, predicate)` to restrict children on that edge while keeping parents. The existing `filter_included` method targets the most recently selected edge. For a flat report, choose a join and `select_as::<Dto>(...)`. Inferred relationship joins and navigation loads apply the destination's configured tenant and soft-delete rules. With a manual join, supply the destination predicates explicitly. [Policies by query path](entity-policies.md#read-policies-by-query-path)
+Choose `where_has` to qualify roots by the existence of a child. Use `where_missing(path, predicate)` for the complementary roots, including parents with an empty collection. Pass a direct descriptor or a nested `then` path. Choose `include_filtered(path, predicate)` to restrict children on that edge while keeping parents. The existing `filter_included` method targets the most recently selected edge. For a flat report, choose a join and `select_as::<Dto>(...)`. Inferred relationship joins and navigation loads apply the destination's configured tenant and soft-delete rules. With a manual join, supply the destination predicates explicitly. [Compare the orders and lines each filter returns](navigation.md#what-comes-back-for-the-same-product-filter) · [Policies by query path](entity-policies.md#read-policies-by-query-path)
 
 ## Relationship methods on main
 

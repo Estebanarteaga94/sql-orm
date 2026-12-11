@@ -85,6 +85,41 @@ let orders = db.orders.query()
 
 An order with zero lines qualifies. An order with both a matching product and an unrelated product is excluded. A null FK or an invisible product cannot satisfy the inner match. Change `where_missing` to `where_has` to obtain the complementary roots under the same policies. These nested calls are available on the development branch. [SQL Server fixture](../crates/sql-orm/tests/stage20/nested_paths.rs)
 
+### What comes back for the same product filter?
+
+Consider the tenant 7 rows in the SQL Server fixture. Order 1 has twelve visible lines. Only line 12 points to product 2. The other eleven point to a different product, have a null product key or point to a product hidden by policy. Order 2 has no lines. These examples use the same path and target ID.
+
+```rust
+let path = Order::Lines.then(Line::Product);
+let product_id = Product::fields().id;
+
+// Which orders have a visible line for product 2?
+let matching = db.orders.query()
+    .where_has(path, product_id.eq(2_i64))?
+    .include(Order::Lines)
+    .all().await?;
+
+// Which orders have no such line?
+let missing = db.orders.query()
+    .where_missing(path, product_id.eq(2_i64))?
+    .include(Order::Lines)
+    .all().await?;
+
+// For every visible order, populate only product 2 on its lines.
+let filtered = db.orders.query()
+    .include_filtered(path, product_id.aliased("product").eq(2_i64))
+    .order_by(Order::id.asc())
+    .all().await?;
+```
+
+| Query | Orders returned | Contents of each order |
+| --- | --- | --- |
+| `matching` | 1 | All twelve visible lines. The include ends at the line, so its product navigation is unloaded. |
+| `missing` | 2 | An empty line collection. |
+| `filtered` | 1 and 2 | Order 1 keeps all twelve lines. Only line 12 has a populated product. Order 2 has an empty collection. |
+
+The final edge in `path` is the product reference, so filtering it preserves the intermediate lines. To trim the line collection itself, target its edge instead, for example `include_filtered(Order::Lines, Line::product_id.aliased("lines").eq(2_i64))`. The alias in each load predicate names the edge being loaded. [Seed data and SQL Server assertions](../crates/sql-orm/tests/stage20/nested_paths.rs) · [Join aliases and compatibility methods](relationships.md#migrating-existing-calls)
+
 ### Joined loading
 
 Use `.include(Line::Order.joined())` to request a left join for a reference. For a collection, you can bound the joined result explicitly:
@@ -134,5 +169,5 @@ Graph writes use simple keys. Tracked wrapper mutations support dependent insert
 The [navigation integration suite](../crates/sql-orm/tests/stage20_navigation_runtime.rs) exercises SQL generation and materialization against SQL Server. With `SQL_ORM_TEST_CONNECTION_STRING` set to a disposable test database, run:
 
 ```sh
-cargo test -p sql-orm --test stage20_navigation_runtime -- --nocapture --test-threads=1
+cargo test --locked -p sql-orm --test stage20_navigation_runtime -- --include-ignored --test-threads=1
 ```
