@@ -86,7 +86,7 @@ builder.belongs_to::<Department>()
     .foreign_key(Employee::department_id);
 ```
 
-Con esos dos structs, una aplicación puede guardar el ID del departamento, filtrar por él y unir las tablas para una proyección. También puede usar el vínculo desde infraestructura como selector tipado en un predicado de existencia. En este ejemplo, `EmployeeMap::Department` identifica la relación declarada en el mapa. Si hay dos FK al mismo destino, el mapa debe permitir nombres distintos, por ejemplo `BillingDepartment` y `ShippingDepartment`.
+Con esos dos structs, una aplicación puede guardar el ID del departamento, filtrar por él y unir las tablas para una proyección. También puede usar el vínculo desde infraestructura como selector tipado en un predicado de existencia. MAP-010 propone compartir ese selector y su resolución por FK con los modelos que usan `#[derive(Entity)]`. En este ejemplo, `EmployeeMap::Department` identifica la relación declarada en el mapa. Si hay dos FK al mismo destino, el mapa debe permitir nombres distintos, por ejemplo `BillingDepartment` y `ShippingDepartment`.
 
 ```rust,ignore
 let empleados = db.employees.query()

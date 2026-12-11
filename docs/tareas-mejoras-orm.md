@@ -333,11 +333,12 @@ La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contrac
 
 ### MAP-010
 
-**P2 · Consultar vínculos sin materializar navegaciones.**
+**P2 · Consultar por FK sin navegación con derive y mapeo externo.**
 
-- Requiere MAP-004 y MAP-009.
-- Exponer el selector del vínculo en infraestructura para joins y where_has. La selección por columna sigue usando Employee::department_id. Reutilizar los predicados de políticas para subconsultas de relación.
-- Criterio de aceptación. Con entidades que solo contienen escalares, comprobar en SQL Server filtro por FK, proyección con join y existencia por atributo de destino. Probar departamentos ocultos, catálogo global y dos roles hacia la misma tabla.
+- **Modelo derivado.** Partir de la FK estructurada que ya reconoce `#[derive(Entity)]`. Generar un selector tipado del vínculo aunque el modelo tenga únicamente `department_id`. El selector escalar de la columna conserva su uso en filtros por ID. Este tramo puede empezar con la metadata actual.
+- **Mapa externo.** Requiere MAP-004 y MAP-009. El registro del mapa debe producir el mismo tipo de selector que el derive. Resolver las columnas origen y destino una sola vez a partir de la FK y compartir esa lógica en `where_has`, `where_missing` y los joins inferidos `INNER` y `LEFT`. Mantener compatibles las llamadas existentes con navegaciones.
+- **Aceptación en SQL Server.** Ejecutar la misma consulta con ambos modelos y comparar filas, SQL parametrizado y parámetros. Cubrir filtro escalar por ID, existencia y ausencia por un atributo del destino, y proyección mediante los dos tipos de join. Incluir una FK nula, un destino oculto, dos tenants, un catálogo global y dos FK hacia la misma tabla. Verificar la correlación por el campo correcto y que el filtro de visibilidad de un destino unido por `LEFT JOIN` preserve la raíz.
+- **Aceptación en compilación.** Para ambos modos, un modelo con solo la FK permite esas consultas. Un fixture negativo rechaza `include` sobre el selector de vínculo y su uso como salto de carga en `then`. Otro positivo carga la dirección que sí declara un campo. REL-001 y REL-002 conservan el alcance de materializar `Option` y `Vec`.
 
 ### MAP-011
 

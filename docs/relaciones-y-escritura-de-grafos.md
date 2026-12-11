@@ -29,6 +29,8 @@ Cada `then` parte del destino anterior y Rust comprueba la continuidad de la rut
 
 Hoy `db.orders.insert(entrada).await?` devuelve la orden insertada. Para crear también las líneas con la API inmediata, se utiliza `db.transaction(...)`, se inserta la raíz con el contexto transaccional y se pasa el ID devuelto a cada inserción de línea dentro de esa transacción. La vía con seguimiento ya admite inserciones dependientes, movimientos de FK y desvinculaciones opcionales mediante operaciones explícitas sobre wrappers con FK simple. [Implementación de insert](../crates/sql-orm/src/context.rs) · [Contrato del seguimiento actual](tracking-unit-of-work.md#relationship-change-semantics)
 
+Un modelo derivado también puede declarar únicamente la FK. Hoy eso ya permite filtrar por su valor y hacer un join con un predicado explícito. En cambio, `where_has`, `where_missing` y los joins inferidos buscan una navegación declarada. MAP-010 propone que estas consultas también acepten un selector generado a partir de la FK, compartido con la modalidad de mapeo externo. Para cargar con `include` o `then` se sigue requiriendo un campo en la dirección recorrida. [Pruebas actuales de metadata](../crates/sql-orm/tests/stage9_relationship_metadata.rs) · [Alcance de MAP-010](tareas-mejoras-orm.md#map-010)
+
 ## Modelo propuesto con tipos de Rust
 
 Los ejemplos restantes describen la API objetivo. La macro inferiría el destino de la navegación a partir del tipo del campo y conservaría la FK explícita para resolver relaciones distintas entre las mismas entidades.
