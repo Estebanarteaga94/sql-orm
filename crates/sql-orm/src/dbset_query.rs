@@ -168,27 +168,26 @@ impl<E: Entity> DbSetQuery<E> {
         relation: crate::Relation<E, J, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let sub = self.related_subquery::<J>(relation.name(), relation.alias(), filter)?;
-        Ok(self.filter(sub.exists()))
+        self.where_has(relation, filter)
     }
 
     /// Keeps roots with a matching related row, independently of any include.
-    pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let sub = self.related_subquery::<J>(navigation, None, filter)?;
+        let sub = self.related_subquery(relation, filter)?;
         Ok(self.filter(sub.exists()))
     }
 
     /// Keeps roots for which no related row matches the filter.
-    pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let sub = self.related_subquery::<J>(navigation, None, filter)?;
+        let sub = self.related_subquery(relation, filter)?;
         Ok(self.filter(sub.not_exists()))
     }
 
@@ -203,24 +202,14 @@ impl<E: Entity> DbSetQuery<E> {
         Ok(self.filter(sub.contains(outer, selected)))
     }
 
-    /// Uses an explicit alias for the inner source, including self-relations.
-    pub fn where_has_as<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-        filter: Predicate,
-    ) -> Result<Self, OrmError> {
-        let sub = self.related_subquery::<J>(navigation, Some(alias), filter)?;
-        Ok(self.filter(sub.exists()))
-    }
-
     /// Builds the policy-filtered, correlated body for EXISTS, NOT EXISTS or IN.
-    pub fn related_subquery<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    pub fn related_subquery<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         &self,
-        navigation: &'static str,
-        alias: Option<&'static str>,
+        relation: crate::Relation<E, J, C>,
         filter: Predicate,
     ) -> Result<sql_orm_query::Subquery, OrmError> {
+        let navigation = relation.name();
+        let alias = relation.alias();
         let join = DbSetQuery::<E>::navigation_join::<J>(
             self.select_query.from,
             navigation,
@@ -266,11 +255,11 @@ impl<E: Entity> DbSetQuery<E> {
     /// The navigation must be declared on the root entity `E`, and its target
     /// table must match `J`. This only builds the SQL join; it does not load or
     /// materialize the related entity.
-    pub fn try_inner_join_navigation<J: Entity>(
+    pub fn try_inner_join_navigation<J: Entity, C>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Inner, None)
+        self.try_join_navigation::<J>(relation.name(), JoinType::Inner, relation.alias())
     }
 
     /// Adds a `LEFT JOIN` inferred from navigation metadata.
@@ -278,29 +267,11 @@ impl<E: Entity> DbSetQuery<E> {
     /// The navigation must be declared on the root entity `E`, and its target
     /// table must match `J`. This only builds the SQL join; it does not load or
     /// materialize the related entity.
-    pub fn try_left_join_navigation<J: Entity>(
+    pub fn try_left_join_navigation<J: Entity, C>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Left, None)
-    }
-
-    /// Adds an aliased `INNER JOIN` inferred from navigation metadata.
-    pub fn try_inner_join_navigation_as<J: Entity>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Inner, Some(alias))
-    }
-
-    /// Adds an aliased `LEFT JOIN` inferred from navigation metadata.
-    pub fn try_left_join_navigation_as<J: Entity>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))
+        self.try_join_navigation::<J>(relation.name(), JoinType::Left, relation.alias())
     }
 
     /// Includes a single related entity through a `belongs_to` or `has_one`
@@ -310,19 +281,12 @@ impl<E: Entity> DbSetQuery<E> {
     /// related row into `Navigation<J>`. Collection navigations (`has_many`)
     /// are intentionally rejected because they need grouping or split-query
     /// semantics.
-    pub fn include<J: Entity>(
+    pub fn include_one<J: Entity>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, crate::ToOne>,
     ) -> Result<DbSetQueryIncludeOne<E, J>, OrmError> {
-        self.include_as::<J>(navigation, navigation)
-    }
-
-    /// Includes a single related entity using an explicit table alias.
-    pub fn include_as<J: Entity>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<DbSetQueryIncludeOne<E, J>, OrmError> {
+        let navigation = relation.name();
+        let alias = relation.alias().unwrap_or(navigation);
         let metadata = E::metadata();
         let navigation_metadata = metadata.navigation(navigation).ok_or_else(|| {
             OrmError::compile(format!(
@@ -358,17 +322,10 @@ impl<E: Entity> DbSetQuery<E> {
     /// select roots first and load their collections in key batches.
     pub fn include_many<J: Entity>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, crate::ToMany>,
     ) -> Result<DbSetQueryIncludeMany<E, J>, OrmError> {
-        self.include_many_as::<J>(navigation, navigation)
-    }
-
-    /// Includes a collection navigation using an explicit table alias.
-    pub fn include_many_as<J: Entity>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<DbSetQueryIncludeMany<E, J>, OrmError> {
+        let navigation = relation.name();
+        let alias = relation.alias().unwrap_or(navigation);
         let metadata = E::metadata();
         let navigation_metadata = metadata.navigation(navigation).ok_or_else(|| {
             OrmError::compile(format!(
@@ -1076,11 +1033,11 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     /// The navigation must be declared on the root entity `E`, and its target
     /// table must match `J`. This only builds the SQL join; it does not load or
     /// materialize the related entity.
-    pub fn try_inner_join_navigation<J: Entity>(
+    pub fn try_inner_join_navigation<J: Entity, C>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Inner, None)
+        self.try_join_navigation::<J>(relation.name(), JoinType::Inner, relation.alias())
     }
 
     /// Adds a `LEFT JOIN` inferred from navigation metadata.
@@ -1088,29 +1045,11 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     /// The navigation must be declared on the root entity `E`, and its target
     /// table must match `J`. This only builds the SQL join; it does not load or
     /// materialize the related entity.
-    pub fn try_left_join_navigation<J: Entity>(
+    pub fn try_left_join_navigation<J: Entity, C>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Left, None)
-    }
-
-    /// Adds an aliased `INNER JOIN` inferred from navigation metadata.
-    pub fn try_inner_join_navigation_as<J: Entity>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Inner, Some(alias))
-    }
-
-    /// Adds an aliased `LEFT JOIN` inferred from navigation metadata.
-    pub fn try_left_join_navigation_as<J: Entity>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))
+        self.try_join_navigation::<J>(relation.name(), JoinType::Left, relation.alias())
     }
 
     /// Selects aggregate projections materialized by alias into DTOs.
@@ -1257,7 +1196,7 @@ impl<E: Entity> core::fmt::Debug for DbSetGroupedQuery<E> {
     }
 }
 
-/// Query builder returned by `DbSetQuery::include::<T>(...)` for a single
+/// Query builder returned by `DbSetQuery::include_one(relation)` for a single
 /// included navigation.
 pub struct DbSetQueryIncludeOne<E: Entity, J: Entity> {
     include_join_index: usize,
@@ -1281,18 +1220,16 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
         relation: crate::Relation<E, K, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let mut graph = self;
-        graph.query = graph.query.where_has_relation(relation, filter)?;
-        Ok(graph)
+        self.where_has(relation, filter)
     }
 
     /// Filters roots by related rows while preserving the include's own join.
-    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         mut self,
-        navigation: &'static str,
+        relation: crate::Relation<E, K, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        self.query = self.query.where_has::<K>(navigation, filter)?;
+        self.query = self.query.where_has(relation, filter)?;
         Ok(self)
     }
 
@@ -1435,7 +1372,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
     }
 }
 
-/// Query builder returned by `DbSetQuery::include_many::<T>(...)` for a
+/// Query builder returned by `DbSetQuery::include_many(relation)` for a
 /// collection navigation.
 pub struct DbSetQueryIncludeMany<E: Entity, J: Entity> {
     query: DbSetQuery<E>,
@@ -1459,18 +1396,16 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         relation: crate::Relation<E, K, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let mut graph = self;
-        graph.query = graph.query.where_has_relation(relation, filter)?;
-        Ok(graph)
+        self.where_has(relation, filter)
     }
 
     /// Filters roots by related rows while preserving the include's own join.
-    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         mut self,
-        navigation: &'static str,
+        relation: crate::Relation<E, K, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        self.query = self.query.where_has::<K>(navigation, filter)?;
+        self.query = self.query.where_has(relation, filter)?;
         Ok(self)
     }
 
@@ -2172,6 +2107,19 @@ mod tests {
     }
     struct TenantNavigationRoot;
     struct TenantNavigationTarget;
+    impl NavigationRoot {
+        const ORDERS: crate::Relation<Self, NavigationTarget, crate::ToMany> =
+            crate::Relation::new("orders");
+    }
+    impl NavigationTarget {
+        const OWNER: crate::Relation<Self, NavigationRoot, crate::ToOne> =
+            crate::Relation::new("owner");
+    }
+    impl TenantNavigationTarget {
+        const OWNER: crate::Relation<Self, TenantNavigationRoot, crate::ToOne> =
+            crate::Relation::new("owner");
+    }
+
     #[derive(Clone)]
     struct SoftDeleteEntityUnderTest;
     struct BoolSoftDeleteEntity;
@@ -3234,7 +3182,7 @@ mod tests {
 
         let select = dbset
             .query()
-            .try_inner_join_navigation::<NavigationTarget>("orders")
+            .try_inner_join_navigation(NavigationRoot::ORDERS)
             .unwrap()
             .into_select_query();
 
@@ -3267,7 +3215,7 @@ mod tests {
 
         let select = dbset
             .query()
-            .try_left_join_navigation_as::<NavigationTarget>("orders", "orders")
+            .try_left_join_navigation(NavigationRoot::ORDERS.aliased("orders"))
             .unwrap()
             .into_select_query();
 
@@ -3298,7 +3246,9 @@ mod tests {
     fn dbset_query_rejects_unknown_navigation_join() {
         let error = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .try_inner_join_navigation::<NavigationTarget>("missing")
+            .try_inner_join_navigation(crate::Relation::<_, NavigationTarget, crate::ToOne>::new(
+                "missing",
+            ))
             .unwrap_err();
 
         assert!(
@@ -3312,7 +3262,9 @@ mod tests {
     fn dbset_query_rejects_navigation_join_target_mismatch() {
         let error = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .try_inner_join_navigation::<JoinedEntity>("orders")
+            .try_inner_join_navigation(crate::Relation::<_, JoinedEntity, crate::ToOne>::new(
+                "orders",
+            ))
             .unwrap_err();
 
         assert!(
@@ -3328,14 +3280,14 @@ mod tests {
         let error = children
             .query()
             .select(NavigationTarget::id)
-            .include::<NavigationRoot>("owner")
+            .include_one(NavigationTarget::OWNER)
             .err()
             .expect("partial root");
         assert!(error.message().contains("owner_id"));
         let complete = children
             .query()
             .select((NavigationTarget::owner_id, NavigationTarget::id))
-            .include::<NavigationRoot>("owner")
+            .include_one(NavigationTarget::OWNER)
             .unwrap();
         assert_eq!(complete.select_query().unwrap().projection.len(), 3);
 
@@ -3345,7 +3297,7 @@ mod tests {
         let error = parents
             .query()
             .select((ROOT_ID, extra))
-            .include_many::<NavigationTarget>("orders")
+            .include_many(NavigationRoot::ORDERS)
             .err()
             .expect("extra projection");
         assert!(error.message().contains("discard extra projected columns"));
@@ -3353,7 +3305,7 @@ mod tests {
             parents
                 .query()
                 .select(ROOT_ID)
-                .include_many::<NavigationTarget>("orders")
+                .include_many(NavigationRoot::ORDERS)
                 .is_ok()
         );
     }
@@ -3362,7 +3314,7 @@ mod tests {
     fn dbset_query_include_projects_root_and_prefixed_related_columns() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_as::<NavigationRoot>("owner", "owner")
+            .include_one(NavigationTarget::OWNER)
             .unwrap();
 
         let select = include.select_query().unwrap();
@@ -3387,7 +3339,7 @@ mod tests {
     fn compiled_include_sql_preserves_projection_aliases_soft_delete_and_params() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_as::<NavigationRoot>("owner", "owner")
+            .include_one(NavigationTarget::OWNER)
             .unwrap()
             .filter(Predicate::gt(
                 Expr::Column(ColumnRef::new(
@@ -3416,7 +3368,7 @@ mod tests {
     fn dbset_query_include_applies_included_soft_delete_filter_to_join_on() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_as::<NavigationRoot>("owner", "owner")
+            .include_one(NavigationTarget::OWNER)
             .unwrap();
 
         let select = include.select_query().unwrap();
@@ -3452,7 +3404,7 @@ mod tests {
         let set = DbSet::<TenantNavigationTarget>::disconnected();
         assert!(
             set.query()
-                .where_has::<TenantNavigationRoot>("owner", predicate())
+                .where_has(TenantNavigationTarget::OWNER, predicate())
                 .err()
                 .unwrap()
                 .message()
@@ -3464,7 +3416,7 @@ mod tests {
                 column_name: "tenant_id",
                 value: SqlValue::I64(42),
             })
-            .where_has_as::<TenantNavigationRoot>("owner", "t", predicate())
+            .where_has(TenantNavigationTarget::OWNER.aliased("t"), predicate())
             .unwrap();
         let compiled = root
             .compile_rows(&root.effective_select_query().unwrap(), false)
@@ -3476,7 +3428,7 @@ mod tests {
         );
         let root = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .where_missing::<NavigationRoot>("owner", predicate())
+            .where_missing(NavigationTarget::OWNER, predicate())
             .unwrap();
         let compiled = root
             .compile_rows(&root.effective_select_query().unwrap(), false)
@@ -3493,7 +3445,7 @@ mod tests {
                 column_name: "tenant_id",
                 value: SqlValue::I64(42),
             })
-            .include_as::<TenantNavigationRoot>("owner", "owner")
+            .include_one(TenantNavigationTarget::OWNER)
             .unwrap();
 
         let select = include.select_query().unwrap();
@@ -3541,7 +3493,7 @@ mod tests {
                 column_name: "tenant_id",
                 value: SqlValue::I64(42),
             })
-            .include_as::<TenantNavigationRoot>("owner", "owner")
+            .include_one(TenantNavigationTarget::OWNER)
             .unwrap();
 
         let compiled = SqlServerCompiler::compile_select(&include.select_query().unwrap()).unwrap();
@@ -3557,7 +3509,7 @@ mod tests {
     fn dbset_query_include_fails_closed_for_included_tenant_without_active_tenant() {
         let include = DbSet::<TenantNavigationTarget>::disconnected()
             .query()
-            .include_as::<TenantNavigationRoot>("owner", "owner")
+            .include_one(TenantNavigationTarget::OWNER)
             .unwrap();
 
         let error = include.select_query().unwrap_err();
@@ -3573,7 +3525,7 @@ mod tests {
     fn dbset_query_include_supports_chained_filter_order_and_pagination() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_as::<NavigationRoot>("owner", "owner")
+            .include_one(NavigationTarget::OWNER)
             .unwrap()
             .filter(Predicate::gt(
                 Expr::Column(ColumnRef::new(
@@ -3616,9 +3568,12 @@ mod tests {
 
     #[test]
     fn dbset_query_include_rejects_collection_navigation() {
-        let result = DbSet::<NavigationRoot>::disconnected()
-            .query()
-            .include::<NavigationTarget>("orders");
+        let result =
+            DbSet::<NavigationRoot>::disconnected()
+                .query()
+                .include_one(crate::Relation::<_, NavigationTarget, crate::ToOne>::new(
+                    "orders",
+                ));
         let error = match result {
             Ok(_) => panic!("expected collection include to be rejected"),
             Err(error) => error,
@@ -3631,7 +3586,7 @@ mod tests {
     fn dbset_query_include_many_projects_root_and_prefixed_related_columns() {
         let include = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .include_many_as::<NavigationTarget>("orders", "orders")
+            .include_many(NavigationRoot::ORDERS)
             .unwrap();
 
         let select = include.select_query().unwrap();
@@ -3659,7 +3614,7 @@ mod tests {
     fn compiled_include_many_sql_preserves_grouping_projection_and_root_soft_delete() {
         let include = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .include_many_as::<NavigationTarget>("orders", "orders")
+            .include_many(NavigationRoot::ORDERS)
             .unwrap()
             .filter(Predicate::gte(
                 Expr::Column(ColumnRef::new(
@@ -3688,7 +3643,9 @@ mod tests {
     fn dbset_query_include_many_rejects_non_collection_navigation() {
         let result = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_many::<NavigationRoot>("owner");
+            .include_many(crate::Relation::<_, NavigationRoot, crate::ToMany>::new(
+                "owner",
+            ));
         let error = match result {
             Ok(_) => panic!("expected non-collection include_many to be rejected"),
             Err(error) => error,
@@ -3702,7 +3659,7 @@ mod tests {
         let include = DbSet::<NavigationRoot>::disconnected()
             .query()
             .take(10)
-            .include_many_as::<NavigationTarget>("orders", "orders")
+            .include_many(NavigationRoot::ORDERS)
             .unwrap();
 
         let error = include.select_query().unwrap_err();
@@ -3714,7 +3671,7 @@ mod tests {
     async fn qry011_split_query_prepares_reads_before_requiring_a_connection() {
         let error = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .include_many_as::<NavigationTarget>("orders", "orders")
+            .include_many(NavigationRoot::ORDERS)
             .unwrap()
             .split_query()
             .all()
@@ -4017,7 +3974,7 @@ mod tests {
     fn scalar_aggregate_query_preserves_explicit_join_and_aliased_column() {
         let query = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .try_left_join_navigation_as::<NavigationTarget>("orders", "orders")
+            .try_left_join_navigation(NavigationRoot::ORDERS.aliased("orders"))
             .unwrap()
             .filter(Predicate::gt(
                 Expr::from(NavigationTarget::owner_id.aliased("orders")),
@@ -4115,7 +4072,7 @@ mod tests {
     fn grouped_query_preserves_explicit_navigation_alias_join() {
         let grouped = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .try_left_join_navigation_as::<NavigationTarget>("orders", "orders")
+            .try_left_join_navigation(NavigationRoot::ORDERS.aliased("orders"))
             .unwrap()
             .filter(Predicate::gt(
                 Expr::from(NavigationTarget::owner_id.aliased("orders")),
@@ -4166,7 +4123,7 @@ mod tests {
         let filter = || Predicate::gt(Expr::from(owner), Expr::value(SqlValue::I64(10)));
         let before = set
             .query()
-            .try_left_join_navigation_as::<NavigationTarget>("orders", "o")
+            .try_left_join_navigation(NavigationRoot::ORDERS.aliased("o"))
             .unwrap()
             .filter(filter())
             .group_by(owner)
@@ -4176,7 +4133,7 @@ mod tests {
             .group_by(owner)
             .unwrap()
             .filter(filter())
-            .try_left_join_navigation_as::<NavigationTarget>("orders", "o")
+            .try_left_join_navigation(NavigationRoot::ORDERS.aliased("o"))
             .unwrap();
         let compile = |group: super::DbSetGroupedQuery<NavigationRoot>| {
             let mut report = group

@@ -91,7 +91,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let inspected = tx
         .orders
         .query_with(sql_orm::query::SelectQuery::from_entity_as::<Order>("r"))
-        .with(path)
+        .include(path)
         .order_by(o.id.aliased("r").asc());
     let plan = inspected.inspect(QueryTerminal::All)?;
     let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -131,10 +131,10 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let base = tx
         .orders
         .query()
-        .with(o.lines)
-        .with(path)
-        .with(path)
-        .with(o.payments);
+        .include(o.lines)
+        .include(path)
+        .include(path)
+        .include(o.payments);
     let orders = base
         .clone()
         .where_has_path(path, p.name.eq("shared"))?
@@ -205,7 +205,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let filtered = tx
         .orders
         .query()
-        .with(path)
+        .include(path)
         .filter_included(p.id.aliased("product").eq(2))
         .filter(o.id.eq(1))
         .first()
@@ -285,7 +285,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let joined = tx.orders.query().left_join_relation(path)?;
     let joined_graph = joined
         .clone()
-        .with(path)
+        .include(path)
         .filter(o.id.eq(1))
         .first()
         .await?
@@ -319,7 +319,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         .with_tenant(Tenant { tenant_id: 8 })
         .orders
         .query()
-        .with(path)
+        .include(path)
         .all()
         .await?;
     assert_eq!(other.len(), 1);

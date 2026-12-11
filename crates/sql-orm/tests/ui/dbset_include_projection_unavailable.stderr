@@ -6,7 +6,7 @@ error[E0599]: no method named `select` found for struct `DbSetQueryIncludeOne<E,
 42 | |             .orders
 43 | |             .query()
    | |              ------- method `select` is available on `DbSetQuery<Order>`
-44 | |             .include::<User>("user")
+44 | |             .include_one(Order::fields().user)
 45 | |             .unwrap()
 46 | |             .select(User::id);
    | |             -^^^^^^ method not found in `DbSetQueryIncludeOne<Order, User>`
@@ -21,7 +21,7 @@ error[E0599]: no method named `all_as` found for struct `DbSetQueryIncludeOne<E,
 49 | |             .orders
 50 | |             .query()
    | |              ------- method `all_as` is available on `DbSetQuery<Order>`
-51 | |             .include::<User>("user")
+51 | |             .include_one(Order::fields().user)
 52 | |             .unwrap()
 53 | |             .all_as::<UserDto>();
    | |_____________-^^^^^^
@@ -40,7 +40,7 @@ error[E0599]: no method named `select` found for struct `DbSetQueryIncludeMany<E
 56 | |             .users
 57 | |             .query()
    | |              ------- method `select` is available on `DbSetQuery<User>`
-58 | |             .include_many::<Order>("orders")
+58 | |             .include_many(User::fields().orders)
 59 | |             .unwrap()
 60 | |             .select(User::id);
    | |             -^^^^^^ method not found in `DbSetQueryIncludeMany<User, Order>`
@@ -55,7 +55,7 @@ error[E0599]: no method named `all_as` found for struct `DbSetQueryIncludeMany<E
 63 | |             .users
 64 | |             .query()
    | |              ------- method `all_as` is available on `DbSetQuery<User>`
-65 | |             .include_many::<Order>("orders")
+65 | |             .include_many(User::fields().orders)
 66 | |             .unwrap()
 67 | |             .all_as::<UserDto>();
    | |_____________-^^^^^^

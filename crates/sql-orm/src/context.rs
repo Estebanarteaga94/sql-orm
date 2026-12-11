@@ -1616,7 +1616,7 @@ impl<E: Entity> DbSet<E> {
     pub async fn load_collection<J>(
         &self,
         entity: &mut E,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, crate::ToMany>,
     ) -> Result<(), OrmError>
     where
         E: EntityPrimaryKey + IncludeCollection<J>,
@@ -1629,6 +1629,7 @@ impl<E: Entity> DbSet<E> {
             + TenantScopedEntity
             + 'static,
     {
+        let navigation = relation.name();
         let related = self
             .explicit_collection_query::<J>(entity, navigation)?
             .all()
@@ -1642,7 +1643,7 @@ impl<E: Entity> DbSet<E> {
     pub async fn load_collection_tracked<J>(
         &self,
         tracked: &mut Tracked<E>,
-        navigation: &'static str,
+        relation: crate::Relation<E, J, crate::ToMany>,
     ) -> Result<(), OrmError>
     where
         E: EntityPrimaryKey + IncludeCollection<J>,
@@ -1655,6 +1656,7 @@ impl<E: Entity> DbSet<E> {
             + TenantScopedEntity
             + 'static,
     {
+        let navigation = relation.name();
         let related = self
             .explicit_collection_query::<J>(tracked.current(), navigation)?
             .all()

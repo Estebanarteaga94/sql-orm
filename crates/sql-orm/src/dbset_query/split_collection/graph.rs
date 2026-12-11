@@ -250,6 +250,11 @@ impl<E: IncludeCollection<J>, J> IncludeCardinality<E, J> for crate::ToMany {
 
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
     /// Loads a named relation in batches after reading the filtered roots.
+    pub fn include(self, relation: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
+        DbSetQueryIncludes::new(self).include(relation)
+    }
+
+    /// Alias for the typed include.
     pub fn with<J, C>(
         self,
         relation: impl IncludePath<E, Target = J, Cardinality = C>,
@@ -257,7 +262,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
     where
         J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
     {
-        DbSetQueryIncludes::new(self).with(relation)
+        self.include(relation)
     }
 }
 
@@ -282,15 +287,20 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
     }
 
     /// Adds a navigation path. Shared prefixes and repeated paths use one load.
-    pub fn with<J, C>(mut self, relation: impl IncludePath<E, Target = J, Cardinality = C>) -> Self
-    where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
+    pub fn include(mut self, relation: impl IncludePath<E>) -> Self {
         self.typed = true;
         if self.error.is_none() {
             self.error = relation.register(&mut self, None).err();
         }
         self
+    }
+
+    /// Alias for the typed include.
+    pub fn with<J, C>(self, relation: impl IncludePath<E, Target = J, Cardinality = C>) -> Self
+    where
+        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
+    {
+        self.include(relation)
     }
 
     fn add_typed_path<J, C>(&mut self, relation: crate::Relation<E, J, C>) -> Result<(), OrmError>
@@ -375,45 +385,33 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         });
     }
 
-    pub fn include<J>(self, navigation: &'static str) -> Result<Self, OrmError>
-    where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-        E: IncludeNavigation<J>,
-    {
-        self.include_as::<J>(navigation, navigation)
-    }
-    pub fn include_as<J>(
+    pub fn include_one<J>(
         mut self,
-        navigation: &'static str,
-        alias: &'static str,
+        relation: crate::Relation<E, J, crate::ToOne>,
     ) -> Result<Self, OrmError>
     where
         J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
         E: IncludeNavigation<J>,
     {
-        let mut one = self.query.include_as::<J>(navigation, alias)?;
+        let navigation = relation.name();
+        let alias = relation.alias().unwrap_or(navigation);
+        let mut one = self.query.include_one(relation)?;
         let join = one.query.select_query.joins.remove(one.include_join_index);
         self.query = one.query;
         self.add_path::<J, crate::ToOne>(navigation, alias, join)?;
         Ok(self)
     }
-    pub fn include_many<J>(self, navigation: &'static str) -> Result<Self, OrmError>
-    where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-        E: IncludeCollection<J>,
-    {
-        self.include_many_as::<J>(navigation, navigation)
-    }
-    pub fn include_many_as<J>(
+    pub fn include_many<J>(
         mut self,
-        navigation: &'static str,
-        alias: &'static str,
+        relation: crate::Relation<E, J, crate::ToMany>,
     ) -> Result<Self, OrmError>
     where
         J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
         E: IncludeCollection<J>,
     {
-        let mut many = self.query.include_many_as::<J>(navigation, alias)?;
+        let navigation = relation.name();
+        let alias = relation.alias().unwrap_or(navigation);
+        let mut many = self.query.include_many(relation)?;
         let join = many
             .query
             .select_query
@@ -456,12 +454,12 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self.query = self.query.left_join::<J>(on);
         self
     }
-    pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         mut self,
-        nav: &'static str,
+        relation: crate::Relation<E, J, C>,
         predicate: Predicate,
     ) -> Result<Self, OrmError> {
-        self.query = self.query.where_missing::<J>(nav, predicate)?;
+        self.query = self.query.where_missing(relation, predicate)?;
         Ok(self)
     }
     pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
@@ -504,17 +502,15 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         relation: crate::Relation<E, J, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let mut graph = self;
-        graph.query = graph.query.where_has_relation(relation, filter)?;
-        Ok(graph)
+        self.where_has(relation, filter)
     }
 
-    pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
+    pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         mut self,
-        nav: &'static str,
+        relation: crate::Relation<E, J, C>,
         predicate: Predicate,
     ) -> Result<Self, OrmError> {
-        self.query = self.query.where_has::<J>(nav, predicate)?;
+        self.query = self.query.where_has(relation, predicate)?;
         Ok(self)
     }
 
@@ -730,6 +726,11 @@ where
     }
 
     /// Adds a typed sibling to an existing include.
+    pub fn include(self, relation: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
+        self.into_graph().include(relation)
+    }
+
+    /// Alias for the typed include.
     pub fn with<K, C>(
         self,
         relation: impl IncludePath<E, Target = K, Cardinality = C>,
@@ -737,47 +738,28 @@ where
     where
         K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
     {
-        self.into_graph().with(relation)
+        self.include(relation)
     }
 
-    pub fn include<K>(self, navigation: &'static str) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeNavigation<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include::<K>(navigation)
-    }
-    pub fn include_as<K>(
+    pub fn include_one<K>(
         self,
-        navigation: &'static str,
-        alias: &'static str,
+        relation: crate::Relation<E, K, crate::ToOne>,
     ) -> Result<DbSetQueryIncludes<E>, OrmError>
     where
         E: IncludeNavigation<K>,
         K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
     {
-        self.into_graph().include_as::<K>(navigation, alias)
+        self.into_graph().include_one(relation)
     }
     pub fn include_many<K>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, K, crate::ToMany>,
     ) -> Result<DbSetQueryIncludes<E>, OrmError>
     where
         E: IncludeCollection<K>,
         K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
     {
-        self.into_graph().include_many::<K>(navigation)
-    }
-    pub fn include_many_as<K>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeCollection<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include_many_as::<K>(navigation, alias)
+        self.into_graph().include_many(relation)
     }
 }
 
@@ -827,6 +809,11 @@ where
     }
 
     /// Adds a typed sibling to an existing include.
+    pub fn include(self, relation: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
+        self.into_graph().include(relation)
+    }
+
+    /// Alias for the typed include.
     pub fn with<K, C>(
         self,
         relation: impl IncludePath<E, Target = K, Cardinality = C>,
@@ -834,46 +821,27 @@ where
     where
         K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
     {
-        self.into_graph().with(relation)
+        self.include(relation)
     }
 
-    pub fn include<K>(self, navigation: &'static str) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeNavigation<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include::<K>(navigation)
-    }
-    pub fn include_as<K>(
+    pub fn include_one<K>(
         self,
-        navigation: &'static str,
-        alias: &'static str,
+        relation: crate::Relation<E, K, crate::ToOne>,
     ) -> Result<DbSetQueryIncludes<E>, OrmError>
     where
         E: IncludeNavigation<K>,
         K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
     {
-        self.into_graph().include_as::<K>(navigation, alias)
+        self.into_graph().include_one(relation)
     }
     pub fn include_many<K>(
         self,
-        navigation: &'static str,
+        relation: crate::Relation<E, K, crate::ToMany>,
     ) -> Result<DbSetQueryIncludes<E>, OrmError>
     where
         E: IncludeCollection<K>,
         K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
     {
-        self.into_graph().include_many::<K>(navigation)
-    }
-    pub fn include_many_as<K>(
-        self,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeCollection<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include_many_as::<K>(navigation, alias)
+        self.into_graph().include_many(relation)
     }
 }

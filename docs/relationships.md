@@ -102,7 +102,7 @@ Use `left_join::<T>(...)` when the relationship can be missing or when you need 
 
 ## Materialization
 
-The default public `DbSetQuery<T>` materializes entities from the base table (`T`). Joins are used to filter or order through related tables. A first `include::<T>(...)` cut exists for single navigations and explicitly constructs one related `Navigation<T>`.
+The default public `DbSetQuery<T>` materializes entities from the base table (`T`). Joins are used to filter or order through related tables. Use `include(relation)` for a batched graph and `include_one(relation)?` for a joined single navigation.
 
 ## Navigation Surface
 
@@ -223,7 +223,7 @@ duplicate links, composite keys, tenant boundaries or soft-deleted join rows.
 let lists = db
     .users
     .query()
-    .try_left_join_navigation_as::<TodoList>("lists", "lists")?
+    .try_left_join_navigation(User::fields().lists.aliased("lists"))?
     .filter(TodoList::id.aliased("lists").gt(0_i64))
     .all()
     .await?;
@@ -235,7 +235,7 @@ target table matches the joined entity type. It uses `local_columns` and
 This is not eager loading: the query still materializes the root entity or an
 explicit projection only.
 
-### `include(...)` for Single Navigations
+### `include_one(relation)` for a joined single navigation
 
 The current eager-loading API is explicit and supports `belongs_to` / `has_one`:
 
@@ -243,7 +243,7 @@ The current eager-loading API is explicit and supports `belongs_to` / `has_one`:
 let lists = db
     .todo_lists
     .query()
-    .include::<User>("owner")?
+    .include_one(TodoList::fields().owner)?
     .all()
     .await?;
 ```
@@ -259,7 +259,7 @@ semantics: a related row hidden by tenant or soft-delete policy leaves the
 navigation empty instead of dropping the root entity. Tenant-scoped included
 entities fail closed when the context has no compatible active tenant.
 
-`include_as::<T>("owner", "owner_alias")` is available when the query needs a
+`include_one(TodoList::fields().owner.aliased("owner_alias"))` is available when the query needs a
 specific SQL table alias.
 
 The include query can still be refined before execution with root or aliased
@@ -269,7 +269,7 @@ related predicates:
 let lists = db
     .todo_lists
     .query()
-    .include_as::<User>("owner", "owner")?
+    .include_one(TodoList::fields().owner)?
     .filter(User::id.aliased("owner").gt(0_i64))
     .order_by(User::id.aliased("owner").desc())
     .take(20)
@@ -288,7 +288,7 @@ entities and attaches a `Navigation<T>`.
 let users = db
     .users
     .query()
-    .include_many_as::<TodoList>("lists", "lists")?
+    .include_many(User::fields().lists)?
     .max_joined_rows(2_000)
     .all()
     .await?;
@@ -318,7 +318,7 @@ materialized root entity:
 let mut user = db.users.find(7_i64).await?.expect("user");
 
 db.users
-    .load_collection::<TodoList>(&mut user, "lists")
+    .load_collection(&mut user, User::fields().lists)
     .await?;
 
 let lists = user.lists.as_slice();
@@ -330,7 +330,7 @@ For tracked entities, use the tracked variant:
 let mut user = db.users.find_tracked(7_i64).await?.expect("user");
 
 db.users
-    .load_collection_tracked::<TodoList>(&mut user, "lists")
+    .load_collection_tracked(&mut user, User::fields().lists)
     .await?;
 ```
 
@@ -498,9 +498,9 @@ Navigation support depends on earlier internal work:
 ## Limits
 
 - Both include builders support chaining independent relationships of the root with batched reads.
-- `include::<T>(...)` supports one `belongs_to` or `has_one` navigation.
-- `include_many::<T>(...)` currently supports one `has_many` navigation, defaults to join loading with a 10,000 joined-row safety limit, exposes explicit `split_query()`, and uses batched reads for first and paginated roots.
-- `load_collection::<T>(...)` currently supports `has_many` collection loading for single-column root primary keys.
+- `include_one(relation)` supports one `belongs_to` or `has_one` navigation.
+- `include_many(relation)` currently supports one `has_many` navigation, defaults to join loading with a 10,000 joined-row safety limit, exposes explicit `split_query()`, and uses batched reads for first and paginated roots.
+- `load_collection(&mut entity, relation)` currently supports `has_many` collection loading for single-column root primary keys.
 - Lazy wrappers exist, but they do not query by themselves; there is no automatic single-navigation lazy loader yet.
 - No automatic projection of joined entity graphs.
 - Tenant and soft-delete automatic filters apply to the root entity and to explicitly included entities; filters on manually joined entities must be explicit.

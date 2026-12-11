@@ -1,8 +1,8 @@
 error[E0308]: mismatched types
-  --> tests/ui/navigation_load_collection_requires_mut.rs:35:56
+  --> tests/ui/navigation_load_collection_requires_mut.rs:35:48
    |
-35 |         let _future = db.users.load_collection::<Post>(&user, "posts");
-   |                                ----------------------- ^^^^^ types differ in mutability
+35 |         let _future = db.users.load_collection(&user, User::fields().posts);
+   |                                --------------- ^^^^^ types differ in mutability
    |                                |
    |                                arguments to this method are incorrect
    |

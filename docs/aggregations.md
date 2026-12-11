@@ -320,7 +320,7 @@ combine two aggregate results with an operator.
 - Joins configured before `count`, `exists`, scalar aggregates or `group_by`
   are preserved in the aggregate query AST.
 - Navigation aliases are supported only through the existing explicit helpers
-  such as `try_left_join_navigation_as::<T>("nav", "alias")`, followed by
+  such as `try_left_join_navigation(relation.aliased("alias"))`, followed by
   aliased columns like `T::column.aliased("alias")` in `group_by`,
   `select_aggregate`, `having`, `order_by` or scalar aggregate expressions.
 - `group_by` over an aliased column does not infer a join. If the alias was not
@@ -341,7 +341,7 @@ Use `having` to select groups by their totals.
 ```rust
 let totals = db.users.query()
     .group_by(User::id)?
-    .try_inner_join_navigation_as::<Order>("orders", "o")?
+    .try_inner_join_navigation(User::fields().orders.aliased("o"))?
     .filter(Order::total_cents.aliased("o").gt(0_i64))
     .select_aggregate((
         AggregateProjection::group_key(User::id),

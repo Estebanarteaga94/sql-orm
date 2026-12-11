@@ -345,7 +345,7 @@ Include a related entity:
 let posts = db
     .posts
     .query()
-    .include::<User>("user")?
+    .include(Post::fields().user)
     .all()
     .await?;
 
@@ -358,8 +358,7 @@ Include a collection:
 let users = db
     .users
     .query()
-    .include_many_as::<Post>("posts", "posts")?
-    .max_joined_rows(2_000)
+    .include(User::fields().posts)
     .all()
     .await?;
 

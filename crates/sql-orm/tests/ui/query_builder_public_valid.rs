@@ -56,9 +56,9 @@ fn accept_query(_query: DbSetQuery<User>) {}
 fn main() {
     let _build_query = |db: &AppDbContext| {
         let _qry013_graph = db.users.query()
-            .include_many::<Order>("orders").unwrap()
-            .include::<Profile>("featured").unwrap()
-            .include_many_as::<Order>("selected_orders", "chosen").unwrap()
+            .include(User::fields().orders)
+            .include(User::fields().featured)
+            .include(User::fields().selected_orders.aliased("chosen"))
             .filter_included(Order::total_cents.aliased("chosen").gte(100_i64))
             .order_by(User::id.asc()).take(1).first();
         accept_query(
@@ -93,14 +93,14 @@ fn main() {
         let _navigation_join_query = db
             .users
             .query()
-            .try_inner_join_navigation_as::<Order>("orders", "orders")
+            .try_inner_join_navigation(User::fields().orders.aliased("orders"))
             .unwrap()
             .filter(Order::total_cents.aliased("orders").gte(1000_i64));
 
         let _include_query = db
             .orders
             .query()
-            .include::<User>("user")
+            .include_one(Order::fields().user)
             .unwrap()
             .filter(User::id.aliased("user").gt(0_i64))
             .order_by(User::id.aliased("user").desc())
@@ -109,7 +109,7 @@ fn main() {
         let _include_many_query = db
             .users
             .query()
-            .include_many_as::<Order>("orders", "orders")
+            .include_many(User::fields().orders)
             .unwrap()
             .join_strategy()
             .max_joined_rows(1_000)
@@ -119,14 +119,14 @@ fn main() {
         let _include_many_split_query = db
             .users
             .query()
-            .include_many::<Order>("orders")
+            .include_many(User::fields().orders)
             .unwrap()
             .split_query();
 
         let _include_many_unbounded_join = db
             .users
             .query()
-            .include_many::<Order>("orders")
+            .include_many(User::fields().orders)
             .unwrap()
             .unbounded_join();
 
@@ -138,7 +138,7 @@ fn main() {
             selected_orders: LazyCollection::unloaded(),
             featured: LazyNavigation::unloaded(),
         };
-        let _load_collection = db.users.load_collection::<Order>(&mut user, "orders");
+        let _load_collection = db.users.load_collection(&mut user, User::fields().orders);
 
         let mut tracked_user = Tracked::from_loaded(User {
             id: 1,
@@ -150,6 +150,6 @@ fn main() {
         });
         let _load_tracked_collection =
             db.users
-                .load_collection_tracked::<Order>(&mut tracked_user, "orders");
+                .load_collection_tracked(&mut tracked_user, User::fields().orders);
     };
 }

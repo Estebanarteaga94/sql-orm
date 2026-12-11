@@ -95,7 +95,7 @@ impl Parse for Query {
                 input.parse::<kw::include>()?;
                 loop {
                     let (path, _) = query.path(input, false)?;
-                    query.steps.push(quote!(.with(#path)));
+                    query.steps.push(quote!(.include(#path)));
                     if !input.peek(Token![,]) {
                         break;
                     }

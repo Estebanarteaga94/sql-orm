@@ -8,6 +8,12 @@ pre-release surfaces.
 
 ## Unreleased
 
+- **Breaking change.** Navigation APIs take generated relationship descriptors. Use
+  `query.include(User::fields().posts)` for a batched graph. For the previous
+  joined loader, use `include_one(relation)?` or `include_many(relation)?`.
+  Pass the same descriptors to navigation joins, related subqueries and explicit
+  collection loads. [Migration examples](docs/query-builder.md#migrating-relation-names).
+
 - Explicit mutations of tracked relationships with a simple foreign key can move a dependent to a different parent, insert a new dependent, or clear an optional relationship with `SET NULL`. Saving rejects conflicting assignments and removal of a required relationship without an explicit delete. See the [FK move and conflict fixtures](https://github.com/Estebanarteaga94/mssql-orm/tree/024eca7/crates/sql-orm/tests), [dependent inserts](https://github.com/Estebanarteaga94/mssql-orm/commit/f9c06c0) and [nullable removals](https://github.com/Estebanarteaga94/mssql-orm/commit/451fe4a).
 - Query compilation checks pagination bounds (`93cf8ae`) and table/alias scope (`85dace9`). First-row terminals cap the SQL result where supported (`eb67db2`). Entity reads and includes validate explicit root projections before acquiring a connection (`a9f7e23`).
 - Collection includes enforce their joined-row limit during the driver read (`9aa3cd1`). A dedicated CI job defines SQL Server integration checks (`f51f8d2`).

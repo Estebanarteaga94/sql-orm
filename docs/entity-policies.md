@@ -359,12 +359,12 @@ This contract applies to rc.2 and the development checkout.
 | Read path | Predicates supplied by the ORM | What the caller supplies |
 | --- | --- | --- |
 | Root, `db.orders.query()` | `orders.tenant_id = @Pn AND orders.deleted_at IS NULL` in `WHERE`. A missing required tenant fails before execution. | Business filters on the order. |
-| Navigation, `.include::<Customer>("customer")?` | The root filters above, plus the FK match, customer tenant and customer visibility in the `LEFT JOIN … ON`. Collection includes apply the same destination rules. | The navigation to load. A visible order with a missing, deleted or other-tenant customer still appears with an empty navigation. |
+| Navigation, `.include_one(Order::fields().customer)?` | The root filters above, plus the FK match, customer tenant and customer visibility in the `LEFT JOIN … ON`. Collection includes apply the same destination rules. | The navigation to load. A visible order with a missing, deleted or other-tenant customer still appears with an empty navigation. |
 | Manual `left_join::<Customer>(on)` | The root filters above. | The full `on` predicate: FK match, `customers.tenant_id = @Pn` and `customers.deleted_at IS NULL`. A join adds a row source; use a projection for related fields. |
 | `db.raw::<OrderCard>(sql)` | The raw query preserves the supplied SQL. | Write and bind both sides' predicates, including the root filters in `WHERE`. Binding the same tenant at both references can use one repeated placeholder. |
 
 For an include, the caller writes
-`db.orders.query().include::<Customer>("customer")?.all().await?`.
+`db.orders.query().include_one(Order::fields().customer)?.all().await?`.
 For a manual join, build the corresponding match condition. Here
 `tenant_id` is the tenant value from the request context. The explicit column
 references use the policy column names mapped in this example.

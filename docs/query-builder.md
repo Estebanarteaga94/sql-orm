@@ -10,6 +10,28 @@ This guide describes the local `0.2.0-rc.2` implementation reviewed on
 in [the agent backlog](query-construction-tasks.md).
 Task status is tracked separately. Local changes since that review are identified below.
 
+## Migrating relation names
+
+Pass a relationship from the root model's `fields()`. For example,
+`db.orders.query().include(Order::fields().items).first().await?` loads one
+order with all its visible items. The same `include` accepts a singular
+relationship or a nested path, such as `o.items.then(i.product)`. Its builder
+supports filters, ordering and pagination immediately. The `include` clause
+inside `query!` uses the same operation.
+
+| Previous call | Current call |
+| --- | --- |
+| `include::<Customer>("customer")?` | `include(o.customer)` for a batched graph, or `include_one(o.customer)?` to preserve the single left join |
+| `include_many::<Item>("items")?` | `include(o.items)` for a batched graph, or `include_many(o.items)?` for explicit join/split strategy controls |
+| `where_has::<Item>("items", predicate)?` | `where_has(o.items, predicate)?` |
+| `try_left_join_navigation_as::<Customer>("customer", "buyer")?` | `try_left_join_navigation(o.customer.aliased("buyer"))?` |
+| `load_collection::<Item>(&mut order, "items").await?` | `load_collection(&mut order, o.items).await?` |
+
+Here `o` is `Order::fields()` and `i` is `Item::fields()`. The descriptor
+selects the mapped relationship even when two fields point at the same table.
+Only an explicit SQL alias needs a string. Existing `.with(path)` calls remain
+an alias for `.include(path)`.
+
 ## Read guarantees by version
 
 For these examples, `db.orders.query()` reads `sales.orders`, `id` is a
@@ -114,24 +136,24 @@ include loads both visible lines.
 
 ```rust
 let orders = db.orders.query()
-    .where_has::<Line>("lines", Line::backordered.eq(true))?
-    .include_many::<Line>("lines")?
+    .where_has(Order::fields().lines, Line::backordered.eq(true))?
+    .include(Order::fields().lines)
     .all().await?;
 ```
 
 `where_has` also works after a singular or collection include.
-Use `where_missing::<Line>("lines", filter)?` for `NOT EXISTS`, or
+Use `where_missing(Order::fields().lines, filter)?` for `NOT EXISTS`, or
 `where_in_subquery(Order::id, Line::order_id, filter)?` to test membership
 against a single selected column. These methods return a builder. The
 `exists().await` terminal on a query still returns a boolean.
 
 For a self-relation, give the child its own alias, for example
-`where_has_as::<Employee>("reports", "report", Employee::active.aliased("report").eq(true))?`.
+`where_has(Employee::fields().reports.aliased("report"), Employee::active.aliased("report").eq(true))?`.
 A nested alias can reuse a name from an outer scope and then hides it.
 Inner and outer expressions share the statement's parameter sequence and budget.
 
 For combinations such as `OR`, build a predicate from the same root builder
-with `related_subquery::<Line>("lines", None, filter)?`, followed by
+with `related_subquery(Order::fields().lines, filter)?`, followed by
 `.exists()`, `.not_exists()` or `.contains(outer_expr, selected_expr)`.
 The facade applies the child entity's default soft-delete visibility and the
 current tenant independently of the root's visibility. Manually built ASTs
@@ -219,7 +241,7 @@ An empty page returns `None`. A root with no children has a loaded empty collect
 ```rust
 let customer = db.customers.query()
     .order_by(Customer::id.asc())
-    .include_many::<Order>("orders")?
+    .include_many(Customer::fields().orders)?
     .first().await?;
 ```
 
@@ -227,7 +249,7 @@ Place `take(n)` or `paginate(page)` before or after the include. A window
 orders by root columns and uses the root primary key to break ties. Without
 explicit ordering it uses the root primary key ascending. On an existing
 page, `first()` preserves the offset. Use `where_has` to qualify roots by
-child values and `filter_collection` to restrict the children returned.
+child values and `filter_collection` on the specialized collection loader to restrict the children returned.
 
 ## Joins And Navigation Loading
 
@@ -258,25 +280,25 @@ helpers to infer the join predicate from `EntityMetadata.navigations`:
 let rows = db
     .customers
     .query()
-    .try_inner_join_navigation_as::<Order>("orders", "orders")?
+    .try_inner_join_navigation(Customer::fields().orders.aliased("orders"))?
     .filter(Order::total_cents.aliased("orders").gte(1000_i64))
     .all()
     .await?;
 ```
 
-The `_as` variants bind the joined table to a SQL alias and can be used with
+Calling `aliased("orders")` on the relation binds the joined table to a SQL alias and can be used with
 aliased public columns such as `Order::total_cents.aliased("orders")`.
 Navigation joins only build SQL joins; they do not materialize related entity
 graphs.
 
-For single navigations, `include::<T>(...)` performs eager loading through a
+For single navigations, `include_one(relation)` performs eager loading through a
 left join and attaches the related row to `Navigation<T>`:
 
 ```rust
 let orders = db
     .orders
     .query()
-    .include::<Customer>("customer")?
+    .include_one(Order::fields().customer)?
     .all()
     .await?;
 
@@ -290,7 +312,7 @@ ordering, limits and pagination before `all()` / `first()`:
 let orders = db
     .orders
     .query()
-    .include_as::<Customer>("customer", "customer")?
+    .include_one(Order::fields().customer)?
     .filter(Customer::email.aliased("customer").contains("@company.com"))
     .order_by(Customer::email.aliased("customer").asc())
     .take(20)
@@ -311,14 +333,13 @@ entity `tenant` and default `soft_delete` filters are added to the include
 the root row. Tenant-scoped included entities fail closed when the active
 tenant is missing, has a different column, or has an incompatible value.
 
-The current include cut supports `belongs_to` and `has_one`. `has_many` remains
-available through `include_many::<T>(...)` / `include_many_as::<T>(...)`:
+For explicit joined collection loading and joined-row limits, use `include_many(relation)`:
 
 ```rust
 let customers = db
     .customers
     .query()
-    .include_many_as::<Order>("orders", "orders")?
+    .include_many(Customer::fields().orders)?
     .max_joined_rows(2_000)
     .filter(Order::total_cents.aliased("orders").gte(1000_i64))
     .all()
@@ -329,20 +350,20 @@ let orders = customers[0].orders.as_slice();
 
 The filter on the `orders` alias above restricts the joined rows in `WHERE`,
 so the collection contains only matching orders. To load all visible orders
-for each qualifying customer, apply `where_has::<Order>("orders", filter)?`
+for each qualifying customer, apply `where_has(Customer::fields().orders, filter)?`
 and include the collection. Chain another include to load independent relationships of the same root.
 
 ```rust
 let order = db.orders.query()
-    .include::<Customer>("customer")?
-    .include_many::<OrderItem>("items")?
-    .include_many_as::<Payment>("payments", "p")?
+    .include(Order::fields().customer)
+    .include(Order::fields().items)
+    .include(Order::fields().payments.aliased("p"))
     .filter_included(Payment::amount_cents.aliased("p").gt(0_i64))
     .filter(Order::id.eq(order_id))
     .first().await?;
 ```
 
-The second include switches to split loading. The ORM reads the roots once,
+Typed includes use split loading from the first path. The ORM reads the roots once,
 then reads each relationship in batches of root keys on the same connection.
 Two items and two payments produce two entries in each collection. A missing
 customer yields an empty navigation. Use `filter_included` on the most recent
@@ -372,8 +393,8 @@ statement parameter budget after accounting for policies and child filters.
 
 ```rust
 let customers = db.customers.query()
-    .where_has::<Order>("orders", Order::total_cents.gte(1000_i64))?
-    .include_many::<Order>("orders")?
+    .where_has(Customer::fields().orders, Order::total_cents.gte(1000_i64))?
+    .include_many(Customer::fields().orders)?
     .split_query()
     .order_by(Customer::id.asc())
     .all().await?;
@@ -401,7 +422,7 @@ rewriting the root query:
 ```rust
 let mut customer = db.customers.find(7_i64).await?.expect("customer");
 db.customers
-    .load_collection::<Order>(&mut customer, "orders")
+    .load_collection(&mut customer, Customer::fields().orders)
     .await?;
 ```
 
@@ -432,7 +453,7 @@ or join alias. The ORM checks this before execution. An include applies
 distinctness to the full row of root and related columns.
 
 ```rust
-let joined = db.users.query().try_inner_join_navigation::<Post>("posts")?;
+let joined = db.users.query().try_inner_join_navigation(User::fields().posts)?;
 let row_count = joined.clone().take(1).count().await?;
 let author_count = joined.clone().count_distinct(User::id).await?;
 let authors = joined.select(User::id).distinct().order_by(User::id.asc())
@@ -527,8 +548,8 @@ include joins have the policy behavior described above.
 
 - The public query builder does not accept arbitrary SQL fragments.
 - Navigation joins are explicit and fallible.
-- `include::<T>(...)` supports `belongs_to` and `has_one`; `include_many::<T>(...)` supports one `has_many` with root pagination.
-- `include_many::<T>(...)` defaults to join loading with a 10,000 joined-row safety limit. Use `split_query()` for batched collection reads.
+- `include_one(relation)` supports `belongs_to` and `has_one`; `include_many(relation)` supports one `has_many` with root pagination.
+- `include_many(relation)` defaults to join loading with a 10,000 joined-row safety limit. Use `split_query()` for batched collection reads.
 - Direct `many_to_many` navigation is rejected; use an explicit join entity until relationship-update semantics are stable.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
 - Use `select_aggregate(...)?` for multiple totals in one SELECT. Aggregate arithmetic

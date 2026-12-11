@@ -150,7 +150,7 @@ pub trait TenantScopedEntity: core::Entity {
 /// Contract generated for entities that can receive an included single
 /// navigation value.
 ///
-/// This is used by `DbSetQuery::include::<T>(...)` for `belongs_to` and
+/// This is used by `DbSetQuery::include_one(relation)` for `belongs_to` and
 /// `has_one` navigations. Collection includes use a different loading strategy
 /// and are intentionally not part of this contract.
 pub trait IncludeNavigation<T>: core::Entity {
@@ -165,7 +165,7 @@ pub trait IncludeNavigation<T>: core::Entity {
 /// Contract generated for entities that can receive an included collection
 /// navigation value.
 ///
-/// This is used by `DbSetQuery::include_many::<T>(...)` for `has_many`
+/// This is used by `DbSetQuery::include_many(relation)` for `has_many`
 /// navigations. The query layer groups duplicate root rows before assigning
 /// the loaded collection.
 pub trait IncludeCollection<T>: core::Entity {

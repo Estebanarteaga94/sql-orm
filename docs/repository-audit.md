@@ -57,8 +57,8 @@ Verified runtime/query API in the root crate:
 - `DbSetQuery::filter`, `order_by`, `limit`, `take`, `paginate`, `count`
 - `DbSetQuery::exists`, `any`, `sum`, `avg`, `min`, `max`, `group_by`
 - `DbSetQuery::inner_join`, `left_join`, `join`
-- `DbSetQuery::try_inner_join_navigation`, `try_left_join_navigation`, and `_as` variants
-- `DbSetQuery::include`, `include_as`, `include_many`, `include_many_as`
+- `DbSetQuery::try_inner_join_navigation`, `try_left_join_navigation` with typed descriptors and optional aliases
+- `DbSetQuery::include`, `include_one`, `include_many`
 - `DbSetQuery::select`, `all_as::<T>()`, `first_as::<T>()`
 - `DbSetQuery::with_deleted`, `only_deleted`
 - `DbSetGroupedQuery::select_aggregate`, `try_select_aggregate`, `having`, `order_by`, `all_as::<T>()`, `first_as::<T>()`
@@ -127,7 +127,7 @@ These items exist only with explicit limits or partial scope:
 The following should not be documented as available behavior:
 
 - Field-level access or generated symbols for policy-contributed audit columns such as `Todo::created_at`.
-- Direct many-to-many navigation, automatic nested includes, automatic lazy loading and graph persistence beyond the validated simple-FK tracking slice.
+- Direct many-to-many navigation, automatic lazy loading and graph persistence beyond the validated simple-FK tracking slice.
 - Fully automatic table alias assignment for self-joins or repeated table joins.
 - Window functions, rollups, cubes and distinct aggregate APIs.
 - Complete composite-primary-key persistence across all public CRUD, Active Record and tracking paths.

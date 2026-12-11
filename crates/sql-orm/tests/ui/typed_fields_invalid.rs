@@ -31,3 +31,8 @@ fn disconnected_path() {
     let relation = Article::fields().author;
     let _ = relation.then(relation);
 }
+
+fn invalid_includes(query: DbSetQuery<Article>) {
+    let _ = query.clone().include("author");
+    let _ = query.include_many(Article::fields().author);
+}

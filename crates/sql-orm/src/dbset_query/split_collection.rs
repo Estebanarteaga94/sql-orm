@@ -525,7 +525,7 @@ mod tests {
         let set = DbSet::<Invoice>::disconnected();
         let include = set
             .query()
-            .include_many::<Line>("lines")
+            .include_many(Invoice::fields().lines)
             .unwrap()
             .join_strategy();
         assert!(
@@ -554,10 +554,10 @@ mod tests {
                 column_name: "tenant_id",
                 value: SqlValue::I64(7),
             })
-            .include_many::<Child>("children")
+            .include_many(Parent::fields().children)
             .unwrap()
             .filter_collection(Child::id.aliased("children").gt(4_i64))
-            .include_as::<Child>("featured", "one")
+            .include_one(Parent::fields().featured.aliased("one"))
             .unwrap();
         let plan = graph.prepare(true).unwrap();
         assert!(!plan.roots.sql.contains("JOIN"));
@@ -575,15 +575,15 @@ mod tests {
             assert!(stmt.sql.contains(&format!("[{alias}].[tenant_id] = @P")));
             assert_eq!(stmt.params.contains(&SqlValue::I64(4)), i == 0);
         }
-        let duplicates = || set.query().include_many::<Child>("children").unwrap();
+        let duplicates = || set.query().include_many(Parent::fields().children).unwrap();
         assert!(
             duplicates()
-                .include_many_as::<Child>("children", "other")
+                .include_many(Parent::fields().children.aliased("other"))
                 .is_err()
         );
         assert!(
             duplicates()
-                .include_as::<Child>("featured", "CHILDREN")
+                .include_one(Parent::fields().featured.aliased("CHILDREN"))
                 .is_err()
         );
     }
@@ -597,7 +597,7 @@ mod tests {
                 column_name: "tenant_id",
                 value: SqlValue::I64(7),
             })
-            .include_many_as::<Child>("children", "c")
+            .include_many(Parent::fields().children.aliased("c"))
             .unwrap()
             .split_query();
         let loader = loader.into_graph();
@@ -665,9 +665,9 @@ mod tests {
         let set = DbSet::<Invoice>::disconnected();
         let loader = set
             .query()
-            .where_has::<Line>("lines", Line::id.eq(11_i64))
+            .where_has(Invoice::fields().lines, Line::id.eq(11_i64))
             .unwrap()
-            .include_many_as::<Line>("lines", "included")
+            .include_many(Invoice::fields().lines.aliased("included"))
             .unwrap()
             .split_query()
             .filter_collection(Line::id.aliased("included").is_in([11_i64, 12]))
@@ -692,7 +692,7 @@ mod tests {
         assert_eq!(&batch.params[..2], &[SqlValue::I64(11), SqlValue::I64(12)]);
         let invalid = set
             .query()
-            .include_many::<Line>("lines")
+            .include_many(Invoice::fields().lines)
             .unwrap()
             .filter(Line::id.aliased("lines").eq(3_i64))
             .into_graph()
@@ -710,13 +710,13 @@ mod tests {
         let set = DbSet::<Invoice>::disconnected();
         let make = || {
             set.query()
-                .try_left_join_navigation_as::<Line>("lines", "match_lines")
+                .try_left_join_navigation(Invoice::fields().lines.aliased("match_lines"))
                 .unwrap()
-                .where_has::<Line>("lines", Line::id.eq(11_i64))
+                .where_has(Invoice::fields().lines, Line::id.eq(11_i64))
                 .unwrap()
         };
         let loader = make()
-            .include_many::<Line>("lines")
+            .include_many(Invoice::fields().lines)
             .unwrap()
             .order_by(Invoice::priority.desc())
             .paginate(PageRequest::new(2, 3));
@@ -758,7 +758,7 @@ mod tests {
         let before_include = make()
             .order_by(Invoice::priority.desc())
             .paginate(PageRequest::new(2, 3))
-            .include_many::<Line>("lines")
+            .include_many(Invoice::fields().lines)
             .unwrap()
             .into_graph()
             .prepare(false)
@@ -771,7 +771,7 @@ mod tests {
         let set = DbSet::<Invoice>::disconnected();
         let loader = || {
             set.query()
-                .include_many::<Line>("lines")
+                .include_many(Invoice::fields().lines)
                 .unwrap()
                 .into_graph()
         };
@@ -794,7 +794,7 @@ mod tests {
     #[test]
     fn qry012_first_defaults_to_primary_key_and_validates_window_before_io() {
         let set = DbSet::<Invoice>::disconnected();
-        let loader = || set.query().include_many::<Line>("lines").unwrap();
+        let loader = || set.query().include_many(Invoice::fields().lines).unwrap();
         let plan = loader().into_graph().prepare(true).unwrap();
         assert!(plan.roots.sql.starts_with("SELECT TOP (1)"));
         assert!(

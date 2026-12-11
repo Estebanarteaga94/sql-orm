@@ -103,7 +103,7 @@ fn main() {
             .query()
             .group_by(Order::customer_id.aliased("orders"))
             .expect("aliased joined columns are valid group keys")
-            .try_left_join_navigation_as::<Order>("orders", "orders")
+            .try_left_join_navigation(Customer::fields().orders.aliased("orders"))
             .expect("aggregation should require an explicit navigation join")
             .filter(Order::total_cents.aliased("orders").gt(0_i64))
             .select_aggregate((

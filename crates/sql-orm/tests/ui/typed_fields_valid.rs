@@ -37,8 +37,8 @@ fn by_people(query: DbSetQuery<Review>, text: &str) -> Result<DbSetQuery<Review>
 fn after_include(
     query: DbSetQuery<Review>,
     text: &str,
-) -> Result<DbSetQueryIncludeOne<Review, Person>, OrmError> {
-    query.include::<Person>("author")?.where_has_relation(
+) -> Result<DbSetQueryIncludes<Review>, OrmError> {
+    query.include(Review::fields().author).where_has(
         Review::fields().reviewer,
         <Person as EntityFields>::fields().name.eq(text),
     )

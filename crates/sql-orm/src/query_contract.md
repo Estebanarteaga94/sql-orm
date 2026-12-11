@@ -1,15 +1,16 @@
 
 ## Query composition contract (API-001)
 
-The **current** column describes the development checkout. The **target** column
-specifies the additive API for later implementation. Existing applications keep
-their `.query()` calls and published signatures. The typed relation
-entry `.with(Relation)` infers the target and cardinality from the
-descriptor while keeping `include::<Target>("name")?` callable as written.
+Start with `.query()` and pass a generated relationship descriptor to
+`.include(Order::fields().customer)`. The same method accepts collections and
+nested paths and returns a composable graph builder immediately. `.with(path)`
+is an alias. To retain the older joined loader or its explicit strategy controls,
+use `.include_one(relation)?` or `.include_many(relation)?`.
+Set an SQL alias on the descriptor with `.aliased("manager")`.
 
 With the prelude imported, `Order::fields()` exposes each mapped column with its
 Rust type and each navigation with its source, target and cardinality. For
-example, `query.where_has_relation(Order::fields().customer, Customer::fields().name.eq(name))?`
+example, `query.where_has(Order::fields().customer, Customer::fields().name.eq(name))?`
 accepts a borrowed `&str`. It returns the same builder shape, including when
 used after a single or collection include. Typed comparisons share the SQL
 compiler and parameter binding path with existing column predicates.
@@ -24,7 +25,7 @@ ON clause. Use `relation.aliased("manager")` for repeated table sources.
 
 | Call | Current builder | Target composition |
 | --- | --- | --- |
-| Include a relationship | Singular `include` returns a graph builder with `first/all`. Collection `include_many` returns a builder with `first/all`. Both can chain further independent root navigations through batched reads. Legacy includes reject duplicate paths. Typed `with` loads each direct path once and keeps `filter/order_by/paginate/first/all/count` available. | `with` preserves entity terminals, filters, ordering and root pagination. Paths accumulate. Identical paths load once. Conflicting settings identify the path in the error. |
+| Include a relationship | `include(path)` infers the target and cardinality. Repeated paths load once. | Filters, ordering, root pagination, count, first and all remain available after each include. |
 | Select fields | `select(a).select(b)` selects `b`. `all_as::<D>/first_as::<D>` decode a DTO. Entity terminals validate all mapped root columns. Typed `select_as::<D>` binds the output DTO and exposes `first/all`. | `select_as::<D>(fields)` establishes a DTO shape with `all/first`. Reject a second projection and combining a DTO with a graph in either order. Dynamic callers assemble the complete field list first. |
 | Group rows | `group_by(keys)?` retains joins, row filters and root policies. The grouped builder accepts further row filters and joins. Legacy aggregate terminals drop earlier projection, order and pagination. Typed DTO terminals report these incompatible input shapes. `select_aggregate` sets the fields for `all_as/first_as`. | Grouping opens a scope for group keys, aggregates, `having`, group ordering and a group window. Row filters and joins address input rows on either side of `group_by`. Reject a preceding projection, order or window that would be lost. Grouping a page requires an explicit subquery. |
 | Set a window | After `with`, `composed` or `select_as`, a second window in the same scope fails before I/O. On legacy chains, each `take`, `limit` or `paginate` replaces the previous window where those methods are available. A paginated SELECT requires ordering. A collection window selects roots first and uses their primary key to break ties. | One window per scope. Reject two windows, including `take(n).paginate(page)`. Page entity graphs by ordered root identities and load every visible child of those roots. |
@@ -148,7 +149,7 @@ async fn book_totals(books: &DbSet<Book>, minimum: i32) -> Result<Vec<Total>, Or
 }
 
 async fn inspect_then_fetch(authors: &DbSet<Author>) -> Result<Vec<Author>, OrmError> {
-    let query = authors.query().with(Author::fields().books);
+    let query = authors.query().include(Author::fields().books);
     let plan = query.inspect(QueryTerminal::All)?;
     assert_eq!(plan.batches[0].navigation, "books");
     assert!(plan.batches[0].max_parent_keys > 0);
@@ -168,7 +169,7 @@ async fn macro_page(authors: &DbSet<Author>, minimum: i64, page: u64) -> Result<
 
 async fn author_page(authors: &DbSet<Author>, minimum_id: Option<i64>) -> Result<(i64, Vec<Author>), OrmError> {
     let f = Author::fields();
-    let mut base = authors.query().with(f.books);
+    let mut base = authors.query().include(f.books);
     if let Some(id) = minimum_id {
         base = base.filter(f.id.gte(id));
     }
@@ -182,7 +183,7 @@ async fn authors_with_books(authors: &DbSet<Author>, book_id: i64) -> Result<Vec
     let b = Book::fields();
     authors.query()
         .where_has_relation(a.books, b.id.eq(book_id))?
-        .with(a.books.then(b.author))
+        .include(a.books.then(b.author))
         .order_by(a.id.asc())
         .all().await
 }
@@ -200,8 +201,8 @@ async fn totals(books: &DbSet<Book>) -> Result<Vec<Total>, OrmError> {
 }
 
 async fn legacy(authors: &DbSet<Author>, books: &DbSet<Book>) -> Result<(), OrmError> {
-    let _: Option<Book> = books.query().include::<Author>("author")?.first().await?;
-    let _: Vec<Author> = authors.query().include_many::<Book>("books")?.all().await?;
+    let _: Option<Book> = books.query().include_one(Book::fields().author)?.first().await?;
+    let _: Vec<Author> = authors.query().include_many(Author::fields().books)?.all().await?;
     let page = PageRequest::new(2, 10);
     let _: Option<AuthorId> = books.query().select(Book::id).select(Book::author_id)
         .order_by(Book::id.asc()).take(1).paginate(page).first_as().await?;

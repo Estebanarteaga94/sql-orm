@@ -210,7 +210,7 @@ The current inventory of deferred and blocked public surfaces is tracked in
 | --- | --- |
 | `db.users.update(id, changes).await?` | Executes the update during this call. Inside `db.transaction(...)`, the outer commit or rollback determines whether the change persists. |
 | `db.users.find_tracked(id).await?`, then change the user's name and call `db.save_changes().await?` | Loading reads and registers the user. Editing changes the in-memory snapshot. Saving writes an effective change and reuses the active transaction, or opens its own. This explicit single-key contract is stable since rc.1. |
-| `db.users.query().include_many::<Order>("orders")?.all().await?` | Reads users and attaches their orders. A matching registered snapshot can be reused. Loading alone registers zero new entities and queues zero writes. In rc.2, persist an edited dependent explicitly. |
+| `db.users.query().include(User::fields().orders).all().await?` | Reads users and attaches their orders. A matching registered snapshot can be reused. Loading alone registers zero new entities and queues zero writes. In rc.2, persist an edited dependent explicitly. |
 
 On the development branch after rc.2, explicit relationship mutations on tracked
 wrappers participate in the next `save_changes()`. The simple-FK cases cover
@@ -237,14 +237,9 @@ Common query methods:
 - `paginate(...)`
 - `inner_join::<T>(...)`
 - `left_join::<T>(...)`
-- `try_inner_join_navigation::<T>(...)`
-- `try_left_join_navigation::<T>(...)`
-- `try_inner_join_navigation_as::<T>(...)`
-- `try_left_join_navigation_as::<T>(...)`
-- `include::<T>(...)`
-- `include_as::<T>(...)`
-- `include_many::<T>(...)`
-- `include_many_as::<T>(...)`
+- `try_inner_join_navigation(relation)` and `try_left_join_navigation(relation)`
+- `include(path)` for batched graphs
+- `include_one(relation)?` and `include_many(relation)?` for specialized loaders
 - `select(...)`
 - `all().await`
 - `first().await`
@@ -272,8 +267,8 @@ system does not yet enforce that rule. The
 validation gaps; [Etapa 30](query-construction-tasks.md)
 tracks their correction.
 
-`include::<T>(...)` and `include_as::<T>(...)` load one `belongs_to` /
-`has_one` navigation. `include_many::<T>(...)` and `include_many_as::<T>(...)`
+`include_one(relation)` load one `belongs_to` /
+`has_one` navigation. `include_many(relation)`
 load one `has_many` navigation. Unwindowed `all()` defaults to a join with
 a 10,000 joined-row limit. Use `max_joined_rows(...)` or `unbounded_join()`
 to configure it, or `split_query()` for batched child reads. Collection
@@ -286,8 +281,8 @@ include join predicate.
 
 Explicit collection loading is available from `DbSet<E>`:
 
-- `load_collection::<T>(&mut entity, "navigation").await`
-- `load_collection_tracked::<T>(&mut tracked, "navigation").await`
+- `load_collection(&mut entity, relation).await`
+- `load_collection_tracked(&mut tracked, relation).await`
 
 This first explicit loading cut supports `has_many` navigations where the root
 entity has a single-column primary key and the navigation local column is that

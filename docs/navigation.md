@@ -25,7 +25,7 @@ The current implementation intentionally does not support:
 
 - direct `many_to_many` navigation attributes.
 - hidden lazy loading from field access.
-- automatic nested include chains.
+- implicit traversal of undeclared paths.
 - automatic relationship persistence beyond the validated simple-FK tracking
   slice.
 - stable graph tracking or relationship identity semantics beyond simple-FK
@@ -201,36 +201,38 @@ related entities to wrappers.
 let posts = db
     .users
     .query()
-    .try_left_join_navigation_as::<Post>("posts", "posts")?
+    .try_left_join_navigation(User::fields().posts.aliased("posts"))?
     .filter(Post::title.aliased("posts").contains("release"))
     .order_by(Post::id.aliased("posts").asc())
     .all()
     .await?;
 ```
 
-Use the `_as` variants when the query needs aliases for repeated joins,
-self-joins or filters over the joined table.
-
-Available helpers:
-
-- `try_inner_join_navigation::<T>("field")`
-- `try_left_join_navigation::<T>("field")`
-- `try_inner_join_navigation_as::<T>("field", "alias")`
-- `try_left_join_navigation_as::<T>("field", "alias")`
+Pass a descriptor to `try_inner_join_navigation` or `try_left_join_navigation`.
+Use `User::fields().posts.aliased("latest")` for a named join.
 
 The helpers are fallible because they validate that the navigation exists and
 that the target table matches the joined entity type.
 
+## Including a relationship
+
+Use `db.users.query().include(User::fields().posts)` for a collection and
+`.include(User::fields().profile)` for a single navigation. Both return the
+same graph builder. Chain further includes, filters and root pagination before
+`.first().await?` or `.all().await?`. A nested path uses `.then(...)`.
+See the [migration examples](query-builder.md#migrating-relation-names) for
+joined loaders and aliases.
+
 ## Eager Loading Single Navigations
 
-Use `include::<T>(...)` or `include_as::<T>(...)` for one `belongs_to` or
+Use `include_one(relation)` for one `belongs_to` or
 `has_one` navigation.
 
 ```rust
 let posts = db
     .posts
     .query()
-    .include_as::<User>("user", "user")?
+    .include_one(Post::fields().user)?
     .filter(User::name.aliased("user").contains("Ana"))
     .all()
     .await?;
@@ -238,7 +240,7 @@ let posts = db
 let author = posts[0].user.as_ref();
 ```
 
-`include(...)` uses a `LEFT JOIN`, projects root columns normally, projects
+`include_one(relation)?` uses a `LEFT JOIN`, projects root columns normally, projects
 included columns with internal aliases, materializes the included row with
 `FromRow`, and attaches it through the generated `IncludeNavigation<T>`
 contract.
@@ -262,14 +264,14 @@ It intentionally does not expose `select(...)`, `all_as::<T>()` or
 
 ## Eager Loading Collections
 
-Use `include_many::<T>(...)` or `include_many_as::<T>(...)` for one `has_many`
+Use `include_many(relation)` for one `has_many`
 navigation.
 
 ```rust
 let users = db
     .users
     .query()
-    .include_many_as::<Post>("posts", "posts")?
+    .include_many(User::fields().posts)?
     .max_joined_rows(2_000)
     .filter(Post::title.aliased("posts").contains("release"))
     .all()
@@ -311,7 +313,7 @@ Use explicit loading when the root entity is already materialized.
 let mut user = db.users.find(1_i64).await?.expect("user");
 
 db.users
-    .load_collection::<Post>(&mut user, "posts")
+    .load_collection(&mut user, User::fields().posts)
     .await?;
 
 assert!(!user.posts.as_slice().is_empty());
@@ -323,7 +325,7 @@ For tracked roots:
 let mut user = db.users.find_tracked(1_i64).await?.expect("user");
 
 db.users
-    .load_collection_tracked::<Post>(&mut user, "posts")
+    .load_collection_tracked(&mut user, User::fields().posts)
     .await?;
 
 assert_eq!(user.state(), EntityState::Unchanged);
@@ -348,28 +350,27 @@ Independent paths of a single root can be loaded in one chain:
 
 ```rust
 let user = db.users.query().filter(User::id.eq(1_i64))
-    .include::<Profile>("profile")?
-    .include_many::<Post>("posts")?
+    .include(User::fields().profile)
+    .include(User::fields().posts)
     .first().await?;
 ```
 
 Each path reads its related rows in batches on the same physical connection.
 
-There is no automatic nested include chain yet. Load bounded graphs through
-explicit steps.
+Use `.include(u.posts.then(Post::fields().user))` to load a nested path. You can also load a collection explicitly after materializing the root.
 
 ```rust
 let mut user = db
     .users
     .query()
-    .include_as::<Profile>("profile", "profile")?
+    .include_one(User::fields().profile)?
     .filter(User::id.eq(1_i64))
     .first()
     .await?
     .expect("user");
 
 db.users
-    .load_collection::<Post>(&mut user, "posts")
+    .load_collection(&mut user, User::fields().posts)
     .await?;
 ```
 
@@ -428,7 +429,7 @@ struct PostSummary {
 let rows = db
     .posts
     .query()
-    .try_inner_join_navigation_as::<User>("user", "user")?
+    .try_inner_join_navigation(Post::fields().user.aliased("user"))?
     .select((
         Post::id,
         SelectProjection::expr_as(sql_orm::query::Expr::from(User::name.aliased("user")), "author_name"),
@@ -534,8 +535,8 @@ Without `KEEP_TEST_TABLES=1`, the test drops those tables after it finishes.
 
 ## Limits
 
-- `include::<T>(...)` loads one `belongs_to` or `has_one` navigation.
-- `include_many::<T>(...)` loads one `has_many` navigation.
+- `include_one(relation)` loads one `belongs_to` or `has_one` navigation.
+- `include_many(relation)` loads one `has_many` navigation.
 - Collection includes default to join loading for unwindowed reads and page by root identity.
 - Split collection loading supports single-column primary and relationship keys.
 - explicit loading supports `has_many` only.
