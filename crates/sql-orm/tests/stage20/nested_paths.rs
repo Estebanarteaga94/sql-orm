@@ -60,6 +60,7 @@ struct Payment {
 struct OrdersDb {
     orders: DbSet<Order>,
     products: DbSet<Product>,
+    lines: DbSet<Line>,
 }
 
 pub(super) async fn verify(connection: &str) -> Result<(), OrmError> {
@@ -396,6 +397,8 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     assert_eq!(other[0].id, 3);
     assert_eq!(other[0].lines.as_slice()[0].product.as_ref().unwrap().id, 4);
 
+    certify_query_journey(&tx).await?;
+
     // A mapping failure in the final batch must reach the caller even when earlier reads succeeded.
     tx.raw_exec("UPDATE dbo.api004_products SET name=NULL WHERE id=2")
         .execute()
@@ -413,5 +416,146 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     )
     .execute()
     .await?;
+    Ok(())
+}
+
+async fn certify_query_journey(db: &OrdersDb) -> Result<(), OrmError> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    db.raw_exec(
+        "INSERT INTO dbo.api004_orders VALUES (5,7,NULL),(6,7,NULL),(7,7,NULL);
+        INSERT INTO dbo.api004_lines VALUES (16,5,1,7,NULL),(17,6,1,7,NULL),(18,7,1,7,NULL),
+            (19,2,1,8,NULL),(20,2,1,7,SYSUTCDATETIME()),(21,4,1,7,NULL),(22,3,1,7,NULL);
+        INSERT INTO dbo.api004_payments VALUES (5,6,7,NULL);",
+    )
+    .execute()
+    .await?;
+
+    #[derive(FromRow)]
+    struct JoinedRow {
+        id: i64,
+        line_id: i64,
+        payment_id: Option<i64>,
+    }
+    let reference = db.raw::<JoinedRow>("SELECT o.id,l.id AS line_id,p.id AS payment_id
+        FROM dbo.api004_orders o
+        JOIN dbo.api004_lines l ON l.order_id=o.id AND l.tenant_id=7 AND l.deleted_at IS NULL
+        LEFT JOIN dbo.api004_payments p ON p.order_id=o.id AND p.tenant_id=7 AND p.deleted_at IS NULL
+        WHERE o.tenant_id=7 AND o.deleted_at IS NULL AND EXISTS
+        (SELECT 1 FROM dbo.api004_lines m WHERE m.order_id=o.id AND m.product_id=1
+         AND m.tenant_id=7 AND m.deleted_at IS NULL)").all().await?;
+    let mut graph = BTreeMap::<_, (BTreeSet<_>, BTreeSet<_>)>::new();
+    for row in reference {
+        let (lines, payments) = graph.entry(row.id).or_default();
+        lines.insert(row.line_id);
+        payments.extend(row.payment_id);
+    }
+    let expected: Vec<_> = graph
+        .into_iter()
+        .map(|(id, (lines, payments))| (id, Vec::from_iter(lines), Vec::from_iter(payments)))
+        .collect();
+    assert_eq!(expected.len(), 4);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let trace = || Starts::Count(calls.clone());
+    for (index, page) in expected
+        .chunks(3)
+        .chain(std::iter::once(&[][..]))
+        .enumerate()
+    {
+        let number = index as u64 + 1;
+        let fluent = db
+            .orders
+            .query()
+            .where_has(Order::Lines, Line::product_id.eq(1_i64))?
+            .include(Order::Lines)
+            .include(Order::Payments)
+            .order_by(Order::id.asc())
+            .paginate(PageRequest::new(number, 3));
+        let from_macro = query! {
+            from o: Order in (db.orders.query());
+            where exists o.lines as l (l.product_id == 1_i64);
+            include o.lines, o.payments;
+            order by o.id asc;
+            page @number size 3;
+        };
+        for query in [fluent, from_macro] {
+            let rows = query.all().with_subscriber(trace()).await?;
+            assert_eq!(
+                calls.swap(0, Ordering::Relaxed),
+                if page.is_empty() { 1 } else { 3 }
+            );
+            let actual: Vec<_> = rows
+                .iter()
+                .map(|order| {
+                    let mut lines: Vec<_> = order.lines.as_slice().iter().map(|l| l.id).collect();
+                    let mut payments: Vec<_> =
+                        order.payments.as_slice().iter().map(|p| p.id).collect();
+                    lines.sort_unstable();
+                    payments.sort_unstable();
+                    (order.id, lines, payments)
+                })
+                .collect();
+            assert_eq!(actual, page);
+        }
+    }
+
+    // Reserve all but two parent slots after the policy parameters.
+    let payments = db
+        .orders
+        .query()
+        .include(Order::Payments)
+        .order_by(Order::id.asc());
+    let capacity = payments.inspect(QueryTerminal::All)?.batches[0].max_parent_keys;
+    let excluded = std::iter::repeat_n(-1_i64, capacity - 2);
+    let batched = payments.filter_included(Payment::id.aliased("payments").not_in(excluded));
+    assert_eq!(
+        batched.inspect(QueryTerminal::All)?.batches[0].max_parent_keys,
+        2
+    );
+    for size in [1, 2, 3, 5] {
+        let rows = batched
+            .clone()
+            .take(size)
+            .all()
+            .with_subscriber(trace())
+            .await?;
+        assert_eq!(rows.len(), size as usize);
+        assert_eq!(calls.swap(0, Ordering::Relaxed), 1 + rows.len().div_ceil(2));
+    }
+
+    #[derive(Debug, FromRow, PartialEq)]
+    struct LineTotal {
+        order_id: i64,
+        total: Option<i64>,
+    }
+    let expected = db
+        .raw::<LineTotal>(
+            "SELECT order_id,SUM(id) AS total FROM dbo.api004_lines
+        WHERE tenant_id=7 AND deleted_at IS NULL GROUP BY order_id ORDER BY order_id",
+        )
+        .all()
+        .await?;
+    let fluent = db
+        .lines
+        .query()
+        .composed()
+        .group_by(Line::order_id)
+        .select_as::<LineTotal>((
+            Line::fields().order_id,
+            Line::fields().id.sum_expr().as_("total"),
+        ))
+        .order_by(AggregateExpr::group_key(Line::order_id).asc())
+        .all()
+        .await?;
+    let from_macro = query! {
+        from l: Line in (db.lines.query());
+        group by l.order_id;
+        select LineTotal { order_id: l.order_id, total: sum(l.id) };
+        order by l.order_id asc;
+    }
+    .all()
+    .await?;
+    assert_eq!(fluent, expected);
+    assert_eq!(from_macro, expected);
     Ok(())
 }

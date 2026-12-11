@@ -109,6 +109,15 @@ fn generated_include_setters_classify_unknown_navigation_as_mapping_error() {
 }
 
 #[tokio::test]
+async fn val004_certifies_policy_scoped_graphs_and_groups() -> Result<(), OrmError> {
+    let Some(connection) = test_connection_string() else {
+        eprintln!("skipping query certification because {TEST_CONNECTION_ENV} is not set");
+        return Ok(());
+    };
+    nested_paths::verify(&connection).await
+}
+
+#[tokio::test]
 async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Result<(), OrmError> {
     let Some(connection_string) = test_connection_string() else {
         eprintln!(
@@ -327,7 +336,6 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         qry014_check_expression_order(&db).await?;
         qry015_check_group_page(&db).await?;
         api003_check_typed_graph(&connection_string).await?;
-        nested_paths::verify(&connection_string).await?;
         Ok(())
     }
     .await;

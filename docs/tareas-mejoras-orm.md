@@ -155,6 +155,10 @@ Implementado con un adaptador de `cargo check` para rust-analyzer. La prueba abr
 - Entregable: Integrar en CI el caso de existencia de un hijo, página de raíces, dos rutas de carga y políticas, junto con el reporte por grupos. Compartir datos de prueba para las formas fluida y macro.
 - Aceptación: Contra SQL Server comprobar páginas sin pérdidas, todos los hijos visibles, cero consultas de hijos para página vacía, límites de parámetros y conteo de lecturas por lote al aumentar el número de padres. Comparar los resultados con SQL de referencia.
 
+La [prueba de certificación](../crates/sql-orm/tests/stage20/nested_paths.rs) ejecuta ambas API sobre las mismas órdenes, líneas y pagos. Compara las identidades y colecciones de cada página con un `JOIN` y un `EXISTS` escritos en SQL, y los totales por orden con un `GROUP BY` independiente. Hay datos de otro tenant y filas con borrado lógico tanto en las raíces como en los hijos. La página vacía ejecuta una lectura. Con capacidad para dos claves por lote, cargar pagos de 1, 2, 3 y 5 órdenes requiere respectivamente 1, 1, 2 y 3 lecturas de hijos.
+
+El [script de integración](../.github/scripts/test-sqlserver.sh) ejecuta el caso por su nombre exacto, `val004_certifies_policy_scoped_graphs_and_groups`. Verificado localmente con SQL Server Developer 2022. La ejecución alojada de GitHub Actions sigue pendiente.
+
 ## Persistencia con claves compuestas
 
 ### PK-001
