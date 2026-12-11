@@ -1,0 +1,10 @@
+error[E0616]: field `id` of struct `Employee` is private
+ --> tests/ui/external_private_field.rs:5:78
+  |
+5 |     MappedField::mapped(&EntityColumn::new("id", "id"), |employee| &employee.id)
+  |                                                                              ^^ private field
+  |
+help: a method `id` also exists, call it with parentheses
+  |
+5 |     MappedField::mapped(&EntityColumn::new("id", "id"), |employee| &employee.id())
+  |                                                                                ++

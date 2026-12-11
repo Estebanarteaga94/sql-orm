@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 está implementada.** Infraestructura puede declarar un mapa manual que lee una fila y devuelve un modelo de otro crate. La configuración fluida y las consultas con `MappedDbSet` que se describen más adelante siguen en diseño.
+**MAP-001 y MAP-002 están implementadas.** Infraestructura puede materializar un modelo externo desde una fila y configurar sus columnas mediante selectores tipados. MAP-003 generará los selectores y el materializador. MAP-004 integrará el mapa con las consultas de `DbContext`.
 
 ## Mapeo manual disponible
 
@@ -14,6 +14,32 @@ fn from_row<R: Row>(row: &R) -> Result<Employee, OrmError> {
 ```
 
 El constructor pertenece al dominio y decide qué identidades son válidas. El mapa distingue el fallo de conversión de la columna del rechazo del constructor. Para usar el mismo contrato con un modelo que ya implementa `Entity + FromRow`, `DerivedMapping<EmployeeRecord>` delega en sus metadatos y en su materializador existentes. La prueba ejecuta los dos caminos sobre la misma fila. [Mapa manual y adaptador](../crates/sql-orm/tests/entity_mapping.rs) · [Modelo de dominio](../tests/fixtures/domain/src/lib.rs)
+
+## Configuración fluida disponible
+
+En infraestructura, un trait local puede declarar constantes asociadas e implementarse para el modelo del dominio. Al importar ese trait, `Employee::name` identifica la columna y `empleado.name` accede al valor. El mismo selector sirve para configurar la propiedad y para construir un predicado parametrizado.
+
+```rust,ignore
+impl EntityConfiguration<Employee> for EmployeeMap {
+    fn configure(builder: &mut EntityBuilder<Employee>) {
+        builder.to_table("employees").has_schema("hr");
+        builder.has_key(Employee::id).is_identity();
+        builder.property(Employee::name).has_max_length(180);
+        builder.property(Employee::active).has_default(true);
+    }
+}
+
+let filtro = Employee::name.eq("Ada");
+```
+
+La declaración manual de una constante necesita el tipo del campo. Puede usar el alias del dominio, como `EmployeeId`, y debe conservar `Option` en campos opcionales. El acceso Rust comprueba tanto el tipo como la visibilidad. Este selector conserva el nombre real de la columna en las consultas:
+
+```rust,ignore
+const name: MappedField<EmployeeMap, Option<String>> =
+    MappedField::mapped(&EntityColumn::new("name", "display_name"), |e| &e.name);
+```
+
+`EntityBuilder` recoge la tabla, el esquema y las columnas. El tipo Rust determina la nulabilidad, el tipo SQL y las opciones disponibles. Por ejemplo, `has_max_length` admite texto y binarios, y `is_identity` admite `i32` e `i64`. Los valores predeterminados se conservan como `SqlValue`. En esta etapa el mapa sigue proporcionando su propia implementación de `EntityMapping`. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_config.rs) · [Prueba de metadatos y predicados](../crates/sql-orm/tests/external_configuration.rs)
 
 ## Punto de partida
 
@@ -59,7 +85,7 @@ impl EntityConfiguration<Employee> for EmployeeMap {
 }
 ```
 
-La macro lee los selectores escritos en el bloque y genera un trait de extensión local a infraestructura, por ejemplo `EmployeeFields`, que implementa para `Employee`. Las constantes de ese trait permiten usar `Employee::id`, `Employee::name` y `Employee::active` tanto al configurar como al consultar. El consumidor importa el trait en el módulo de consultas. El acceso al dato sigue siendo `empleado.id`. La expansión debe comprobar el campo con un acceso Rust y validar los operandos de consulta contra su tipo. Leer el token `name` no revela por sí solo el tipo de un campo externo. MAP-002 debe probar la estrategia de tipado y documentar si algún caso requiere una anotación explícita. Dos traits con un símbolo homónimo se pueden desambiguar con `<Employee as EmployeeFields>::id`.
+La macro lee los selectores escritos en el bloque y genera un trait de extensión local a infraestructura, por ejemplo `EmployeeFields`, que implementa para `Employee`. Las constantes de ese trait permiten usar `Employee::id`, `Employee::name` y `Employee::active` tanto al configurar como al consultar. El consumidor importa el trait en el módulo de consultas. El acceso al dato sigue siendo `empleado.id`. La expansión debe comprobar el campo con un acceso Rust y validar los operandos de consulta contra su tipo. Leer el token `name` no revela por sí solo el tipo de un campo externo. La macro tendrá que obtener o solicitar el tipo que figura en la firma de cada constante generada. Dos traits con un símbolo homónimo se pueden desambiguar con `<Employee as EmployeeFields>::id`.
 
 ```rust,ignore
 // infraestructura/src/db.rs

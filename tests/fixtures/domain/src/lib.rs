@@ -12,3 +12,11 @@ impl Employee {
         self.id
     }
 }
+
+pub type EmployeeId = i64;
+
+pub struct EmployeeProfile {
+    pub id: EmployeeId,
+    pub name: Option<String>,
+    pub active: bool,
+}

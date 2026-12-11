@@ -8,6 +8,8 @@ fn typed_fields_ui() {
     let tests = trybuild::TestCases::new();
     tests.pass("tests/ui/typed_fields_valid.rs");
     tests.compile_fail("tests/ui/typed_fields_invalid.rs");
+    tests.compile_fail("tests/ui/external_configuration_invalid.rs");
+    tests.compile_fail("tests/ui/external_private_field.rs");
 }
 
 #[test]

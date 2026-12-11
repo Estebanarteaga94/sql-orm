@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- External configurations can declare keys and column options with typed selectors such as `Employee::id`. The selectors reuse query predicates and preserve renamed SQL columns. [Fluent configuration](docs/mapeo-externo-de-entidades.md#configuración-fluida-disponible)
+
 - Infrastructure can implement `EntityMapping` to materialize an external domain model from a row. `DerivedMapping<E>` adapts existing entities to the same read contract. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-manual-disponible)
 
 - `DbSet::insert` accepts dependent collections declared with `#[orm(relation = Order::Lines)]` on an input field. It returns the inserted parent and children with generated keys and values. [Immediate graph inserts](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)

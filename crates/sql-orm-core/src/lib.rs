@@ -1,5 +1,8 @@
 //! Core contracts and shared types for the ORM.
 
+mod configuration;
+pub use configuration::*;
+
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use core::fmt;
 use core::marker::PhantomData;
@@ -307,6 +310,7 @@ const fn column_name_eq(left: &str, right: &str) -> bool {
 
 /// Base Rust <-> SQL Server mapping contract used by row readers and persistence models.
 pub trait SqlTypeMapping: Sized {
+    const NULLABLE: bool = false;
     const SQL_SERVER_TYPE: SqlServerType;
     const DEFAULT_MAX_LENGTH: Option<u32> = None;
     const DEFAULT_PRECISION: Option<u8> = None;
@@ -763,6 +767,7 @@ impl<T> SqlTypeMapping for Option<T>
 where
     T: SqlTypeMapping,
 {
+    const NULLABLE: bool = true;
     const SQL_SERVER_TYPE: SqlServerType = T::SQL_SERVER_TYPE;
     const DEFAULT_MAX_LENGTH: Option<u32> = T::DEFAULT_MAX_LENGTH;
     const DEFAULT_PRECISION: Option<u8> = T::DEFAULT_PRECISION;

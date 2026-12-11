@@ -303,6 +303,8 @@ Implementada. Un mapa de infraestructura materializa un empleado de otro crate y
 - Definir EntityConfiguration y EntityBuilder con selectores como `Employee::id` para clave y propiedades. Probar cómo conservar el tipo de un campo externo y validar los operandos de consulta. Reutilizar la representación de columnas y sus tipos.
 - Criterio de aceptación. Compilar ejemplos con campos renombrados, alias Rust y Option. trybuild detecta un campo inexistente, un acceso privado y una opción incompatible con el tipo.
 
+Implementada con selectores manuales de infraestructura. El mismo campo tipado conserva nombre SQL, alias Rust y nulabilidad al configurar columnas y construir predicados. Las pruebas de compilación cubren operandos, opciones, campos inexistentes y privacidad. [Ejemplo y alcance](mapeo-externo-de-entidades.md#configuración-fluida-disponible)
+
 ### MAP-003
 
 **P1 · Generar el mapeo a partir de la configuración externa.**

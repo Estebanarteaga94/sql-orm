@@ -1,0 +1,50 @@
+error[E0599]: no method named `has_max_length` found for struct `PropertyBuilder<'_, i64>` in the current scope
+ --> tests/ui/external_configuration_invalid.rs:8:36
+  |
+8 |     builder.property(Employee::id).has_max_length(80);
+  |                                    ^^^^^^^^^^^^^^ method not found in `PropertyBuilder<'_, i64>`
+  |
+  = note: the method was found for
+          - `PropertyBuilder<'_, Option<Vec<u8>>>`
+          - `PropertyBuilder<'_, Option<std::string::String>>`
+          - `PropertyBuilder<'_, Vec<u8>>`
+          - `PropertyBuilder<'_, std::string::String>`
+
+error[E0277]: the trait bound `&str: FieldOperand<i64>` is not satisfied
+ --> tests/ui/external_configuration_invalid.rs:9:21
+  |
+9 |     Employee::id.eq("seven");
+  |                  -- ^^^^^^^ the trait `FieldOperand<i64>` is not implemented for `&str`
+  |                  |
+  |                  required by a bound introduced by this call
+  |
+help: `&str` implements trait `FieldOperand<T>`
+ --> src/typed_fields.rs
+  |
+  | impl FieldOperand<String> for &str {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FieldOperand<std::string::String>`
+...
+  | impl FieldOperand<Option<String>> for &str {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `FieldOperand<Option<std::string::String>>`
+note: required by a bound in `sql_orm::FieldPredicateExt::eq`
+ --> src/typed_fields.rs
+  |
+  |     fn eq(self, value: impl FieldOperand<T>) -> Predicate {
+  |                             ^^^^^^^^^^^^^^^ required by this bound in `FieldPredicateExt::eq`
+
+error[E0609]: no field `missing` on type `&EmployeeProfile`
+  --> tests/ui/external_configuration_invalid.rs:11:78
+   |
+11 |         MappedField::mapped(&EntityColumn::new("missing", "missing"), |e| &e.missing);
+   |                                                                              ^^^^^^^ unknown field
+   |
+   = note: available fields are: `id`, `name`, `active`
+
+error[E0308]: mismatched types
+  --> tests/ui/external_configuration_invalid.rs:13:69
+   |
+13 |         MappedField::mapped(&EntityColumn::new("name", "name"), |e| &e.name);
+   |                                                                     ^^^^^^^ expected `&String`, found `&Option<String>`
+   |
+   = note: expected reference `&String`
+              found reference `&Option<String>`
