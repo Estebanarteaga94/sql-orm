@@ -22,7 +22,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, rust-analyzer, rust-src
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -47,6 +47,9 @@ jobs:
 
       - name: Verify checked SQL macro diagnostics
         run: cargo test --locked -p sql-orm --features static-sql --test sql_macro_ui
+
+      - name: Verify SQL diagnostic ranges in rust-analyzer
+        run: python3 .github/scripts/test-sql-editor.py
 
       - name: Compile query macro with a renamed dependency
         run: bash .github/scripts/test-query-consumer.sh

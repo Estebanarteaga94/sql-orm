@@ -119,6 +119,8 @@ Implementado en la CLI con `catalog describe` y `catalog check`. La integración
 - Entregable: Exponer los diagnósticos del analizador a una integración de editor mediante rangos de fuente. En Rust estable el mensaje de compilación señala el literal y muestra el fragmento SQL; el editor traduce el rango interno.
 - Aceptación: Una prueba de integración marca solo la columna errónea en un literal normal, raw y multilínea. Cubrir escapes, caracteres multibyte, coordenadas del protocolo y desaparición del diagnóstico al corregir el texto.
 
+Implementado con un adaptador de `cargo check` para rust-analyzer. La prueba abre un consumidor externo, verifica los rangos UTF-16 publicados por el servidor y corrige las cuatro consultas en la misma sesión. [Configuración](raw-sql.md#highlight-sql-errors-in-the-editor) · [Prueba LSP](../.github/scripts/test-sql-editor.py)
+
 ## Verificación y operación
 
 ### VAL-001

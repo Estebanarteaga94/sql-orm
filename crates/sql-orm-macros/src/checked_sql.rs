@@ -111,8 +111,10 @@ fn diagnostic(sql: &str, error: &Diagnostic) -> String {
         .join("\t");
     let width = sql[start..error.range.end.min(line_end)].width().max(1);
     format!(
-        "SQL {:?} at line {line}, column {column}: {}\n{excerpt}\n{indent}{}",
+        "SQL {:?} at line {line}, column {column} [sql-orm:{}..{}]: {}\n{excerpt}\n{indent}{}",
         error.kind,
+        start,
+        error.range.end,
         error.message,
         "^".repeat(width)
     )

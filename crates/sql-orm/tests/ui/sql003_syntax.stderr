@@ -1,4 +1,4 @@
-error: SQL Syntax at line 3, column 11: expected a column, literal or @Pn parameter
+error: SQL Syntax at line 3, column 11 [sql-orm:38..38]: expected a column, literal or @Pn parameter
        WHERE id =
                  ^
  --> tests/ui/sql003_syntax.rs:4:26

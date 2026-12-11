@@ -349,6 +349,30 @@ at execution time. The macro does not check DTO field compatibility or
 server-side implicit type conversions. As with `raw()`, write tenant and
 soft-delete predicates explicitly. Retry behavior follows the raw query default.
 
+### Highlight SQL errors in the editor
+
+To underline the offending SQL token on save, configure rust-analyzer to run
+the repository's Python 3 adapter. For example, in VS Code workspace settings,
+replace the script path with its absolute path on your machine.
+
+```json
+{
+  "rust-analyzer.check.overrideCommand": [
+    "python3", "/absolute/path/to/tools/sql-orm-editor-check.py",
+    "--workspace", "--all-targets"
+  ]
+}
+```
+
+The adapter runs `cargo check` from the workspace root. Append any Cargo flags
+your project uses for checking, including required features. The adapter
+translates the macro's decoded SQL byte offsets back to Rust source positions,
+including raw literals, escaped characters and line continuations. For example,
+a diagnostic for SQL column `bad` in a cooked literal spelled `b\u{61}d`
+underlines that entire spelling. Other compiler messages pass through. If a
+source excerpt has changed since compilation, the adapter preserves the
+original diagnostic. Correct the query and save to refresh the result.
+
 ### External view and table catalogs
 
 The optional CLI commands read the declared result columns of named SQL Server

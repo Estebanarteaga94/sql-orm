@@ -1,4 +1,4 @@
-error: SQL Catalog at line 1, column 21: unknown column 'o.erróneo' in this query scope
+error: SQL Catalog at line 1, column 21 [sql-orm:25..35]: unknown column 'o.erróneo' in this query scope
        SELECT 'Bogotá 東京', o.erróneo
                              ^^^^^^^^^
  --> tests/ui/sql003_unknown_column.rs:4:26
