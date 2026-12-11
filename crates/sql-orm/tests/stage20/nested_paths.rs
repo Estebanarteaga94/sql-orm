@@ -87,10 +87,12 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let o = Order::fields();
     let l = Line::fields();
     let p = Product::fields();
+    let plan = |path| tx.orders.query().include(path).inspect(QueryTerminal::All);
+    assert_eq!(plan(Order::Lines)?, plan(o.lines)?);
     let joined = tx
         .orders
         .query()
-        .include(o.lines.joined().max_joined_rows(13))
+        .include(Order::Lines.joined().max_joined_rows(13))
         .include(o.payments.joined().max_joined_rows(3))
         .order_by(o.id.asc());
     assert!(joined.inspect(QueryTerminal::All)?.batches.is_empty());
@@ -155,7 +157,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         (1, 1, 2)
     );
 
-    let path = o.lines.then(l.product);
+    let path = Order::Lines.then(Line::Product);
     let inspected = tx
         .orders
         .query_with(sql_orm::query::SelectQuery::from_entity_as::<Order>("r"))

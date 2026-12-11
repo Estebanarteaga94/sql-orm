@@ -1,10 +1,11 @@
+use heck::ToUpperCamelCase;
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use std::collections::BTreeMap;
 use syn::{
     Data, DeriveInput, Error, Expr, ExprLit, Field, Fields, Ident, Lit, LitStr, Path, Result,
-    Token, Type, parse_macro_input, punctuated::Punctuated, spanned::Spanned,
+    Token, Type, ext::IdentExt, parse_macro_input, punctuated::Punctuated, spanned::Spanned,
 };
 
 mod query_dsl;
@@ -478,7 +479,8 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let rust_name = LitStr::new(&ident.to_string(), ident.span());
 
     let mut columns = Vec::new();
-    let mut column_symbols = Vec::new();
+    let mut associated_symbols = Vec::new();
+    let mut symbol_counts = BTreeMap::<String, usize>::new();
     let descriptor = format_ident!("__SqlOrmFieldsFor{}", ident);
     let mut typed_fields = Vec::new();
     let mut field_initializers = Vec::new();
@@ -528,16 +530,11 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                 self.#field_ident = persisted.#field_ident;
             });
 
-            let cardinality = match navigation.kind {
-                NavigationKindConfig::HasMany => quote!(::sql_orm::core::ToMany),
-                _ => quote!(::sql_orm::core::ToOne),
-            };
-            typed_fields.push(
-                quote!(pub #field_ident: ::sql_orm::core::Relation<#ident, #target, #cardinality>),
-            );
-            field_initializers
-                .push(quote!(#field_ident: ::sql_orm::core::Relation::new(#rust_field)));
+            let symbol = field_ident.unraw().to_string().to_upper_camel_case();
+            *symbol_counts.entry(symbol.clone()).or_default() += 1;
             navigations.push(PendingNavigation {
+                field: field_ident.clone(),
+                symbol,
                 rust_field,
                 kind: navigation.kind,
                 kind_tokens: kind,
@@ -679,7 +676,10 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         typed_fields.push(quote!(pub #field_ident: ::sql_orm::core::Field<#ident, #field_ty>));
         field_initializers
             .push(quote!(#field_ident: ::sql_orm::core::Field::new(&#ident::#field_ident)));
-        column_symbols.push(quote! {
+        *symbol_counts
+            .entry(field_ident.unraw().to_string())
+            .or_default() += 1;
+        associated_symbols.push(quote! {
             pub const #field_ident: ::sql_orm::core::EntityColumn<#ident> =
                 ::sql_orm::core::EntityColumn::new(#rust_field, #column_name);
         });
@@ -827,6 +827,27 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                 },
             );
         }
+    }
+
+    for navigation in &navigations {
+        let field = &navigation.field;
+        let name = &navigation.symbol;
+        let rust_field = &navigation.rust_field;
+        let target = &navigation.target;
+        let cardinality = match navigation.kind {
+            NavigationKindConfig::HasMany => quote!(::sql_orm::core::ToMany),
+            _ => quote!(::sql_orm::core::ToOne),
+        };
+        let ty = quote!(::sql_orm::core::Relation<#ident, #target, #cardinality>);
+        typed_fields.push(quote!(pub #field: #ty));
+        let mut value = quote!(::sql_orm::core::Relation::new(#rust_field));
+        // Keep fields() usable when two Rust names normalize to the same constant,
+        // or when the normalized name is reserved (for example, self_ -> Self).
+        if let (1, Ok(symbol)) = (symbol_counts[name], syn::parse_str::<Ident>(name)) {
+            associated_symbols.push(quote! { pub const #symbol: #ty = #value; });
+            value = quote!(Self::#symbol);
+        }
+        field_initializers.push(quote!(#field: #value));
     }
 
     validate_repeated_structured_foreign_keys(&field_foreign_keys)?;
@@ -1268,8 +1289,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let relationship_change_counts = navigations
         .iter()
         .map(|navigation| {
-            let field_ident =
-                Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
+            let field_ident = &navigation.field;
             quote! {
                 + self.#field_ident.relationship_changes().len()
             }
@@ -1278,8 +1298,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let clear_relationship_changes = navigations
         .iter()
         .map(|navigation| {
-            let field_ident =
-                Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
+            let field_ident = &navigation.field;
             quote! {
                 let _ = self.#field_ident.take_relationship_change_batch();
             }
@@ -1288,8 +1307,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let relationship_change_batches = navigations
         .iter()
         .map(|navigation| {
-            let field_ident =
-                Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
+            let field_ident = &navigation.field;
             let rust_field = &navigation.rust_field;
             let identity_change_variant = match navigation.kind {
                 NavigationKindConfig::HasMany => {
@@ -1407,7 +1425,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
 
             const __SQL_ORM_FOREIGN_KEYS: &'static [::sql_orm::core::ForeignKeyMetadata] = #foreign_keys_metadata;
 
-            #(#column_symbols)*
+            #(#associated_symbols)*
             #(#foreign_key_accessors)*
         }
 
@@ -2961,7 +2979,6 @@ fn include_navigation_impls(
             continue;
         }
 
-        let field_ident = Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
         let target = &navigation.target;
         let key = quote! { #target }.to_string();
         grouped
@@ -2969,7 +2986,7 @@ fn include_navigation_impls(
             .or_insert_with(|| (navigation.target.clone(), Vec::new()))
             .1
             .push((
-                field_ident,
+                navigation.field.clone(),
                 navigation.rust_field.clone(),
                 navigation.wrapper,
             ));
@@ -3033,7 +3050,6 @@ fn include_collection_impls(
             continue;
         }
 
-        let field_ident = Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
         let target = &navigation.target;
         let key = quote! { #target }.to_string();
         grouped
@@ -3041,7 +3057,7 @@ fn include_collection_impls(
             .or_insert_with(|| (navigation.target.clone(), Vec::new()))
             .1
             .push((
-                field_ident,
+                navigation.field.clone(),
                 navigation.rust_field.clone(),
                 navigation.wrapper,
             ));
@@ -3608,6 +3624,8 @@ struct FieldForeignKeyInfo {
 }
 
 struct PendingNavigation {
+    field: Ident,
+    symbol: String,
     rust_field: LitStr,
     kind: NavigationKindConfig,
     kind_tokens: TokenStream2,

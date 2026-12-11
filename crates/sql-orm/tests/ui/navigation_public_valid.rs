@@ -99,7 +99,7 @@ fn main() {
         let _single_include = db
             .posts
             .query()
-            .include(Post::fields().user.joined())
+            .include(Post::User.joined())
             .filter(User::id.aliased("user").gt(0_i64))
             .order_by(User::id.aliased("user").asc())
             .take(10);
@@ -107,7 +107,7 @@ fn main() {
         let _has_one_include = db
             .users
             .query()
-            .include(User::fields().profile.joined())
+            .include(User::Profile)
             .first();
 
         let _collection_include = db
@@ -120,7 +120,7 @@ fn main() {
         let _navigation_join = db
             .users
             .query()
-            .try_left_join_navigation(User::fields().user_roles.aliased("user_roles"))
+            .try_left_join_navigation(User::UserRoles.aliased("user_roles"))
             .unwrap()
             .try_inner_join_navigation(User::fields().posts.aliased("posts"))
             .unwrap()

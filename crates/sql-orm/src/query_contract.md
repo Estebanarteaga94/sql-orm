@@ -2,7 +2,8 @@
 ## Query composition contract (API-001)
 
 Start with `.query()` and pass a generated relationship descriptor to
-`.include(Order::fields().customer)`. The same method accepts collections and
+`.include(Order::Customer)`. The associated constant and `Order::fields().customer`
+refer to the same typed relationship. The same method accepts collections and
 nested paths and returns a composable graph builder immediately. Use `.include(relation.joined())` for a direct left
 join, or `.include(relation.joined().max_joined_rows(n))` to bound a joined collection.
 Set an SQL alias on the descriptor with `.aliased("manager")`.
@@ -148,7 +149,7 @@ async fn book_totals(books: &DbSet<Book>, minimum: i32) -> Result<Vec<Total>, Or
 }
 
 async fn inspect_then_fetch(authors: &DbSet<Author>) -> Result<Vec<Author>, OrmError> {
-    let query = authors.query().include(Author::fields().books);
+    let query = authors.query().include(Author::Books);
     let plan = query.inspect(QueryTerminal::All)?;
     assert_eq!(plan.batches[0].navigation, "books");
     assert!(plan.batches[0].max_parent_keys > 0);
@@ -200,7 +201,7 @@ async fn totals(books: &DbSet<Book>) -> Result<Vec<Total>, OrmError> {
 }
 
 async fn legacy(authors: &DbSet<Author>, books: &DbSet<Book>) -> Result<(), OrmError> {
-    let _: Option<Book> = books.query().include(Book::fields().author.joined()).first().await?;
+    let _: Option<Book> = books.query().include(Book::Author.joined()).first().await?;
     let _: Vec<Author> = authors.query().include(Author::fields().books.joined()).all().await?;
     let page = PageRequest::new(2, 10);
     let _: Option<AuthorId> = books.query().select(Book::id).select(Book::author_id)

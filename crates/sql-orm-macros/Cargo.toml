@@ -19,6 +19,7 @@ proc-macro = true
 static-sql = ["dep:sql-orm-sqlserver", "dep:unicode-width"]
 
 [dependencies]
+heck = "0.5"
 unicode-width = { version = "0.2", optional = true }
 sql-orm-sqlserver = { workspace = true, optional = true, features = ["static-sql"] }
 proc-macro2 = "1"

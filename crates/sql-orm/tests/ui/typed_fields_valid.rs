@@ -26,6 +26,21 @@ struct Review {
     reviewer: Navigation<Person>,
 }
 
+#[derive(Entity, Clone)]
+struct Draft {
+    id: i64,
+    #[orm(foreign_key(entity = Person, column = id))]
+    owner_id: i64,
+    #[orm(belongs_to(Person, foreign_key = owner_id))]
+    r#type: Navigation<Person>,
+    #[orm(belongs_to(Person, foreign_key = owner_id))]
+    self_: Navigation<Person>,
+    #[orm(belongs_to(Person, foreign_key = owner_id))]
+    assigned_to: Navigation<Person>,
+    #[orm(belongs_to(Person, foreign_key = owner_id))]
+    _assigned_to: Navigation<Person>,
+}
+
 fn by_people(query: DbSetQuery<Review>, text: &str) -> Result<DbSetQuery<Review>, OrmError> {
     let people = <Person as EntityFields>::fields();
     let review = Review::fields();
@@ -38,13 +53,18 @@ fn after_include(
     query: DbSetQuery<Review>,
     text: &str,
 ) -> Result<DbSetQueryIncludes<Review>, OrmError> {
-    query.include(Review::fields().author).where_has(
-        Review::fields().reviewer,
+    query.include(Review::Author).where_has(
+        Review::Reviewer,
         <Person as EntityFields>::fields().name.eq(text),
     )
 }
 
 fn main() {
+    assert_eq!(Review::Author.name(), Review::fields().author.name());
+    let d = Draft::fields();
+    assert_eq!(Draft::Type.name(), d.r#type.name());
+    assert_ne!(d.assigned_to.name(), d._assigned_to.name());
+    assert_eq!(d.self_.name(), "self_");
     let p = <Person as EntityFields>::fields();
     let _: Relation<Person, Review, ToMany> = p.reviews;
     let _: Relation<Review, Person, ToOne> = Review::fields().author;
@@ -64,7 +84,7 @@ fn main() {
         &["author_id"]
     );
     assert_eq!(
-        Review::fields().reviewer.metadata().local_columns,
+        Review::Reviewer.metadata().local_columns,
         &["reviewer_id"]
     );
 }
