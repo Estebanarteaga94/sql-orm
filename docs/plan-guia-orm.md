@@ -49,6 +49,8 @@ DOC-006 a DOC-008 verificadas localmente. La [portada](README.md) define el men�
 - **Entregable.** Cubrir requisitos, configuración mínima, instalación de biblioteca y CLI compatibles, primera entidad, contexto, migración, CRUD y errores de conexión frecuentes. Dar entradas identificables para la versión publicada y main.
 - **Aceptación.** Un consumidor nuevo reproduce el recorrido con una base SQL Server vacía y obtiene la fila esperada. Los ejemplos indican la versión y las variables necesarias.
 
+Verificada localmente. El [primer recorrido](quickstart.md) documenta las dos bases vacías: con los paquetes publicados se comprobó el CRUD de Ana y con el checkout se comprobó la edición de Ana María a través del departamento. La [instalación](use-without-downloading.md) identifica el origen del ORM y de la CLI.
+
 ### DOC-010
 
 **Explicar modelos, contexto y mapeo externo.**
