@@ -2,6 +2,8 @@
 
 Este recorrido usa la API de `main`. Vamos a mapear un empleado del dominio a la tabla `hr.employees`, registrar el mapa en el contexto y consultar esa tabla. La configuración del mapa describe el esquema que compartirán los entornos. La cadena de conexión y los tiempos de espera se eligen al arrancar cada instancia de la aplicación.
 
+Si quieres elegir dónde declarar los campos, compara las [dos configuraciones de la misma tabla](code-first.md#la-misma-tabla-con-derive-o-con-un-mapa).
+
 ## 1. Define el modelo en el dominio
 
 En el crate `directorio-dominio`, declara los valores que utiliza tu aplicación. En este ejemplo SQL Server asigna el identificador y el nombre puede estar ausente.

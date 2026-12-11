@@ -59,6 +59,8 @@ Verificada localmente. El [primer recorrido](quickstart.md) documenta las dos ba
 - **Entregable.** Cubrir tipos Rust/SQL Server, nulabilidad, PK, identity, índices, columnas generadas y configuración mediante derive o mapas en infraestructura. Mostrar registro de sets, contexto mixto y materialización de campos privados.
 - **Aceptación.** El lector puede definir el mismo modelo con derive y con dominio independiente. Los ejemplos compilan y el esquema generado coincide con las columnas y claves descritas.
 
+Verificada localmente. La [guía de modelado](code-first.md) contrasta dos declaraciones de la tabla de empleados. Se comprobaron metadatos, snapshots, materialización y paridad de consultas en SQL Server, además de exportar el snapshot del contexto mixto.
+
 ### DOC-011
 
 **Documentar consultas, DTO y agregaciones.**

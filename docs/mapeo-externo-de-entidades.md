@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-011 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+En la rama `main`, infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 Para incorporar el mapeo entidad por entidad, sigue el ejemplo de un contexto mixto que conserva oficinas con derive y mapea departamentos y empleados desde infraestructura. Incluye el dominio independiente, un identificador privado, una relación con una sola navegación y la migración ejecutable. [Guía de adopción](../examples/external-mapping/README.md)
 
