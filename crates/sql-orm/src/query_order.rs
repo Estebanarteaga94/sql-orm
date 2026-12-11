@@ -2,6 +2,21 @@ use crate::AliasedEntityColumn;
 use sql_orm_core::{Entity, EntityColumn};
 use sql_orm_query::{OrderBy, SortDirection};
 
+/// Builds scalar expressions from mapped columns, aliased columns and existing expressions.
+pub trait ScalarExprExt: Into<sql_orm_query::Expr> + Sized {
+    fn as_(self, name: &'static str) -> sql_orm_query::SelectProjection {
+        sql_orm_query::SelectProjection::expr_as(self.into(), name)
+    }
+
+    fn times(self, rhs: impl Into<sql_orm_query::Expr>) -> sql_orm_query::Expr {
+        sql_orm_query::Expr::binary(self.into(), sql_orm_query::BinaryOp::Multiply, rhs.into())
+    }
+    fn lower(self) -> sql_orm_query::Expr {
+        sql_orm_query::Expr::function(sql_orm_query::SqlFunction::Lower, vec![self.into()])
+    }
+}
+impl<T: Into<sql_orm_query::Expr>> ScalarExprExt for T {}
+
 pub trait EntityColumnOrderExt<E: Entity> {
     fn asc(self) -> OrderBy;
 
@@ -15,6 +30,17 @@ impl<E: Entity> EntityColumnOrderExt<E> for EntityColumn<E> {
 
     fn desc(self) -> OrderBy {
         OrderBy::desc(self)
+    }
+}
+
+impl<E: Entity, T> EntityColumnOrderExt<E> for crate::Field<E, T> {
+    fn asc(self) -> OrderBy {
+        let column = sql_orm_query::ColumnRef::from(self);
+        OrderBy::new(column.table, column.column_name, SortDirection::Asc)
+    }
+    fn desc(self) -> OrderBy {
+        let column = sql_orm_query::ColumnRef::from(self);
+        OrderBy::new(column.table, column.column_name, SortDirection::Desc)
     }
 }
 

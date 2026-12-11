@@ -41,29 +41,25 @@ fn main() {
         let _single_projection = db
             .orders
             .query()
-            .include::<User>("user")
-            .unwrap()
+            .include(Order::fields().user.joined())
             .select(User::id);
 
         let _single_dto = db
             .orders
             .query()
-            .include::<User>("user")
-            .unwrap()
+            .include(Order::fields().user.joined())
             .all_as::<UserDto>();
 
         let _collection_projection = db
             .users
             .query()
-            .include_many::<Order>("orders")
-            .unwrap()
+            .include(User::fields().orders.joined())
             .select(User::id);
 
         let _collection_dto = db
             .users
             .query()
-            .include_many::<Order>("orders")
-            .unwrap()
+            .include(User::fields().orders.joined())
             .all_as::<UserDto>();
     };
 }

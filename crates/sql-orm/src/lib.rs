@@ -8,28 +8,57 @@
 extern crate self as sql_orm;
 
 mod active_record;
+mod added_graph;
 mod audit_runtime;
 mod context;
+mod mapped_set;
+mod mapped_tracking;
+pub use added_graph::MappedEdge;
+mod tracking_sets;
+pub use mapped_set::{MappedDbSet, MappingReadPolicies, WritableMapping};
+pub use mapped_tracking::{MappedRecord, RegisterMappedSet, TrackingMapping, TrackingSource};
+pub use tracking_sets::TrackingSets;
+mod insert_graph;
+pub use insert_graph::InsertInput;
+#[doc(hidden)]
+pub use insert_graph::InsertPlan;
 mod dbset_query;
 mod page_request;
 mod predicate_composition;
 mod query_alias;
+#[cfg(test)]
+mod query_operand_types;
 mod query_order;
 mod query_predicates;
 mod query_projection;
 mod raw_sql;
 mod soft_delete_runtime;
 mod tracking;
+#[doc(hidden)]
+pub use added_graph::{AddedGraph, LoadedPaths, RestoreCollection};
+mod typed_fields;
 
 pub use sql_orm_core as core;
 pub use sql_orm_macros as macros;
+pub use sql_orm_macros::entity_mapping;
+
+/// Builds deferred entity graphs, joined DTOs and grouped reports with typed fields.
+/// See the [query builder contract](DbSetQuery) for an example.
+#[macro_export]
+macro_rules! query {
+    ($($input:tt)*) => { $crate::macros::__query!($crate; $($input)*) };
+}
+#[cfg(feature = "static-sql")]
+pub use sql_orm_macros::sql;
 pub use sql_orm_migrate as migrate;
 pub use sql_orm_query as query;
 pub use sql_orm_sqlserver as sqlserver;
 pub use sql_orm_tiberius as tiberius;
 pub use tokio;
 
-pub use active_record::{ActiveRecord, EntityPersist, EntityPersistMode, EntityPrimaryKey};
+pub use active_record::{
+    ActiveRecord, EntityPersist, EntityPersistMode, EntityPrimaryKey, PersistedKey,
+};
 pub use audit_runtime::{
     AuditContext, AuditOperation, AuditProvider, AuditRequestValues, AuditValues,
     resolve_audit_values,
@@ -41,13 +70,15 @@ pub use context::{
     connect_shared_with_config, connect_shared_with_options,
 };
 pub use dbset_query::{
-    AggregateProjections, CollectionIncludeStrategy, DbSetGroupedQuery, DbSetQuery,
-    DbSetQueryIncludeMany, DbSetQueryIncludeOne, GroupByExpressions,
+    AggregateProjections, BatchInspection, ComposedQuery, DbSetGroupedQuery, DbSetQuery,
+    DbSetQueryIncludes, Dto, GroupByExpressions, IncludeCardinality, IncludePath, IncludeRequest,
+    InspectedStatement, JoinedRelation, QueryInspection, QueryPath, QueryTerminal, RelationLoadExt,
+    Then, Unselected,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
 pub use query_alias::{AliasedEntityColumn, EntityColumnAliasExt};
-pub use query_order::EntityColumnOrderExt;
+pub use query_order::{EntityColumnOrderExt, ScalarExprExt};
 pub use query_predicates::EntityColumnPredicateExt;
 pub use query_projection::SelectProjections;
 pub use raw_sql::{QueryHint, RawCommand, RawParam, RawParams, RawQuery, RawSqlExecution};
@@ -55,7 +86,11 @@ pub use soft_delete_runtime::{
     SoftDeleteContext, SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues,
     SoftDeleteValues,
 };
-pub use sql_orm_core::{EntityMetadata, NavigationKind, NavigationMetadata};
+pub use sql_orm_core::{
+    DerivedMapping, EntityBuilder, EntityConfiguration, EntityFields, EntityMapping,
+    EntityMetadata, Field, MappedField, NavigationKind, NavigationMetadata, Relation, ToMany,
+    ToOne,
+};
 pub use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, QueryExecution,
     SqlFunction,
@@ -73,6 +108,9 @@ pub use tracking::{
     RelationshipCommand, RelationshipReconciliationPlan, SaveChangesOperationPlan,
     TrackedEntityRegistration, TrackingRegistry, TrackingRegistryHandle,
     save_changes_operation_plan,
+};
+pub use typed_fields::{
+    FieldOperand, FieldPredicateExt, NullableFieldExt, NumericFieldExt, TextFieldExt,
 };
 
 /// Provides entity metadata for code-first migration snapshot generation.
@@ -130,7 +168,7 @@ pub trait TenantScopedEntity: core::Entity {
 /// Contract generated for entities that can receive an included single
 /// navigation value.
 ///
-/// This is used by `DbSetQuery::include::<T>(...)` for `belongs_to` and
+/// This is used by `DbSetQuery::include(relation)` for `belongs_to` and
 /// `has_one` navigations. Collection includes use a different loading strategy
 /// and are intentionally not part of this contract.
 pub trait IncludeNavigation<T>: core::Entity {
@@ -145,7 +183,7 @@ pub trait IncludeNavigation<T>: core::Entity {
 /// Contract generated for entities that can receive an included collection
 /// navigation value.
 ///
-/// This is used by `DbSetQuery::include_many::<T>(...)` for `has_many`
+/// This is used by `DbSetQuery::include(relation)` for `has_many`
 /// navigations. The query layer groups duplicate root rows before assigning
 /// the loaded collection.
 pub trait IncludeCollection<T>: core::Entity {
@@ -159,6 +197,38 @@ pub trait IncludeCollection<T>: core::Entity {
 
 #[doc(hidden)]
 pub trait RelationshipMutationSource: core::Entity {
+    const HAS_ADDED_COLLECTIONS: bool = false;
+    fn stage_added_collections(
+        &mut self,
+        _graph: &mut AddedGraph<'_>,
+        _id: usize,
+    ) -> Result<Vec<RestoreCollection<Self>>, core::OrmError> {
+        Ok(Vec::new())
+    }
+
+    fn merge_graph_edits(&mut self, original: &Self, canonical: Self) -> Result<(), core::OrmError>
+    where
+        Self: EntityPersist,
+    {
+        if Self::has_persisted_changes(original, &canonical)
+            && Self::has_persisted_changes(self, &canonical)
+        {
+            return Err(core::OrmError::compile(
+                "conflicting edits to the same tracked identity",
+            ));
+        }
+        Ok(())
+    }
+    fn stage_loaded_edits(
+        &mut self,
+        _original: &mut Self,
+        _paths: &LoadedPaths,
+        _graph: &mut AddedGraph<'_>,
+        _id: usize,
+    ) -> Result<Vec<RestoreCollection<Self>>, core::OrmError> {
+        Ok(Vec::new())
+    }
+
     fn relationship_change_batches(&self) -> Vec<RelationshipMutationBatch> {
         Vec::new()
     }
@@ -946,17 +1016,19 @@ pub mod prelude {
     pub use crate::AliasedEntityColumn;
     #[cfg(feature = "pool-bb8")]
     pub use crate::connect_shared_from_pool;
+    #[cfg(feature = "static-sql")]
+    pub use crate::sql;
     pub use crate::{
-        ActiveRecord, ActiveTenant, AggregateProjections, AuditEntity, Collection,
-        CollectionIncludeStrategy, DbContext, DbContextEntitySet, DbSet, DbSetGroupedQuery,
-        DbSetQuery, DbSetQueryIncludeMany, DbSetQueryIncludeOne, EntityColumnAliasExt,
-        EntityColumnOrderExt, EntityColumnPredicateExt, EntityState, GroupByExpressions,
-        IncludeCollection, IncludeNavigation, LazyCollection, LazyNavigation, MigrationModelSource,
-        MssqlConnectionConfig, MssqlHealthCheckOptions, MssqlHealthCheckQuery,
-        MssqlOperationalOptions, MssqlParameterLogMode, MssqlPoolBackend, MssqlPoolOptions,
-        MssqlRetryOptions, MssqlSlowQueryOptions, MssqlTimeoutOptions, MssqlTracingOptions,
-        Navigation, PageRequest, PredicateCompositionExt, QueryHint, RawCommand, RawParam,
-        RawParams, RawQuery, RawSqlExecution, RelationshipCollectionChange,
+        ActiveRecord, ActiveTenant, AggregateProjections, AuditEntity, Collection, DbContext,
+        DbContextEntitySet, DbSet, DbSetGroupedQuery, DbSetQuery, DbSetQueryIncludes,
+        EntityColumnAliasExt, EntityColumnOrderExt, EntityColumnPredicateExt, EntityState,
+        GroupByExpressions, IncludeCollection, IncludeNavigation, IncludePath, LazyCollection,
+        LazyNavigation, MappedDbSet, MigrationModelSource, MssqlConnectionConfig,
+        MssqlHealthCheckOptions, MssqlHealthCheckQuery, MssqlOperationalOptions,
+        MssqlParameterLogMode, MssqlPoolBackend, MssqlPoolOptions, MssqlRetryOptions,
+        MssqlSlowQueryOptions, MssqlTimeoutOptions, MssqlTracingOptions, Navigation, PageRequest,
+        PredicateCompositionExt, QueryHint, QueryInspection, QueryTerminal, RawCommand, RawParam,
+        RawParams, RawQuery, RawSqlExecution, RelationLoadExt, RelationshipCollectionChange,
         RelationshipNavigationChange, SelectProjections, SharedConnection, SoftDeleteContext,
         SoftDeleteEntity, SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues,
         SoftDeleteValues, TenantContext, TenantScopedEntity, Tracked, model_snapshot_from_source,
@@ -966,8 +1038,14 @@ pub mod prelude {
         AuditContext, AuditOperation, AuditProvider, AuditRequestValues, AuditValues,
         resolve_audit_values,
     };
+    pub use crate::{
+        DerivedMapping, EntityBuilder, EntityConfiguration, EntityFields, EntityMapping, Field,
+        FieldPredicateExt, MappedField, NullableFieldExt, NumericFieldExt, Relation, ScalarExprExt,
+        TextFieldExt, ToMany, ToOne,
+    };
     #[cfg(feature = "pool-bb8")]
     pub use crate::{MssqlPool, MssqlPoolBuilder, MssqlPooledConnection};
+    pub use crate::{entity_mapping, query};
     pub use sql_orm_core::{
         Changeset, ColumnMetadata, ColumnValue, Entity, EntityColumn, EntityMetadata, EntityPolicy,
         EntityPolicyMetadata, ForeignKeyMetadata, FromRow, IdentityMetadata, IndexColumnMetadata,
@@ -1837,6 +1915,91 @@ mod tests {
 
         #[orm(rowversion)]
         version: Vec<u8>,
+    }
+
+    #[tokio::test]
+    async fn qry006_entity_terminals_require_original_columns_including_nullable_fields() {
+        let users = DbSet::<DerivedUser>::disconnected();
+        let required = || {
+            [
+                DerivedUser::id,
+                DerivedUser::email,
+                DerivedUser::created_by,
+                DerivedUser::version,
+            ]
+        };
+        let error = users.query().select(required()).all().await.unwrap_err();
+        assert_eq!(error.kind(), super::core::OrmErrorKind::Compile);
+        assert!(error.message().contains("display_name"));
+
+        let error = users
+            .query()
+            .select(DerivedUser::id)
+            .first()
+            .await
+            .unwrap_err();
+        assert!(error.message().contains("email"));
+        assert!(error.message().contains("all_as or first_as"));
+
+        for replacement in [
+            SelectProjection::expr_as(Expr::from(DerivedUser::display_name), "nickname"),
+            SelectProjection::expr_as(Expr::from(DerivedUser::email), "display_name"),
+            SelectProjection::expr_as(Expr::Value(SqlValue::Null), "display_name"),
+        ] {
+            let mut columns = required().into_select_projections();
+            columns.push(replacement);
+            let error = users.query().select(columns).first().await.unwrap_err();
+            assert!(
+                error
+                    .message()
+                    .contains("requires root column `display_name`")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn qry006_complete_entity_and_partial_dto_reach_the_connection() {
+        #[derive(Debug, super::macros::FromRow)]
+        struct IdOnly {
+            #[allow(dead_code)]
+            id: i64,
+        }
+
+        let users = DbSet::<DerivedUser>::disconnected();
+        let complete = (
+            DerivedUser::version,
+            DerivedUser::created_by,
+            DerivedUser::email,
+            DerivedUser::display_name,
+            DerivedUser::id,
+        );
+        for error in [
+            users
+                .query()
+                .select(complete.clone())
+                .all()
+                .await
+                .unwrap_err(),
+            users.query().select(complete).first().await.unwrap_err(),
+            users
+                .query()
+                .select(DerivedUser::id)
+                .all_as::<IdOnly>()
+                .await
+                .unwrap_err(),
+            users
+                .query()
+                .select(DerivedUser::id)
+                .first_as::<IdOnly>()
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(
+                error
+                    .message()
+                    .contains("requires an initialized shared connection")
+            );
+        }
     }
 
     #[allow(dead_code)]

@@ -6,16 +6,74 @@ The project follows an incremental release strategy. This changelog records the
 initial `0.1.0` experimental release and the `0.2.0-rc.1` / `0.2.0-rc.2`
 pre-release surfaces.
 
-## [Next] - Planned
+## Unreleased
 
-Future release work is tracked in `docs/tasks.md`, currently focused on
-relationship graph persistence, composite primary key tracking, and related
-unit-of-work design.
+- Added a [runnable external mapping consumer and adoption guide](examples/external-mapping/README.md) covering a dependency-free domain crate, private keys, mixed contexts, migrations and tracked graph writes.
+
+- Writable external maps support `first_tracked()` and `add_tracked()`. A context can save an aggregate and reconcile edits to the same child across loaded navigation paths. [Tracked external graphs](docs/mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+
+- External maps load declared reference and collection fields through `include` and nested `then`. Graph terminals return the domain model. Generic consumers that decode `IncludePath::Target` can use `GraphEntity::read_graph_row`; derived entities delegate to their existing `FromRow` implementation. [External graph reads](docs/mapeo-externo-de-entidades.md#cargar-las-navegaciones-del-dominio)
+
+- Structured foreign keys on derived entities and external mappings support `where_has`, `where_missing`, and inferred inner and left joins. Destination policies apply even when the domain only stores a scalar FK. [Foreign key queries](docs/mapeo-externo-de-entidades.md#consultar-por-una-fk-sin-navegación)
+
+- External mappings can declare a foreign key with zero, one or two navigation fields. A unique foreign key supports one-to-one relationships. [External relationships](docs/mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales)
+
+- External entity configurations support `has_tenant`, `has_audit` and `has_soft_delete`. Snapshot exports include the policy columns, and mapped CRUD uses context values for them. [Configuration and migrations](docs/mapeo-externo-de-entidades.md#migraciones-y-políticas-de-mapas-externos)
+
+- External mappings can opt into `MappedDbSet::insert`, `update` and `delete` with `writable`. SQL Server returns generated keys and rowversions, and a rejected materialization rolls back the write. [Mapped writes](docs/mapeo-externo-de-entidades.md#escritura-de-modelos-externos)
+
+- A derived context can combine `MappedDbSet<M>` and `DbSet<E>`. Mapped queries return the domain model from `first()` and `all()`. [Mapped reads](docs/mapeo-externo-de-entidades.md#consultas-desde-dbcontext)
+
+- `#[entity_mapping(Model)]` generates typed column selectors, metadata and row materialization from an infrastructure configuration. Domain factories can validate private state. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-generado-disponible)
+
+- External configurations can declare keys and column options with typed selectors such as `Employee::id`. The selectors reuse query predicates and preserve renamed SQL columns. [Fluent configuration](docs/mapeo-externo-de-entidades.md#configuración-fluida-disponible)
+
+- Infrastructure can implement `EntityMapping` to materialize an external domain model from a row. `DerivedMapping<E>` adapts existing entities to the same read contract. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-manual-disponible)
+
+- `DbSet::insert` accepts dependent collections declared with `#[orm(relation = Order::Lines)]` on an input field. It returns the inserted parent and children with generated keys and values. [Immediate graph inserts](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
+
+- Include queries support `first_tracked()`. Edits to loaded native navigations participate in `save_changes()`, including filtered collections and optional references. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
+- `add_tracked(order)` now includes new dependents in native `has_many` vectors when saving an Added root. Generated IDs and foreign keys are returned on `order.lines`. [Example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
+- A single `save_changes()` inserts explicitly tracked parents and children with generated keys. A confirmed rollback restores pending entries for retry. [Example](docs/relaciones-y-escritura-de-grafos.md#disponible-con-registro-explícito)
+
+- Native `Option<T>` and `Vec<T>` navigations load through `include`, `joined` and chained `then` with the same SQL and visibility policies as wrappers. [Examples](docs/navigation.md#native-navigation-fields)
+
+- Entity derives support annotated native `Option<T>` and `Vec<T>` navigation fields and infer the target from the field type. [Mapping example](docs/navigation.md#native-navigation-fields)
+
+- Active Record and `save_changes` support composite primary keys. `find_tracked_by_key` accepts named components in any order. [Usage](docs/api.md#composite-keys-in-dbset-crud)
+
+- DbSet CRUD supports composite primary keys. Use `find_by_key`, `update_by_key` and `delete_by_key` with named components in any order. [Examples](docs/api.md#composite-keys-in-dbset-crud)
+
+- **Breaking change.** Navigation APIs now take typed relationship descriptors.
+  Migrate string-based includes to `query.include(User::Posts)`. The generated
+  constant and `User::fields().posts` select the same navigation. Replace
+  `include_one(rel)?` and joined `include_many(rel)?` with
+  `include(rel.joined())`. For batched reads use `include(rel)`. All strategies
+  return the same graph builder. [Migration examples](docs/query-builder.md#migrating-relation-names)
+- Chain `include` for sibling navigations and `then` for nested paths. Windowed
+  collection reads page root identities before loading their children. On
+  derived models, a scalar FK already supports filters and explicit joins.
+  Inferred joins and `where_has` currently require a declared navigation.
+- `query!` composes typed entity reads, nested graphs and DTO or aggregate
+  projections. `inspect` exposes parameterized read plans before execution.
+  The optional `static-sql` feature provides `sql!` for checked SELECT literals.
+  [Query composition contract](crates/sql-orm/src/query_contract.md)
+- rust-analyzer can highlight the offending SQL token inside a checked literal on save. [Editor configuration](docs/raw-sql.md#highlight-sql-errors-in-the-editor)
+- The CLI can capture and check the result metadata of external views and tables
+  for offline use with `sql!`. [External catalogs](docs/raw-sql.md#external-view-and-table-catalogs)
+- Explicit mutations of tracked relationships with a simple foreign key can move a dependent to a different parent, insert a new dependent, or clear an optional relationship with `SET NULL`. Saving rejects conflicting assignments and removal of a required relationship without an explicit delete. See the [FK move and conflict fixtures](https://github.com/Estebanarteaga94/mssql-orm/tree/024eca7/crates/sql-orm/tests), [dependent inserts](https://github.com/Estebanarteaga94/mssql-orm/commit/f9c06c0) and [nullable removals](https://github.com/Estebanarteaga94/mssql-orm/commit/451fe4a).
+- Query compilation checks pagination bounds (`93cf8ae`) and table/alias scope (`85dace9`). First-row terminals cap the SQL result where supported (`eb67db2`). Entity reads and includes validate explicit root projections before acquiring a connection (`a9f7e23`).
+- Collection includes enforce their joined-row limit during the driver read (`9aa3cd1`). A dedicated CI job defines SQL Server integration checks (`f51f8d2`).
+
+The source references below correspond to the commit recorded in each published
+`sql-orm` package's `.cargo_vcs_info.json`.
 
 ## [0.2.0-rc.2] - 2026-05-22
 
 Pre-release focused on stabilization and hardening after the `0.2.0-rc.1`
-candidate. This cut closes Etapas 25 to 29.
+candidate. This cut closes Etapas 25 to 29. [Tagged source](https://github.com/Estebanarteaga94/mssql-orm/tree/v0.2.0-rc.2)
 
 ### Etapa 25: Generated SQL And Public AST Hardening
 
@@ -71,8 +129,7 @@ stabilization release.
 ## [0.2.0-rc.1] - 2026-05-17
 
 Pre-release focused on stabilizing existing experimental or blocked surfaces
-and adding typed aggregations. The release-hardening backlog discovered after
-this cut has been promoted into the planned next release above.
+and adding typed aggregations. [Packaged source](https://github.com/Estebanarteaga94/mssql-orm/tree/086576a)
 
 ### Etapa 20: Navigation Properties
 
@@ -122,11 +179,6 @@ this cut has been promoted into the planned next release above.
 - Define stability criteria for `Tracked<T>`, `EntityState`, `find_tracked`, `add_tracked`, `remove_tracked`, and `save_changes()`. The criteria are recorded in `docs/tracking-stability.md`.
 - Replace the current experimental tracking assumptions with stable unit-of-work guarantees, transaction behavior, policy integration, and public tests. The stable explicit tracking surface now covers deterministic identity registration, registry-owned pending `Added`/`Modified`/`Deleted` snapshots after wrapper drop or consume, reattaching detached loaded identities from registry snapshots, rejecting persisted identity collisions against live or detached entries, stable missing-registration error precedence during persisted identity sync, preserving the tracking registry when `save_changes()` opens its internal transaction, reusing already tracked related snapshots in `load_collection_tracked(...)`, `load_collection(...)`, `include(...)` and `include_many(...)`, explicit detach/clear behavior, structural no-op detection for `Modified` entities, deterministic `save_changes()` operation ordering for simple foreign keys, no-op phase short-circuits, registry idempotency, tenant/audit runtime coverage for `save_changes()`, public trybuild coverage, and generated rustdoc for `save_changes()`.
 - The first stable-cut identity-map policy is explicit: one live `Tracked<T>` handle per persisted identity per context; detached entries may be reattached, duplicate live handles are rejected with `OrmError`, and registry-owned snapshots can be accepted or replaced after persistence without requiring the original wrapper to stay alive.
-- Add and validate the first relationship graph-persistence slice for simple
-  FK/PK tracking: dependent insert from relationship mutation, FK move,
-  optional removal as `SET NULL`, required removal rejection and conflicting
-  assignment rejection. Direct many-to-many and composite relationship shapes
-  remain outside this slice.
 - Integrate stable `save_changes()` with transaction semantics, optimistic concurrency, `soft_delete`, `tenant`, audit providers, Active Record, explicit state APIs, primary-key limits, public tests, rustdoc, and final documentation.
 - The wrapper-lifetime blocker for pending `Added`, `Modified`, and `Deleted` work has been removed, final Stage 21 validation plus runtime coverage are recorded, and the release-level compatibility decision promotes `Tracked<T>` and `save_changes()` to stable for explicit single-primary-key tracking.
 - `examples/todo-app` was revalidated against real SQL Server on 2026-05-17 using local `tempdb`: fixture setup, ignored smoke test, HTTP read endpoints and migration script apply passed.
@@ -167,7 +219,7 @@ this cut has been promoted into the planned next release above.
 
 ## [0.1.0] - 2026-05-15
 
-Initial experimental code-first ORM release for Rust and SQL Server, built on top of Tiberius.
+Initial experimental code-first ORM release for Rust and SQL Server, built on top of Tiberius. [Packaged source](https://github.com/Estebanarteaga94/mssql-orm/tree/0693811)
 
 ### Available
 
@@ -227,14 +279,11 @@ Initial experimental code-first ORM release for Rust and SQL Server, built on to
   - generated `down.sql` when the full plan is reversible with the available payload
   - destructive-change blocking by default in `migration add`
   - idempotent `database update` script with migration history, checksums, and one transaction per migration
-  - idempotent `database downgrade --target <MigrationId|0>` script using local `down.sql`, migration history, checksums, and one transaction per rollback migration
 - `sql-orm-cli` commands:
   - `migration add`
   - `migration list`
   - `database update`
   - `database update --execute`
-  - `database downgrade --target <MigrationId|0>`
-  - `database downgrade --target <MigrationId|0> --execute`
   - `--model-snapshot`
   - `--snapshot-bin`
 - `examples/todo-app` with a relational domain, public query builder usage, minimal HTTP endpoints, health check, optional pooling, and a reproducible smoke flow against real SQL Server.
@@ -264,8 +313,7 @@ Initial experimental code-first ORM release for Rust and SQL Server, built on to
 
 - SQL Server is the only supported backend.
 - Multi-database support is not available.
-- Navigation properties are not part of the `0.1.0` release surface. The
-  implementation is part of the `0.2.0-rc.1` pre-release surface.
+- The packaged builder already includes `include` and `include_many`. The release notes document navigation as a supported feature in `0.2.0-rc.1`.
 - High-level typed aggregations and `group_by` are not available in `0.1.0`;
   aggregation APIs are part of the `0.2.0-rc.1` pre-release surface.
 - `count()` does not preserve joins in this release.
@@ -276,14 +324,10 @@ Initial experimental code-first ORM release for Rust and SQL Server, built on to
 - Savepoints are not available.
 - Pool-backed `db.transaction(...)` through `from_pool(...)` is part of
   `0.2.0-rc.1`, not the `0.1.0` release surface.
-- Full `AuditProvider` runtime auto-fill through the main `DbSet`, Active
-  Record, and `save_changes()` paths is part of later policy hardening, not the
-  initial `0.1.0` surface.
+- The packaged write paths support audit values for inserts and updates.
 - `audit = Audit` does not add visible Rust fields or entity column symbols.
 - `timestamps` and automatic `soft_delete`/`tenant` filters over manually joined entities remain deferred.
 - `raw<T>()` and `raw_exec()` do not automatically apply ORM `tenant` or `soft_delete` filters.
-- `down.sql` is executed only by explicit `database downgrade --target ... --execute`; there is no implicit rollback command.
-- `database downgrade` requires local migration directories, local `up.sql` for checksum validation, and executable `down.sql`; it does not infer reverse SQL from `model_snapshot.json`.
 - `migration.rs` is outside the current MVP.
 
 ### Known Validation
@@ -291,7 +335,7 @@ Initial experimental code-first ORM release for Rust and SQL Server, built on to
 - The workspace has local validation and CI for formatting, compilation, tests, and clippy.
 - `trybuild` covers public derives and macro errors.
 - SQL snapshots cover compiled queries and migrations.
-- Real SQL Server tests depend on `SQL_ORM_TEST_CONNECTION_STRING`, including the opt-in `database downgrade --execute` roundtrip.
+- Real SQL Server tests depend on `SQL_ORM_TEST_CONNECTION_STRING`. The executable downgrade roundtrip belongs to the rc.1 validation suite.
 - The `todo-app` example has a reproducible smoke flow using `DATABASE_URL`;
   the latest recorded local SQL Server validation passed on 2026-05-17.
 

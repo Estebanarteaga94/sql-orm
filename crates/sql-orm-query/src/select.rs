@@ -1,6 +1,6 @@
 use crate::expr::{Expr, TableRef};
 use crate::join::Join;
-use crate::order::OrderBy;
+use crate::order::SortExpr;
 use crate::pagination::Pagination;
 use crate::predicate::Predicate;
 use sql_orm_core::{Entity, EntityColumn};
@@ -44,6 +44,12 @@ impl<E: Entity> From<EntityColumn<E>> for SelectProjection {
     }
 }
 
+impl<E: Entity, T> From<sql_orm_core::Field<E, T>> for SelectProjection {
+    fn from(field: sql_orm_core::Field<E, T>) -> Self {
+        Self::expr(field.into())
+    }
+}
+
 impl From<Expr> for SelectProjection {
     fn from(value: Expr) -> Self {
         Self::expr(value)
@@ -56,7 +62,7 @@ pub struct SelectQuery {
     pub joins: Vec<Join>,
     pub projection: Vec<SelectProjection>,
     pub predicate: Option<Predicate>,
-    pub order_by: Vec<OrderBy>,
+    pub order_by: Vec<SortExpr>,
     pub pagination: Option<Pagination>,
 }
 
@@ -121,8 +127,8 @@ impl SelectQuery {
         self.join(Join::left_entity_as::<E>(alias, on))
     }
 
-    pub fn order_by(mut self, order: OrderBy) -> Self {
-        self.order_by.push(order);
+    pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
+        self.order_by.push(order.into());
         self
     }
 

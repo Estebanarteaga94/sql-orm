@@ -21,6 +21,7 @@ async-trait = "0.1"
 bb8 = { version = "0.8", optional = true }
 chrono = "0.4"
 futures-io = "0.3"
+futures-util = { version = "0.3", default-features = false }
 sql-orm-core.workspace = true
 sql-orm-query.workspace = true
 sql-orm-sqlserver.workspace = true

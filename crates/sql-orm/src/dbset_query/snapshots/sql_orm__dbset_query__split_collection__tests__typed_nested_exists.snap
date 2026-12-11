@@ -1,0 +1,6 @@
+---
+source: crates/sql-orm/src/dbset_query/split_collection.rs
+expression: "format!(\"{}\\n{:?}\", plan.roots.sql, plan.roots.params)"
+---
+SELECT TOP (1) [dbo].[invoices].[id] AS [id], [dbo].[invoices].[priority] AS [priority] FROM [dbo].[invoices] WHERE (EXISTS (SELECT 1 FROM [dbo].[lines] WHERE (([dbo].[invoices].[id] = [dbo].[lines].[invoice_id]) AND (EXISTS (SELECT 1 FROM [dbo].[invoices] AS [owner] WHERE (([dbo].[lines].[invoice_id] = [owner].[id]) AND ([owner].[priority] > @P1))))))) ORDER BY [dbo].[invoices].[id] ASC
+[I32(2)]

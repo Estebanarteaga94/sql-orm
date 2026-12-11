@@ -2,7 +2,18 @@
 
 mod compiler;
 mod migration;
+mod operand_types;
+pub use operand_types::ReadOperandTypes;
+mod parameters;
 mod quoting;
+mod read_scope;
+pub use parameters::validate_raw_sql_parameters;
+
+/// Tiberius reserves two SQL Server RPC parameters for the statement and declarations.
+pub const MAX_BOUND_VALUES: usize = 2_100 - 2;
+
+#[cfg(feature = "static-sql")]
+pub mod static_sql;
 
 use sql_orm_core::CrateIdentity;
 

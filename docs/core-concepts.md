@@ -121,7 +121,7 @@ The derived context provides connection helpers such as `connect(...)`, `connect
 - `add_tracked(entity)`
 - `remove_tracked(&mut tracked)`
 
-The public CRUD and tracking routes are currently centered on simple primary keys. Composite primary key metadata exists, but complete public persistence workflows for composite keys are not implemented.
+DbSet supports simple and composite primary keys for CRUD. For composite keys, supply each component by column name. Active Record and tracking use the same ordered identity. [Composite key examples](api.md#composite-keys-in-dbset-crud)
 
 The tracking unit of work stores pending `Added`, `Modified` and `Deleted`
 work in the context registry after a `Tracked<T>` wrapper is dropped or
@@ -197,11 +197,11 @@ as `Navigation<T>`, `Collection<T>`, `LazyNavigation<T>` and
 The current public loading surface is explicit:
 
 - navigation joins can be inferred from metadata with
-  `try_inner_join_navigation(...)`, `try_left_join_navigation(...)` and their
-  `_as` alias variants;
-- `include::<T>(...)` / `include_as::<T>(...)` eager-load one `belongs_to` or
+  `try_inner_join_navigation(...)`, `try_left_join_navigation(...)` with typed relationship descriptors;
+- `include(relation)` loads singular, collection and nested paths in batches.
+- `include(relation.joined())` eager-loads one `belongs_to` or
   `has_one` navigation through a left join;
-- `include_many::<T>(...)` / `include_many_as::<T>(...)` eager-load one
+- `include(relation.joined())` eager-loads one
   `has_many` collection through a join grouped by root primary key;
 - `DbSet::load_collection(...)` and `DbSet::load_collection_tracked(...)`
   explicitly load a `has_many` collection from a materialized root.
@@ -394,7 +394,7 @@ For the criteria used to stabilize `Tracked<T>` and `save_changes()`, see
 [Tracking stability criteria](tracking-stability.md).
 
 - SQL Server is the only supported database target.
-- Public persistence workflows are centered on simple primary keys.
+- Public persistence supports scalar and named composite keys.
 - `Tracked<T>` and `save_changes()` are stable for explicit tracking with simple primary keys.
 - `db.transaction(...)` supports contexts created from a pool when
   `pool-bb8` is enabled by pinning one physical connection for the whole

@@ -1,12 +1,10 @@
-use crate::quoting::{
-    quote_column_ref, quote_identifier, quote_table_ref, quote_table_reference, quote_table_source,
-};
+use crate::quoting::{quote_column_ref, quote_identifier, quote_table_ref, quote_table_source};
 use sql_orm_core::{ColumnMetadata, ColumnValue, EntityMetadata, OrmError, SqlValue};
 use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
     BinaryOp, CompiledQuery, CountQuery, DeleteQuery, ExistsQuery, Expr, InsertQuery, Join,
-    JoinType, OrderBy, Pagination, Predicate, Query, SelectProjection, SelectQuery, SortDirection,
-    TableRef, UnaryOp, UpdateQuery,
+    JoinType, Pagination, Predicate, Query, SelectProjection, SelectQuery, SortDirection, UnaryOp,
+    UpdateQuery,
 };
 use std::collections::BTreeSet;
 
@@ -16,9 +14,15 @@ struct ParameterBuilder {
 }
 
 impl ParameterBuilder {
-    fn push(&mut self, value: SqlValue) -> String {
+    fn push(&mut self, value: SqlValue) -> Result<String, OrmError> {
+        use crate::MAX_BOUND_VALUES;
+        if self.params.len() >= MAX_BOUND_VALUES {
+            return Err(OrmError::compile(format!(
+                "SQL Server query exceeds the limit of {MAX_BOUND_VALUES} bound values"
+            )));
+        }
         self.params.push(value);
-        format!("@P{}", self.params.len())
+        Ok(format!("@P{}", self.params.len()))
     }
 
     fn finish_read_only(self, sql: String) -> CompiledQuery {
@@ -34,6 +38,7 @@ impl crate::SqlServerCompiler {
     pub fn compile_query(query: &Query) -> Result<CompiledQuery, OrmError> {
         match query {
             Query::Select(query) => Self::compile_select(query),
+            Query::SelectDistinct(query) => Self::compile_distinct_select(query),
             Query::Aggregate(query) => Self::compile_aggregate(query),
             Query::Exists(query) => Self::compile_exists(query),
             Query::Insert(query) => Self::compile_insert(query),
@@ -44,13 +49,50 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_select(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, false, false)
+    }
+
+    /// Compiles the first result row, preserving any existing page offset.
+    pub fn compile_select_first(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, true, false)
+    }
+
+    pub fn compile_distinct_select(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, false, true)
+    }
+
+    pub fn compile_distinct_select_first(query: &SelectQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_select_rows(query, true, true)
+    }
+
+    fn compile_select_rows(
+        query: &SelectQuery,
+        first: bool,
+        distinct: bool,
+    ) -> Result<CompiledQuery, OrmError> {
+        let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
+        }
+        for p in &query.projection {
+            scope.expr(&p.expr)?;
+        }
+        for order in &query.order_by {
+            scope.expr(&order.expr)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let projection = compile_projection(&query.projection, &mut parameters)?;
+        let top = if first && query.pagination.is_none() {
+            "TOP (1) "
+        } else {
+            ""
+        };
+        let quantifier = if distinct { "DISTINCT " } else { "" };
         let mut sql = format!(
-            "SELECT {projection} FROM {}",
+            "SELECT {quantifier}{top}{projection} FROM {}",
             quote_table_source(&query.from)?
         );
-        sql.push_str(&compile_joins(&query.from, &query.joins, &mut parameters)?);
+        sql.push_str(&compile_joins(&query.joins, &mut parameters)?);
 
         if let Some(predicate) = &query.predicate {
             let predicate = compile_predicate(predicate, &mut parameters)?;
@@ -60,7 +102,7 @@ impl crate::SqlServerCompiler {
 
         if !query.order_by.is_empty() {
             sql.push_str(" ORDER BY ");
-            sql.push_str(&compile_order_by(&query.order_by)?);
+            sql.push_str(&compile_order_by(query, distinct, &mut parameters)?);
         }
 
         if let Some(pagination) = query.pagination {
@@ -71,26 +113,34 @@ impl crate::SqlServerCompiler {
             }
 
             sql.push(' ');
-            sql.push_str(&compile_pagination(pagination, &mut parameters));
+            sql.push_str(&compile_pagination(pagination, first, &mut parameters)?);
         }
 
         Ok(parameters.finish_read_only(sql))
     }
 
     pub fn compile_insert(query: &InsertQuery) -> Result<CompiledQuery, OrmError> {
-        if query.values.is_empty() {
-            return Err(OrmError::compile(
-                "SQL Server insert compilation requires at least one value",
-            ));
-        }
-        validate_insert_query(query)?;
-
+        let metadata = validate_insert_query(query)?;
+        let table = quote_table_ref(&query.into)?;
         let mut parameters = ParameterBuilder::default();
-        let (columns, values) = compile_column_values(&query.values, &mut parameters)?;
-        let sql = format!(
-            "INSERT INTO {} ({columns}) OUTPUT INSERTED.* VALUES ({values})",
-            quote_table_ref(&query.into)?,
-        );
+        let sql = if query.values.is_empty() {
+            if let Some(column) = metadata.columns.iter().find(|column| {
+                !column.nullable
+                    && column.identity.is_none()
+                    && column.default_sql.is_none()
+                    && !column.is_computed()
+                    && !column.rowversion
+            }) {
+                return Err(OrmError::compile(format!(
+                    "empty insert requires a value for column `{}`",
+                    column.column_name
+                )));
+            }
+            format!("INSERT INTO {table} OUTPUT INSERTED.* DEFAULT VALUES")
+        } else {
+            let (columns, values) = compile_column_values(&query.values, &mut parameters)?;
+            format!("INSERT INTO {table} ({columns}) OUTPUT INSERTED.* VALUES ({values})")
+        };
 
         Ok(parameters.finish_write(sql))
     }
@@ -108,6 +158,9 @@ impl crate::SqlServerCompiler {
         }
         validate_update_query(query)?;
 
+        if let Some(p) = &query.predicate {
+            crate::read_scope::ReadScope::new(query.table, &[])?.predicate(p)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let assignments = compile_assignments(&query.changes, &mut parameters)?;
         let mut sql = format!(
@@ -131,6 +184,9 @@ impl crate::SqlServerCompiler {
             ));
         }
 
+        if let Some(p) = &query.predicate {
+            crate::read_scope::ReadScope::new(query.from, &[])?.predicate(p)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let mut sql = format!("DELETE FROM {}", quote_table_ref(&query.from)?);
 
@@ -144,6 +200,11 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_count(query: &CountQuery) -> Result<CompiledQuery, OrmError> {
+        let scope = crate::read_scope::ReadScope::new(query.from, &[])?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
+        }
+
         let mut parameters = ParameterBuilder::default();
         let mut sql = format!(
             "SELECT COUNT(*) AS {} FROM {}",
@@ -161,15 +222,13 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_exists(query: &ExistsQuery) -> Result<CompiledQuery, OrmError> {
-        let mut parameters = ParameterBuilder::default();
-        let mut subquery = format!("SELECT 1 FROM {}", quote_table_source(&query.from)?);
-        subquery.push_str(&compile_joins(&query.from, &query.joins, &mut parameters)?);
-
-        if let Some(predicate) = &query.predicate {
-            let predicate = compile_predicate(predicate, &mut parameters)?;
-            subquery.push_str(" WHERE ");
-            subquery.push_str(&predicate);
+        let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
         }
+
+        let mut parameters = ParameterBuilder::default();
+        let subquery = compile_subquery(query, None, &mut parameters)?;
 
         let sql = format!(
             "SELECT CASE WHEN EXISTS ({subquery}) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS {}",
@@ -180,16 +239,49 @@ impl crate::SqlServerCompiler {
     }
 
     pub fn compile_aggregate(query: &AggregateQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_aggregate_rows(query, false)
+    }
+
+    /// Compiles the first result row, preserving any existing page offset.
+    pub fn compile_aggregate_first(query: &AggregateQuery) -> Result<CompiledQuery, OrmError> {
+        Self::compile_aggregate_rows(query, true)
+    }
+
+    fn compile_aggregate_rows(
+        query: &AggregateQuery,
+        first: bool,
+    ) -> Result<CompiledQuery, OrmError> {
         validate_aggregate_query(query)?;
 
+        let scope = crate::read_scope::ReadScope::new(query.from, &query.joins)?;
+        if let Some(p) = &query.predicate {
+            scope.predicate(p)?;
+        }
+        for p in &query.projection {
+            scope.aggregate(&p.expr)?;
+        }
+        for e in &query.group_by {
+            scope.expr(e)?;
+        }
+        for o in &query.order_by {
+            scope.aggregate(&o.expr)?;
+        }
+        if let Some(p) = &query.having {
+            scope.having(p)?;
+        }
         let mut parameters = ParameterBuilder::default();
         let projection =
             compile_aggregate_projection(&query.projection, &query.group_by, &mut parameters)?;
+        let top = if first && query.pagination.is_none() {
+            "TOP (1) "
+        } else {
+            ""
+        };
         let mut sql = format!(
-            "SELECT {projection} FROM {}",
+            "SELECT {top}{projection} FROM {}",
             quote_table_source(&query.from)?
         );
-        sql.push_str(&compile_joins(&query.from, &query.joins, &mut parameters)?);
+        sql.push_str(&compile_joins(&query.joins, &mut parameters)?);
 
         if let Some(predicate) = &query.predicate {
             let predicate = compile_predicate(predicate, &mut parameters)?;
@@ -225,14 +317,14 @@ impl crate::SqlServerCompiler {
             }
 
             sql.push(' ');
-            sql.push_str(&compile_pagination(pagination, &mut parameters));
+            sql.push_str(&compile_pagination(pagination, first, &mut parameters)?);
         }
 
         Ok(parameters.finish_read_only(sql))
     }
 }
 
-fn validate_insert_query(query: &InsertQuery) -> Result<(), OrmError> {
+fn validate_insert_query(query: &InsertQuery) -> Result<&EntityMetadata, OrmError> {
     let Some(metadata) = query.entity else {
         return Err(OrmError::compile(
             "SQL Server insert compilation requires entity metadata",
@@ -264,7 +356,7 @@ fn validate_insert_query(query: &InsertQuery) -> Result<(), OrmError> {
         validate_insert_column(metadata, column)?;
     }
 
-    Ok(())
+    Ok(metadata)
 }
 
 fn validate_insert_column(
@@ -386,22 +478,9 @@ fn validate_aggregate_query(query: &AggregateQuery) -> Result<(), OrmError> {
     Ok(())
 }
 
-fn compile_joins(
-    from: &TableRef,
-    joins: &[Join],
-    parameters: &mut ParameterBuilder,
-) -> Result<String, OrmError> {
+fn compile_joins(joins: &[Join], parameters: &mut ParameterBuilder) -> Result<String, OrmError> {
     let mut compiled = String::new();
-    let mut seen_tables = vec![*from];
-
     for join in joins {
-        if seen_tables.contains(&join.table) {
-            return Err(OrmError::compile(
-                "SQL Server join compilation requires aliases for repeated table sources",
-            ));
-        }
-
-        seen_tables.push(join.table);
         compiled.push(' ');
         compiled.push_str(match join.join_type {
             JoinType::Inner => "INNER JOIN ",
@@ -509,13 +588,58 @@ fn validate_aggregate_projection(
 
 fn validate_aggregate_expr(expr: &AggregateExpr, group_by: &[Expr]) -> Result<(), OrmError> {
     match expr {
+        AggregateExpr::Binary { left, right, .. } => {
+            validate_aggregate_expr(left, group_by)?;
+            validate_aggregate_expr(right, group_by)
+        }
         AggregateExpr::GroupKey(expr) => validate_group_key(expr, group_by),
-        AggregateExpr::CountAll
-        | AggregateExpr::Count(_)
-        | AggregateExpr::Sum(_)
-        | AggregateExpr::Avg(_)
-        | AggregateExpr::Min(_)
-        | AggregateExpr::Max(_) => Ok(()),
+        AggregateExpr::CountAll => Ok(()),
+        AggregateExpr::Count(arg)
+        | AggregateExpr::CountDistinct(arg)
+        | AggregateExpr::Sum(arg)
+        | AggregateExpr::Avg(arg)
+        | AggregateExpr::Min(arg)
+        | AggregateExpr::Max(arg) => validate_aggregate_argument(arg),
+    }
+}
+
+// Typed aggregate constructors accept only row expressions. Check built-in aggregates
+// supplied via the explicit unsafe function escape hatch as well.
+fn validate_aggregate_argument(expr: &Expr) -> Result<(), OrmError> {
+    match expr {
+        Expr::Column(_) | Expr::Value(_) => Ok(()),
+        Expr::Binary { left, right, .. } => {
+            validate_aggregate_argument(left)?;
+            validate_aggregate_argument(right)
+        }
+        Expr::Unary { expr, .. } => validate_aggregate_argument(expr),
+        Expr::UnsafeFunction { name, .. }
+            if matches!(
+                name.to_ascii_uppercase().as_str(),
+                "AVG"
+                    | "CHECKSUM_AGG"
+                    | "COUNT"
+                    | "COUNT_BIG"
+                    | "GROUPING"
+                    | "GROUPING_ID"
+                    | "MAX"
+                    | "MIN"
+                    | "STDEV"
+                    | "STDEVP"
+                    | "STRING_AGG"
+                    | "SUM"
+                    | "VAR"
+                    | "VARP"
+                    | "APPROX_COUNT_DISTINCT"
+            ) =>
+        {
+            Err(OrmError::compile(
+                "nested aggregate functions are not valid aggregate arguments",
+            ))
+        }
+        Expr::Function { args, .. } | Expr::UnsafeFunction { args, .. } => {
+            args.iter().try_for_each(validate_aggregate_argument)
+        }
     }
 }
 
@@ -524,6 +648,10 @@ fn validate_aggregate_predicate(
     group_by: &[Expr],
 ) -> Result<(), OrmError> {
     match predicate {
+        AggregatePredicate::Compare(left, _, right) => {
+            validate_aggregate_expr(left, group_by)?;
+            validate_aggregate_expr(right, group_by)
+        }
         AggregatePredicate::Eq(left, right)
         | AggregatePredicate::Ne(left, right)
         | AggregatePredicate::Gt(left, right)
@@ -587,11 +715,24 @@ fn compile_aggregate_expr(
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
     match expr {
+        AggregateExpr::Binary { left, op, right } => {
+            let left = compile_aggregate_expr(left, group_by, parameters)?;
+            let right = compile_aggregate_expr(right, group_by, parameters)?;
+            if *op == BinaryOp::Divide {
+                Ok(format!("({left} / NULLIF({right}, 0))"))
+            } else {
+                Ok(format!("({left} {} {right})", compile_binary_op(*op)))
+            }
+        }
         AggregateExpr::GroupKey(expr) => {
             validate_group_key(expr, group_by)?;
             compile_expr(expr, parameters)
         }
         AggregateExpr::CountAll => Ok("COUNT(*)".to_string()),
+        AggregateExpr::CountDistinct(expr) => Ok(format!(
+            "COUNT(DISTINCT {})",
+            compile_expr(expr, parameters)?
+        )),
         AggregateExpr::Count(expr) => Ok(format!("COUNT({})", compile_expr(expr, parameters)?)),
         AggregateExpr::Sum(expr) => Ok(format!("SUM({})", compile_expr(expr, parameters)?)),
         AggregateExpr::Avg(expr) => Ok(format!("AVG({})", compile_expr(expr, parameters)?)),
@@ -613,7 +754,7 @@ fn validate_group_key(expr: &Expr, group_by: &[Expr]) -> Result<(), OrmError> {
 fn compile_expr(expr: &Expr, parameters: &mut ParameterBuilder) -> Result<String, OrmError> {
     match expr {
         Expr::Column(column) => quote_column_ref(column),
-        Expr::Value(value) => Ok(parameters.push(value.clone())),
+        Expr::Value(value) => parameters.push(value.clone()),
         Expr::Binary { left, op, right } => Ok(format!(
             "({} {} {})",
             compile_expr(left, parameters)?,
@@ -626,12 +767,18 @@ fn compile_expr(expr: &Expr, parameters: &mut ParameterBuilder) -> Result<String
             compile_expr(expr, parameters)?,
         )),
         Expr::Function { function, args } => {
-            let args = args
-                .iter()
-                .map(|arg| compile_expr(arg, parameters))
-                .collect::<Result<Vec<_>, _>>()?;
-
-            Ok(format!("{}({})", function.sql_name(), args.join(", ")))
+            let [arg] = args.as_slice() else {
+                return Err(OrmError::compile(format!(
+                    "{} expects one argument, received {}",
+                    function.sql_name(),
+                    args.len()
+                )));
+            };
+            Ok(format!(
+                "{}({})",
+                function.sql_name(),
+                compile_expr(arg, parameters)?
+            ))
         }
         Expr::UnsafeFunction { name, args } => {
             validate_unsafe_function_name(name)?;
@@ -677,6 +824,27 @@ fn is_sql_identifier_continue(ch: char) -> bool {
     is_sql_identifier_start(ch) || ch.is_ascii_digit()
 }
 
+fn compile_subquery(
+    query: &ExistsQuery,
+    selected: Option<&Expr>,
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    let projection = match selected {
+        Some(expr) => compile_expr(expr, parameters)?,
+        None => "1".to_owned(),
+    };
+    let mut sql = format!(
+        "SELECT {projection} FROM {}",
+        quote_table_source(&query.from)?
+    );
+    sql.push_str(&compile_joins(&query.joins, parameters)?);
+    if let Some(predicate) = &query.predicate {
+        sql.push_str(" WHERE ");
+        sql.push_str(&compile_predicate(predicate, parameters)?);
+    }
+    Ok(sql)
+}
+
 fn compile_predicate(
     predicate: &Predicate,
     parameters: &mut ParameterBuilder,
@@ -691,6 +859,40 @@ fn compile_predicate(
         Predicate::Like(left, right) => compile_comparison(left, "LIKE", right, parameters),
         Predicate::LikeEscaped(left, right, escape) => {
             compile_like_escaped(left, right, *escape, parameters)
+        }
+        Predicate::Exists(sub) | Predicate::NotExists(sub) => {
+            let operator = if matches!(predicate, Predicate::Exists(_)) {
+                "EXISTS"
+            } else {
+                "NOT EXISTS"
+            };
+            Ok(format!(
+                "({operator} ({}))",
+                compile_subquery(&sub.body, None, parameters)?
+            ))
+        }
+        Predicate::InSubquery(outer, selected, sub) => {
+            let left = compile_expr(outer, parameters)?;
+            let inner = compile_subquery(&sub.body, Some(selected), parameters)?;
+            Ok(format!("({left} IN ({inner}))"))
+        }
+        Predicate::In(expr, values) | Predicate::NotIn(expr, values) => {
+            let negated = matches!(predicate, Predicate::NotIn(..));
+            if values.is_empty() {
+                return Ok(if negated { "(1 = 1)" } else { "(1 = 0)" }.to_owned());
+            }
+            let left = compile_expr(expr, parameters)?;
+            let mut slots = Vec::new();
+            for value in values {
+                if value.is_null() {
+                    return Err(OrmError::compile(
+                        "IN and NOT IN lists cannot contain NULL; compose is_null() or is_not_null() explicitly",
+                    ));
+                }
+                slots.push(parameters.push(value.clone())?);
+            }
+            let operator = if negated { "NOT IN" } else { "IN" };
+            Ok(format!("({left} {operator} ({}))", slots.join(", ")))
         }
         Predicate::IsNull(expr) => Ok(format!("({} IS NULL)", compile_expr(expr, parameters)?)),
         Predicate::IsNotNull(expr) => {
@@ -711,6 +913,22 @@ fn compile_aggregate_predicate(
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
     match predicate {
+        AggregatePredicate::Compare(left, op, right) => {
+            use sql_orm_query::AggregateComparison::*;
+            let operator = match op {
+                Eq => "=",
+                Ne => "<>",
+                Gt => ">",
+                Gte => ">=",
+                Lt => "<",
+                Lte => "<=",
+            };
+            Ok(format!(
+                "({} {operator} {})",
+                compile_aggregate_expr(left, group_by, parameters)?,
+                compile_aggregate_expr(right, group_by, parameters)?
+            ))
+        }
         AggregatePredicate::Eq(left, right) => {
             compile_aggregate_comparison(left, "=", right, group_by, parameters)
         }
@@ -782,6 +1000,23 @@ fn compile_comparison(
     right: &Expr,
     parameters: &mut ParameterBuilder,
 ) -> Result<String, OrmError> {
+    let null_test = match operator {
+        "=" => Some("IS NULL"),
+        "<>" => Some("IS NOT NULL"),
+        _ => None,
+    };
+    if let Some(null_test) = null_test {
+        let is_null_literal = |expr: &Expr| matches!(expr, Expr::Value(value) if value.is_null());
+        let operand = match (is_null_literal(left), is_null_literal(right)) {
+            (true, true) => return Ok(format!("(NULL {null_test})")),
+            (true, false) => Some(right),
+            (false, true) => Some(left),
+            (false, false) => None,
+        };
+        if let Some(expr) = operand {
+            return Ok(format!("({} {null_test})", compile_expr(expr, parameters)?));
+        }
+    }
     Ok(format!(
         "({} {operator} {})",
         compile_expr(left, parameters)?,
@@ -837,23 +1072,61 @@ fn compile_logical(
     Ok(format!("({})", compiled.join(&format!(" {operator} "))))
 }
 
-fn compile_order_by(order_by: &[OrderBy]) -> Result<String, OrmError> {
-    let parts = order_by
-        .iter()
-        .map(|order| {
-            Ok(format!(
-                "{}.{} {}",
-                quote_table_reference(&order.table)?,
-                quote_identifier(order.column_name)?,
-                match order.direction {
-                    SortDirection::Asc => "ASC",
-                    SortDirection::Desc => "DESC",
-                },
-            ))
-        })
-        .collect::<Result<Vec<_>, OrmError>>()?;
-
+fn compile_order_by(
+    query: &SelectQuery,
+    distinct: bool,
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    let mut parts = Vec::with_capacity(query.order_by.len());
+    for order in &query.order_by {
+        if matches!(order.expr, Expr::Value(_)) {
+            return Err(OrmError::compile(
+                "ORDER BY requires a column or computed expression",
+            ));
+        }
+        let expression = if distinct {
+            compile_distinct_order(&order.expr, &query.projection, parameters)?
+        } else {
+            compile_expr(&order.expr, parameters)?
+        };
+        let direction = match order.direction {
+            SortDirection::Asc => "ASC",
+            SortDirection::Desc => "DESC",
+        };
+        parts.push(format!("{expression} {direction}"));
+    }
     Ok(parts.join(", "))
+}
+
+fn compile_distinct_order(
+    expr: &Expr,
+    projection: &[SelectProjection],
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    if let Expr::Column(column) = expr {
+        let selected = projection.is_empty()
+            || projection.iter().any(|item| {
+                matches!(&item.expr, Expr::Column(other)
+                if column.table == other.table && column.column_name == other.column_name)
+            });
+        if selected {
+            return compile_expr(expr, parameters);
+        }
+        return Err(OrmError::compile(format!(
+            "SELECT DISTINCT requires ORDER BY column {}.{} in the projection",
+            column.table.reference_name(),
+            column.column_name
+        )));
+    }
+    // A repeated bound value would receive a different SQL Server parameter.
+    // Refer to the projected expression by its one-based position instead.
+    projection
+        .iter()
+        .position(|item| &item.expr == expr)
+        .map(|index| (index + 1).to_string())
+        .ok_or_else(|| {
+            OrmError::compile("SELECT DISTINCT requires the ORDER BY expression in the projection")
+        })
 }
 
 fn compile_aggregate_order_by(
@@ -878,11 +1151,16 @@ fn compile_aggregate_order_by(
     Ok(parts.join(", "))
 }
 
-fn compile_pagination(pagination: Pagination, parameters: &mut ParameterBuilder) -> String {
-    let offset = parameters.push(SqlValue::I64(pagination.offset as i64));
-    let limit = parameters.push(SqlValue::I64(pagination.limit as i64));
+fn compile_pagination(
+    pagination: Pagination,
+    first: bool,
+    parameters: &mut ParameterBuilder,
+) -> Result<String, OrmError> {
+    let (offset, limit) = pagination.checked_bounds()?;
+    let offset = parameters.push(SqlValue::I64(offset))?;
+    let limit = parameters.push(SqlValue::I64(if first { 1 } else { limit }))?;
 
-    format!("OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY")
+    Ok(format!("OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"))
 }
 
 fn compile_column_values(
@@ -894,7 +1172,7 @@ fn compile_column_values(
 
     for value in values {
         columns.push(quote_identifier(value.column_name)?);
-        placeholders.push(parameters.push(value.value.clone()));
+        placeholders.push(parameters.push(value.value.clone())?);
     }
 
     Ok((columns.join(", "), placeholders.join(", ")))
@@ -910,7 +1188,7 @@ fn compile_assignments(
             Ok(format!(
                 "{} = {}",
                 quote_identifier(change.column_name)?,
-                parameters.push(change.value.clone()),
+                parameters.push(change.value.clone())?,
             ))
         })
         .collect::<Result<Vec<_>, OrmError>>()?;
@@ -1215,6 +1493,40 @@ mod tests {
     }
 
     #[test]
+    fn qry001_null_equality_preserves_parameter_order() {
+        let column = Expr::from(Customer::id);
+        for null in [SqlValue::Null, SqlValue::TypedNull(SqlServerType::BigInt)] {
+            let null = Expr::value(null);
+            let query = SelectQuery::from_entity::<Customer>().filter(Predicate::and(vec![
+                Predicate::eq(column.clone(), Expr::value(SqlValue::I64(1))),
+                Predicate::or(vec![
+                    Predicate::eq(column.clone(), null.clone()),
+                    Predicate::negate(Predicate::ne(null.clone(), column.clone())),
+                ]),
+                Predicate::eq(null.clone(), null.clone()),
+                Predicate::ne(null.clone(), null),
+                Predicate::eq(column.clone(), column.clone()),
+                Predicate::ne(column.clone(), Expr::value(SqlValue::I64(7))),
+            ]));
+            let compiled = SqlServerCompiler::compile_select(&query).unwrap();
+            assert_eq!(compiled.params, vec![SqlValue::I64(1), SqlValue::I64(7)]);
+            for fragment in [
+                " IS NULL)",
+                " IS NOT NULL)",
+                "(NULL IS NULL)",
+                "(NULL IS NOT NULL)",
+                " = @P1)",
+                " <> @P2)",
+            ] {
+                assert!(compiled.sql.contains(fragment), "{}", compiled.sql);
+            }
+            assert!(compiled.sql.contains("[id] = ["));
+            assert!(compiled.sql.contains("[id] IS NULL)"));
+            assert!(compiled.sql.contains("[id] IS NOT NULL)"));
+        }
+    }
+
+    #[test]
     fn compiles_select_with_predicates_order_and_pagination() {
         let query = SelectQuery::from_entity::<Customer>()
             .select(vec![Expr::from(Customer::id), Expr::from(Customer::email)])
@@ -1290,6 +1602,49 @@ mod tests {
 
         assert_eq!(compiled.sql, "SELECT * FROM [sales].[customers]");
         assert!(compiled.params.is_empty());
+    }
+
+    #[test]
+    fn qry002_validates_pagination_before_binding_parameters() {
+        let max = i64::MAX as u64;
+        let compile = |page| {
+            SqlServerCompiler::compile_select(
+                &SelectQuery::from_entity::<Customer>()
+                    .order_by(OrderBy::asc(Customer::id))
+                    .paginate(page),
+            )
+        };
+        for page in [0, 1] {
+            assert_eq!(
+                Pagination::try_page(page, 10).unwrap(),
+                Pagination::new(0, 10)
+            );
+        }
+        assert_eq!(
+            compile(Pagination::new(max, max)).unwrap().params,
+            vec![SqlValue::I64(i64::MAX), SqlValue::I64(i64::MAX)]
+        );
+        for invalid in [
+            Pagination::new(0, 0),
+            Pagination::new(0, max + 1),
+            Pagination::new(max + 1, 1),
+            Pagination::new(0, u64::MAX),
+            Pagination::page(u64::MAX, 2),
+        ] {
+            assert_eq!(compile(invalid).unwrap_err().kind(), OrmErrorKind::Compile);
+        }
+        assert!(Pagination::try_page(u64::MAX, 2).is_err());
+    }
+
+    #[test]
+    fn qry002_grouped_query_rejects_zero_limit() {
+        let query = AggregateQuery::from_entity::<Order>()
+            .group_by([Expr::from(Order::customer_id)])
+            .project([AggregateProjection::count_as("order_count")])
+            .order_by(AggregateOrderBy::desc(AggregateExpr::count_all()))
+            .paginate(Pagination::new(0, 0));
+        let error = SqlServerCompiler::compile_aggregate(&query).unwrap_err();
+        assert_eq!(error.message(), "pagination limit must be positive");
     }
 
     #[test]

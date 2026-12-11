@@ -1,0 +1,65 @@
+{
+  "schemas": [
+    {
+      "name": "sales",
+      "tables": [
+        {
+          "name": "orders",
+          "primary_key_columns": [],
+          "indexes": [],
+          "foreign_keys": [],
+          "columns": [
+            {
+              "name": "id",
+              "sql_type": "bigint",
+              "nullable": false,
+              "primary_key": false,
+              "identity": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": true
+            },
+            {
+              "name": "customer_id",
+              "sql_type": "bigint",
+              "nullable": true,
+              "primary_key": false,
+              "identity": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": true
+            }
+          ]
+        },
+        {
+          "name": "customers",
+          "primary_key_columns": [],
+          "indexes": [],
+          "foreign_keys": [],
+          "columns": [
+            {
+              "name": "id",
+              "sql_type": "bigint",
+              "nullable": false,
+              "primary_key": false,
+              "identity": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": true
+            },
+            {
+              "name": "apellído",
+              "sql_type": "nvarchar",
+              "nullable": false,
+              "primary_key": false,
+              "identity": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

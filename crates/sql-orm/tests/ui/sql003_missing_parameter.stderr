@@ -1,0 +1,7 @@
+error: SQL Parameters at line 2, column 37 [sql-orm:65..68]: raw SQL parameter count mismatch: SQL expects 2 parameter(s), received 1
+       FROM sales.orders AS o WHERE o.id = @P2
+                                           ^^^
+ --> tests/ui/sql003_missing_parameter.rs:4:26
+  |
+4 |     let _ = sql!(db, (), "SELECT '\u{00e9}' AS [accent], @P1\nFROM sales.orders AS o WHERE o.id = @P2", 7_i64);
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

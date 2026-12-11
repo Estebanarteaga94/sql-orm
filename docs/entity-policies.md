@@ -238,7 +238,7 @@ Visibility convention:
 - nullable columns use `IS NULL` / `IS NOT NULL`;
 - `BIT` columns use `false` / `true`.
 
-Current limit: automatic soft-delete filtering applies only to the root entity of `DbSetQuery<E>`, not to every manually joined entity.
+The ORM filters soft-deleted roots and included destinations. Manual joins require explicit visibility predicates for their destinations. [Read policies by query path](#read-policies-by-query-path)
 
 ## Ergonomic Soft Delete Values
 
@@ -349,7 +349,60 @@ Implemented behavior:
 - Inserts auto-fill the tenant column when missing, accept matching explicit values, and reject mismatched values.
 - Internal existence checks for concurrency preserve tenant filtering.
 
-Current limit: automatic tenant filtering applies to the root entity only. Filters for tenant-scoped manually joined entities must be written explicitly until the AST has a stronger alias and per-join metadata design.
+## Read policies by query path
+
+Assume `Order` belongs to `Customer` through `customer_id`. Both entities
+declare tenant and soft-delete policies, with mapped columns `tenant_id` and
+nullable `deleted_at`. The context has tenant 7 and uses default visibility.
+This contract applies to rc.2 and the development checkout.
+
+| Read path | Predicates supplied by the ORM | What the caller supplies |
+| --- | --- | --- |
+| Root, `db.orders.query()` | `orders.tenant_id = @Pn AND orders.deleted_at IS NULL` in `WHERE`. A missing required tenant fails before execution. | Business filters on the order. |
+| Navigation, `.include(Order::fields().customer.joined())` | The root filters above, plus the FK match, customer tenant and customer visibility in the `LEFT JOIN … ON`. Collection includes apply the same destination rules. | The navigation to load. A visible order with a missing, deleted or other-tenant customer still appears with an empty navigation. |
+| Manual `left_join::<Customer>(on)` | The root filters above. | The full `on` predicate: FK match, `customers.tenant_id = @Pn` and `customers.deleted_at IS NULL`. A join adds a row source; use a projection for related fields. |
+| `db.raw::<OrderCard>(sql)` | The raw query preserves the supplied SQL. | Write and bind both sides' predicates, including the root filters in `WHERE`. Binding the same tenant at both references can use one repeated placeholder. |
+
+For an include, the caller writes
+`db.orders.query().include(Order::fields().customer.joined()).all().await?`.
+For a manual join, build the corresponding match condition. Here
+`tenant_id` is the tenant value from the request context. The explicit column
+references use the policy column names mapped in this example.
+
+```rust
+use sql_orm::prelude::*;
+use sql_orm::query::{Expr, Predicate};
+
+let customer_tenant = EntityColumn::<Customer>::new("tenant_id", "tenant_id");
+let customer_deleted = EntityColumn::<Customer>::new("deleted_at", "deleted_at");
+let on = Predicate::eq(Expr::from(Order::customer_id), Expr::from(Customer::id))
+    .and(customer_tenant.eq(tenant_id))
+    .and(customer_deleted.is_null());
+
+let query = db.orders.query().left_join::<Customer>(on);
+```
+
+For a raw DTO query, bind the active tenant value to `@P1` and map
+`customer_id` to an `Option<i64>`. Both sets of predicates appear explicitly.
+
+```sql
+SELECT o.id, c.id AS customer_id
+FROM sales.orders AS o
+LEFT JOIN sales.customers AS c
+  ON c.id = o.customer_id AND c.tenant_id = @P1 AND c.deleted_at IS NULL
+WHERE o.tenant_id = @P1 AND o.deleted_at IS NULL
+```
+
+If order 40 belongs to tenant 7 and points to a customer from tenant 8, the
+join above returns order 40 with a null customer ID. Moving the customer tenant
+condition to `WHERE` would discard that order. With a collection include,
+zero visible children yields an empty collection.
+
+The include snapshots show the actual placement of each destination policy.
+The manual-join regression checks the root tenant predicate, the navigation
+fixture checks preservation of a root without a match, and the raw compiler
+tests check SQL preservation and repeated placeholders.
+[Include tenant snapshot](../crates/sql-orm/src/snapshots/sql_orm__dbset_query__tests__compiled_include_one_with_included_tenant_parameter_order.snap) · [Include soft-delete snapshot](../crates/sql-orm/src/snapshots/sql_orm__dbset_query__tests__compiled_include_one_with_soft_delete_and_parameters.snap) · [Manual join test](../crates/sql-orm/src/dbset_query.rs) · [Navigation fixture](../crates/sql-orm/tests/stage20_navigation_runtime.rs) · [Raw SQL tests](../crates/sql-orm/src/raw_sql.rs)
 
 ## Runtime Audit Provider Design
 

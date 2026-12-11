@@ -1,0 +1,7 @@
+error[E0609]: no field `missing` on type `__SqlOrmFieldsForItem`
+  --> tests/ui/query_macro_missing_field.rs:13:20
+   |
+13 |         where item.missing == 1;
+   |                    ^^^^^^^ unknown field
+   |
+   = note: available field is: `id`

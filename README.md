@@ -93,9 +93,9 @@ Use `sql-orm` if you want:
 > SQL Server is currently the only supported backend.
 
 > [!WARNING]
-> This project is currently published as the `0.2.0-rc.2` pre-release. The
-> release candidate includes the documented hardening work and keeps explicit
-> limits listed in [Current Limits](#current-limits).
+> This project is currently published as the `0.2.0-rc.2` pre-release. That version supports explicit
+> single-key tracking, pooled transactions and migration downgrade. Features added
+> after the tag are listed under [Unreleased](CHANGELOG.md#unreleased).
 
 ---
 
@@ -169,8 +169,8 @@ All workspace crates are published on crates.io. Application code should normall
 ```rust
 use sql_orm::prelude::*;
 
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "users", schema = "dbo")]
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "users", schema = "sales")]
 pub struct User {
     #[orm(primary_key)]
     #[orm(identity)]
@@ -212,34 +212,12 @@ pub struct AppDb {
 }
 ```
 
-### 4. Insert, find, update, and delete
+### 4. Migrate the database and run the example
 
-```rust
-let db = AppDb::connect(connection_string).await?;
-
-let saved = db
-    .users
-    .insert(NewUser {
-        email: "ana@example.com".to_string(),
-        name: "Ana".to_string(),
-    })
-    .await?;
-
-let found = db.users.find(saved.id).await?;
-
-let updated = db
-    .users
-    .update(
-        saved.id,
-        UpdateUser {
-            email: None,
-            name: Some("Ana Perez".to_string()),
-        },
-    )
-    .await?;
-
-let deleted = db.users.delete(saved.id).await?;
-```
+The [quickstart](docs/quickstart.md) creates `sales.users` from the context
+snapshot before the first insert. Its executable inserts Ana, looks her up by
+ID, runs the filtered query below, updates her name and then deletes the row.
+[Complete consumer code](examples/quickstart/src/main.rs)
 
 <details>
 <summary>What happens behind the scenes?</summary>
@@ -255,15 +233,19 @@ The ORM reads the generated entity metadata, builds the SQL Server statement, bi
 Generated columns are typed query symbols.
 
 ```rust
-let active_users = db
+let found = db
     .users
     .query()
-    .filter(User::active.eq(true).and(User::email.contains("@example.com")))
-    .order_by(User::email.asc())
-    .take(20)
-    .all()
+    .filter(User::email.eq("ana@example.com".to_owned()))
+    .order_by(User::id.asc())
+    .first()
     .await?;
 ```
+
+In the published rc.2, use `is_null()` for a nullable column and an explicit
+order with `take(n)`. To have SQL Server return at most one ordered row on
+that version, use `.order_by(User::id.asc()).take(1).first()`. The development
+version adds a SQL limit to `first()` itself. [Rust and SQL examples](docs/query-builder.md#read-guarantees-by-version) · [Read policies by query path](docs/entity-policies.md#read-policies-by-query-path)
 
 The query builder produces a neutral AST. SQL Server SQL is generated only by `sql-orm-sqlserver`.
 
@@ -363,7 +345,7 @@ Include a related entity:
 let posts = db
     .posts
     .query()
-    .include::<User>("user")?
+    .include(Post::fields().user)
     .all()
     .await?;
 
@@ -376,8 +358,7 @@ Include a collection:
 let users = db
     .users
     .query()
-    .include_many_as::<Post>("posts", "posts")?
-    .max_joined_rows(2_000)
+    .include(User::fields().posts)
     .all()
     .await?;
 
@@ -633,12 +614,13 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | Backend support | SQL Server only |
 | `Tracked<T>` | Stable for explicit single-primary-key tracking |
 | `save_changes()` | Stable for explicit single-primary-key tracking |
-| Composite primary keys | Metadata exists, public persistence support is limited |
+| Composite primary keys | DbSet, Active Record and explicit tracking support named composite keys. Graph mutations require simple keys. [Examples](docs/api.md#composite-keys-in-dbset-crud) |
 | Tracking ownership | Pending `Added`, `Modified`, and `Deleted` work is registry-owned after wrapper drop/consume; detached loaded identities can reattach to registry snapshots; one live tracked handle per persisted identity is allowed per context |
-| Relationship graph persistence | Supported for the validated simple-FK subset: dependent insert from tracked relationship mutation, FK move, optional removal as `SET NULL`, required removal rejection, and assignment conflict detection |
+| Relationship graph persistence | In rc.2, persist dependents explicitly. The development branch adds tracked dependent inserts, FK moves and optional removal via `SET NULL` for simple foreign keys. See [when writes occur](docs/api.md#when-writes-occur). |
 | Many-to-many navigation | Use an explicit join entity |
 | Lazy loading | No automatic I/O from field access |
-| `include_many(...).split_query()` | API exists, execution returns not implemented |
+| `include(relation)` | The development branch loads children in key batches and preserves root order. [Split collection guide](docs/query-builder.md#split-collection-loading). |
+| Query construction | Type/null/projection/alias and pagination validation gaps remain; see [current behavior](docs/query-builder.md) and [Etapa 30 tasks](docs/query-construction-tasks.md) |
 | Raw SQL filters | Tenant and soft-delete filters must be written manually |
 | `database downgrade` | Available through explicit `--target`; requires local checksums and executable `down.sql` |
 | `migration.rs` | Deferred |
@@ -658,6 +640,8 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | [Code-first guide](docs/code-first.md) | Repository guide for entities, derives, `DbContext`, and metadata |
 | [Public API](docs/api.md) | Repository guide for the public surface exported from the root crate |
 | [Query builder](docs/query-builder.md) | Repository guide for filters, ordering, pagination, joins, includes, and projections |
+| [Typed aggregations](docs/aggregations.md) | Current scalar/grouped aggregate API, result types and composition limits |
+| [Query correction tasks](docs/query-construction-tasks.md) | Agent-ready fixes and extensions with dependencies and acceptance criteria |
 | [Navigation properties](docs/navigation.md) | Repository guide for `belongs_to`, `has_one`, `has_many`, includes, and limits |
 | [Typed projections](docs/projections.md) | Repository guide for `select(...)`, `all_as::<T>()`, aliases, and DTOs |
 | [Typed raw SQL](docs/raw-sql.md) | Repository guide for `raw<T>()`, `raw_exec()`, parameters, and security |
@@ -681,6 +665,14 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 > smoke test, HTTP read endpoints and migration script apply all passed. Rerun
 > the integration tests and smoke flow before treating a future release
 > candidate as freshly validated.
+
+> [!NOTE]
+> The post-rc.2 relationship tracking runtime matrix was validated against a real SQL
+> Server instance on 2026-06-20 with `SQL_ORM_TEST_CONNECTION_STRING` and
+> `cargo test -p sql-orm --test stage21_graph_runtime`. The passing scenarios
+> covered dependent insert from a tracked relationship mutation, FK move,
+> optional removal as `SET NULL`, required-removal rejection and conflicting
+> assignment rejection.
 
 ---
 

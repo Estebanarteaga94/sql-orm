@@ -1,151 +1,72 @@
 # Quickstart
 
-This guide shows the minimum path for connecting `sql-orm`, defining a model, using `DbContext`, running basic CRUD, and executing a public query-builder query.
+This walk-through uses the published `sql-orm` and `sql-orm-cli`
+`0.2.0-rc.2` packages. Start with an empty SQL Server **database** and an
+account that can create schemas and tables and perform CRUD. The migration
+creates `sales.users` and the migration history table. Supply the connection
+string in `DATABASE_URL` for both the CLI and the application.
 
-It is written against the current repository state:
+## 1. Prepare the consumer project
 
-- SQL Server is the only database target.
-- The normal user API is `sql_orm::prelude::*`.
-- `#[derive(Entity)]`, `#[derive(Insertable)]`, `#[derive(Changeset)]`, and `#[derive(DbContext)]` are available.
-- SQL is compiled by `sql-orm-sqlserver` and executed by the Tiberius adapter.
+From the ORM repository root, copy the standalone consumer into a new
+directory. These commands also install the matching migration CLI.
 
-See also [Core concepts](core-concepts.md).
-
-## 1. Add the Dependency
-
-From an external project, use the root crate:
-
-```toml
-[dependencies]
-sql-orm = "0.2.0-rc.2"
+```bash
+cp -R examples/quickstart ../orm-quickstart
+cd ../orm-quickstart
+cargo install sql-orm-cli --version '=0.2.0-rc.2' --locked
+cargo build --locked --bins
 ```
 
-If you want optional pooling:
+The [manifest](../examples/quickstart/Cargo.toml) pins the published ORM
+and enables Tokio's async entry point. The [model](../examples/quickstart/src/lib.rs)
+defines `User`, `NewUser`, `UpdateUser` and `AppDb`. The database generates
+the numeric primary key and enforces uniqueness on the email address.
 
-```toml
-[dependencies]
-sql-orm = { version = "0.2.0-rc.2", features = ["pool-bb8"] }
+## 2. Generate and review the migration
+
+```bash
+sql-orm-cli migration add CreateUsers --snapshot-bin model_snapshot
+sql-orm-cli database update > database_update.sql
 ```
 
-## 2. Import the Prelude
+The [snapshot binary](../examples/quickstart/src/bin/model_snapshot.rs)
+exports the schema from the same `AppDb` that the application uses. Inspect
+the migration's `up.sql` and the generated `database_update.sql`. Look for the
+`sales` schema and `CREATE TABLE [sales].[users]`. Both commands can run
+before connecting to a server.
+
+## 3. Apply the migration and run CRUD
+
+With `DATABASE_URL` set to your empty test database, run:
+
+```bash
+sql-orm-cli database update --execute
+cargo run --locked --bin orm-quickstart
+```
+
+The executable inserts Ana, reads the row back by its generated ID, and then
+runs this query while the row still exists:
 
 ```rust
-use sql_orm::prelude::*;
-```
-
-The prelude contains the public derives, `DbContext`, `DbSet`, query extensions, errors, metadata contracts, and common SQL values.
-
-## 3. Define an Entity, Write Models, and Context
-
-```rust
-use sql_orm::prelude::*;
-
-#[derive(Entity, Debug, Clone, PartialEq)]
-#[orm(table = "customers", schema = "sales")]
-pub struct Customer {
-    #[orm(primary_key)]
-    #[orm(identity)]
-    pub id: i64,
-
-    #[orm(length = 160)]
-    #[orm(unique)]
-    pub email: String,
-
-    #[orm(length = 120)]
-    pub full_name: String,
-
-    #[orm(nullable)]
-    #[orm(length = 30)]
-    pub phone: Option<String>,
-}
-
-#[derive(Insertable)]
-#[orm(entity = Customer)]
-pub struct NewCustomer {
-    pub email: String,
-    pub full_name: String,
-    pub phone: Option<String>,
-}
-
-#[derive(Changeset)]
-#[orm(entity = Customer)]
-pub struct UpdateCustomer {
-    pub full_name: Option<String>,
-    pub phone: Option<Option<String>>,
-}
-
-#[derive(DbContext)]
-pub struct AppDb {
-    pub customers: DbSet<Customer>,
-}
-```
-
-## 4. Connect
-
-Use a connection string from your own environment:
-
-```rust
-let db = AppDb::connect(
-    "Server=localhost;Database=tempdb;User Id=sa;Password=Password123;\
-     TrustServerCertificate=True;Encrypt=False"
-).await?;
-```
-
-For examples and integration tests, prefer environment variables such as `DATABASE_URL` or `SQL_ORM_TEST_CONNECTION_STRING`.
-
-## 5. Insert and Find
-
-```rust
-let saved = db
-    .customers
-    .insert(NewCustomer {
-        email: "ana@example.com".to_string(),
-        full_name: "Ana Perez".to_string(),
-        phone: None,
-    })
-    .await?;
-
-let found = db.customers.find(saved.id).await?;
-```
-
-## 6. Update and Delete
-
-```rust
-let updated = db
-    .customers
-    .update(
-        saved.id,
-        UpdateCustomer {
-            full_name: Some("Ana Maria Perez".to_string()),
-            phone: Some(Some("+57 300 000 0000".to_string())),
-        },
-    )
-    .await?;
-
-let deleted = db.customers.delete(saved.id).await?;
-```
-
-`update` returns `Ok(None)` when no row matches in the simple non-concurrency case. Entities with `rowversion` can return `OrmError::ConcurrencyConflict` when the primary key still exists but the token is stale.
-
-## 7. Query
-
-```rust
-let customers = db
-    .customers
+let found = db
+    .users
     .query()
-    .filter(Customer::email.contains("@example.com"))
-    .order_by(Customer::email.asc())
-    .take(20)
-    .all()
+    .filter(User::email.eq("ana@example.com".to_owned()))
+    .order_by(User::id.asc())
+    .first()
     .await?;
 ```
 
-The public query builder produces an AST. SQL Server SQL is generated only by `sql-orm-sqlserver`.
+It checks that both reads returned the inserted entity, changes the name to
+`Ana Perez`, reads the updated row, deletes it and verifies that looking up
+the same key now returns `None`. A successful run prints:
 
-## 8. Next Reading
+```text
+Found Ana (ana@example.com)
+Verified update and delete
+```
 
-- Public API inventory: [api.md](api.md)
-- Code-first guide: [code-first.md](code-first.md)
-- Query builder guide: [query-builder.md](query-builder.md)
-- Migrations guide: [migrations.md](migrations.md)
-- Raw SQL guide: [raw-sql.md](raw-sql.md)
+The migration remains applied after the example deletes its row.
+[Executable CRUD assertions](../examples/quickstart/src/main.rs) ·
+[Migration guide](migrations.md) · [Query builder](query-builder.md)

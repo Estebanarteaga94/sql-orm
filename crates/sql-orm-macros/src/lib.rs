@@ -1,11 +1,46 @@
+use heck::ToUpperCamelCase;
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use std::collections::BTreeMap;
 use syn::{
     Data, DeriveInput, Error, Expr, ExprLit, Field, Fields, Ident, Lit, LitStr, Path, Result,
-    Token, Type, parse_macro_input, punctuated::Punctuated, spanned::Spanned,
+    Token, Type, ext::IdentExt, parse_macro_input, punctuated::Punctuated,
 };
+
+mod external_mapping;
+mod query_dsl;
+
+/// Generates typed column symbols, metadata and a materializer for an external model.
+#[proc_macro_attribute]
+pub fn entity_mapping(args: TokenStream, item: TokenStream) -> TokenStream {
+    external_mapping::expand(
+        parse_macro_input!(args as external_mapping::Arguments),
+        parse_macro_input!(item as syn::ItemImpl),
+    )
+    .unwrap_or_else(Error::into_compile_error)
+    .into()
+}
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn __query(input: TokenStream) -> TokenStream {
+    parse_macro_input!(input as query_dsl::Query)
+        .expand()
+        .into()
+}
+
+#[cfg(feature = "static-sql")]
+mod checked_sql;
+
+/// Validates a literal SELECT against a consumer snapshot and builds a typed raw query.
+#[cfg(feature = "static-sql")]
+#[proc_macro]
+pub fn sql(input: TokenStream) -> TokenStream {
+    checked_sql::expand(parse_macro_input!(input as checked_sql::Input))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
 
 #[proc_macro_derive(Entity, attributes(orm))]
 pub fn derive_entity(input: TokenStream) -> TokenStream {
@@ -456,12 +491,19 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let rust_name = LitStr::new(&ident.to_string(), ident.span());
 
     let mut columns = Vec::new();
-    let mut column_symbols = Vec::new();
+    let mut associated_symbols = Vec::new();
+    let mut symbol_counts = BTreeMap::<String, usize>::new();
+    let descriptor = format_ident!("__SqlOrmFieldsFor{}", ident);
+    let mut typed_fields = Vec::new();
+    let mut field_initializers = Vec::new();
     let mut primary_key_columns = Vec::new();
+    let mut key_parts = Vec::new();
+    let mut identity_field = None;
     let mut primary_key_value_expr = None;
     let mut persist_mode_expr = None;
     let mut insert_values = Vec::new();
     let mut update_changes = Vec::new();
+    let mut merge_fields = Vec::new();
     let mut entity_concurrency_token = None;
     let mut sync_fields = Vec::new();
     let mut from_row_fields = Vec::new();
@@ -484,14 +526,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         let rust_field = LitStr::new(&field_ident.to_string(), field_ident.span());
 
         if let Some(navigation) = config.navigation {
-            let wrapper = validate_navigation_field_type(&field.ty, &navigation)?;
-            let target = navigation.target.clone();
-            let target_rust_name = LitStr::new(
-                &path_last_ident(&target)
-                    .map(|ident| ident.to_string())
-                    .unwrap_or_else(|| quote! { #target }.to_string()),
-                target.span(),
-            );
+            let (target, wrapper) = navigation_field_type(&field.ty, &navigation)?;
             let kind = navigation_kind_tokens(navigation.kind);
             let foreign_key_field = navigation.foreign_key.clone();
             let foreign_key_field_name = foreign_key_field.to_string();
@@ -503,13 +538,16 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                 self.#field_ident = persisted.#field_ident;
             });
 
+            let symbol = field_ident.unraw().to_string().to_upper_camel_case();
+            *symbol_counts.entry(symbol.clone()).or_default() += 1;
             navigations.push(PendingNavigation {
+                field: field_ident.clone(),
+                symbol,
                 rust_field,
                 kind: navigation.kind,
                 kind_tokens: kind,
                 wrapper,
                 target,
-                target_rust_name,
                 foreign_key_field,
                 foreign_key_field_name,
             });
@@ -529,6 +567,17 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         if primary_key {
             primary_key_columns.push(column_name.clone());
             let field_ty = &field.ty;
+            key_parts.push(quote! { ::sql_orm::core::ColumnValue::new(#column_name,
+                <#field_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(self.#field_ident.clone())) });
+            if config.identity
+                && matches!(
+                    type_info.kind,
+                    TypeKind::I64 | TypeKind::I32 | TypeKind::I16 | TypeKind::U8
+                )
+            {
+                identity_field = Some(field_ident);
+            }
+
             if primary_key_value_expr.is_none() {
                 primary_key_value_expr = Some(quote! {
                     Ok(<#field_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
@@ -641,7 +690,14 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             }
         });
 
-        column_symbols.push(quote! {
+        let field_ty = &field.ty;
+        typed_fields.push(quote!(pub #field_ident: ::sql_orm::core::Field<#ident, #field_ty>));
+        field_initializers
+            .push(quote!(#field_ident: ::sql_orm::core::Field::new(&#ident::#field_ident)));
+        *symbol_counts
+            .entry(field_ident.unraw().to_string())
+            .or_default() += 1;
+        associated_symbols.push(quote! {
             pub const #field_ident: ::sql_orm::core::EntityColumn<#ident> =
                 ::sql_orm::core::EntityColumn::new(#rust_field, #column_name);
         });
@@ -660,6 +716,9 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
 
         if updatable {
             let field_ty = &field.ty;
+            merge_fields.push(quote! {
+                ::sql_orm::AddedGraph::merge_field(&mut self.#field_ident, &original.#field_ident, canonical.#field_ident, #column_name)?;
+            });
             update_changes.push(quote! {
                 changes.push(::sql_orm::core::ColumnValue::new(
                     #column_name,
@@ -769,12 +828,11 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             });
 
             let foreign_key_accessor = format_ident!("__sql_orm_fk_{}", field_ident);
+            let index = foreign_keys.len() - 1;
             foreign_key_accessors.push(quote! {
                 #[doc(hidden)]
-                pub fn #foreign_key_accessor() -> &'static ::sql_orm::core::ForeignKeyMetadata {
-                    <Self as ::sql_orm::core::Entity>::metadata()
-                        .foreign_key(#foreign_key_name)
-                        .expect("generated foreign key accessor must reference existing metadata")
+                pub const fn #foreign_key_accessor() -> &'static ::sql_orm::core::ForeignKeyMetadata {
+                    &Self::__SQL_ORM_FOREIGN_KEYS[#index]
                 }
             });
 
@@ -786,13 +844,85 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                     referenced_column,
                     field_span: field_ident.span(),
                     has_explicit_name: foreign_key_has_explicit_name,
-                    structured_target: foreign_key.structured_target_key(),
+                    structured_target: match foreign_key.target {
+                        ForeignKeyTarget::Structured { entity, .. } => Some(entity),
+                        ForeignKeyTarget::Legacy { .. } => None,
+                    },
                 },
             );
         }
     }
 
+    let mut target_type_checks = Vec::new();
+    for navigation in &mut navigations {
+        if matches!(navigation.wrapper, NavigationWrapperConfig::Native)
+            && matches!(navigation.kind, NavigationKindConfig::BelongsTo)
+        {
+            if let Some(principal) = field_foreign_keys
+                .get(&navigation.foreign_key_field_name)
+                .and_then(|fk| fk.structured_target.as_ref())
+            {
+                // Let Rust resolve imported and qualified paths. Group setters by the FK target.
+                let target = &navigation.target;
+                target_type_checks.push(quote_spanned! {navigation.foreign_key_field.span()=>
+                    const _: ::core::marker::PhantomData<#target> = ::core::marker::PhantomData::<#principal>;
+                });
+                navigation.target = principal.clone();
+            }
+        }
+        let field = &navigation.field;
+        let name = &navigation.symbol;
+        let rust_field = &navigation.rust_field;
+        let target = &navigation.target;
+        let cardinality = match navigation.kind {
+            NavigationKindConfig::HasMany => quote!(::sql_orm::core::ToMany),
+            _ => quote!(::sql_orm::core::ToOne),
+        };
+        let ty = quote!(::sql_orm::core::Relation<#ident, #target, #cardinality>);
+        typed_fields.push(quote!(pub #field: #ty));
+        let mut value = quote!(::sql_orm::core::Relation::new(#rust_field));
+        // Keep fields() usable when two Rust names normalize to the same constant,
+        // or when the normalized name is reserved (for example, self_ -> Self).
+        if let (1, Ok(symbol)) = (symbol_counts[name], syn::parse_str::<Ident>(name)) {
+            associated_symbols.push(quote! { pub const #symbol: #ty = #value; });
+            value = quote!(Self::#symbol);
+        }
+        field_initializers.push(quote!(#field: #value));
+    }
+
+    for (field, fk) in &field_foreign_keys {
+        let Some(target) = &fk.structured_target else {
+            continue;
+        };
+        let symbol = foreign_key_symbol(field, |s| symbol_counts.contains_key(s));
+        symbol_counts.insert(symbol.to_string(), 1);
+        let accessor = format_ident!("__sql_orm_fk_{}", field.trim_start_matches("r#"));
+        associated_symbols.push(quote! {
+            pub const #symbol: ::sql_orm::core::ForeignKeyLink<Self, #target> =
+                ::sql_orm::core::ForeignKeyLink::new(#field, Self::#accessor());
+        });
+    }
     validate_repeated_structured_foreign_keys(&field_foreign_keys)?;
+
+    let native_key_checks = navigations
+        .iter()
+        .filter(|nav| matches!(nav.wrapper, NavigationWrapperConfig::Native))
+        .map(|nav| {
+            let target = &nav.target;
+            let (dependent, principal) = match nav.kind {
+                NavigationKindConfig::BelongsTo => (quote!(#ident), quote!(#target)),
+                NavigationKindConfig::HasOne | NavigationKindConfig::HasMany => {
+                    (quote!(#target), quote!(#ident))
+                }
+            };
+            let fk = format_ident!("__sql_orm_fk_{}", nav.foreign_key_field);
+            quote_spanned! {nav.foreign_key_field.span()=>
+                const _: () = ::sql_orm::core::validate_navigation_key(
+                    #dependent::#fk(), #dependent::__SQL_ORM_COLUMNS, #principal::__SQL_ORM_COLUMNS,
+                    #principal::__SQL_ORM_ENTITY_SCHEMA, #principal::__SQL_ORM_ENTITY_TABLE,
+                );
+            }
+        });
 
     let navigation_metadata = navigations
         .iter()
@@ -800,7 +930,12 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             let rust_field = &navigation.rust_field;
             let kind_tokens = &navigation.kind_tokens;
             let target = &navigation.target;
-            let target_rust_name = &navigation.target_rust_name;
+            let target_rust_name = if matches!(navigation.wrapper, NavigationWrapperConfig::Native) {
+                quote!(#target::__SQL_ORM_ENTITY_NAME)
+            } else {
+                let name = path_last_ident(target).expect("validated navigation target").to_string();
+                quote!(#name)
+            };
             let target_schema = quote! { #target::__SQL_ORM_ENTITY_SCHEMA };
             let target_table = quote! { #target::__SQL_ORM_ENTITY_TABLE };
 
@@ -826,7 +961,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                         )
                     })?;
 
-                    if foreign_key_target != &navigation_target {
+                    if path_key(foreign_key_target) != navigation_target {
                         return Err(Error::new(
                             navigation.foreign_key_field.span(),
                             "belongs_to requiere que el target coincida con la entidad declarada en foreign_key(entity = ...)",
@@ -945,18 +1080,26 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     } else {
         quote! {
             Err(::sql_orm::core::OrmError::compile(
-                "ActiveRecord currently supports delete only for entities with a single primary key column",
+                "scalar primary-key extraction requires exactly one primary key column",
             ))
         }
     };
+    let composite_extractor = (primary_key_columns.len() > 1).then(|| {
+        quote! {
+            fn persisted_key(&self) -> Result<::sql_orm::PersistedKey, ::sql_orm::core::OrmError> {
+                ::sql_orm::PersistedKey::from_named::<Self>([#(#key_parts),*])
+            }
+        }
+    });
     let persist_mode_impl = if primary_key_columns.len() == 1 {
         persist_mode_expr.expect("single primary key must produce save strategy")
-    } else {
+    } else if let Some(field) = identity_field {
         quote! {
-            Err(::sql_orm::core::OrmError::compile(
-                "ActiveRecord currently supports save only for entities with a single primary key column",
-            ))
+            if self.#field == 0 { Ok(::sql_orm::EntityPersistMode::Insert) }
+            else { Ok(::sql_orm::EntityPersistMode::NamedUpdate(::sql_orm::EntityPrimaryKey::persisted_key(self)?)) }
         }
+    } else {
+        quote! { Ok(::sql_orm::EntityPersistMode::NamedInsertOrUpdate(::sql_orm::EntityPrimaryKey::persisted_key(self)?)) }
     };
     let entity_concurrency_token_impl = entity_concurrency_token.unwrap_or_else(|| {
         quote! {
@@ -1226,33 +1369,116 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             }
         },
     );
-    let include_navigation_impls = include_navigation_impls(&ident, &navigations)?;
-    let include_collection_impls = include_collection_impls(&ident, &navigations)?;
-    let relationship_change_counts = navigations
+    let include_setters = include_setters(&ident, &navigations);
+    let native = navigations
         .iter()
+        .filter(|n| matches!(n.wrapper, NavigationWrapperConfig::Native));
+    let native_collections = native
+        .clone()
+        .filter(|n| matches!(n.kind, NavigationKindConfig::HasMany))
+        .map(|n| {
+            let field = &n.field;
+            let name = &n.rust_field;
+            quote! { graph.collection(self, id, #name, |parent| &mut parent.#field, &mut writes)?; }
+        })
+        .collect::<Vec<_>>();
+    let stage_collections = (!native_collections.is_empty()).then(|| quote! {
+        const HAS_ADDED_COLLECTIONS: bool = true;
+        fn stage_added_collections(&mut self, graph: &mut ::sql_orm::AddedGraph<'_>, id: usize) -> ::std::result::Result<::std::vec::Vec<::sql_orm::RestoreCollection<Self>>, ::sql_orm::core::OrmError> {
+            let mut writes = ::std::vec::Vec::new();
+            #(#native_collections)*
+            Ok(writes)
+        }
+    });
+    let edit_fields = native.clone().map(|n| {
+        let field = &n.field;
+        let name = &n.rust_field;
+        let fk = &n.foreign_key_field;
+        let stage = if matches!(n.kind, NavigationKindConfig::HasMany) {
+            quote! { writes.push(graph.edited_collection(self, original, id, #name, nested, |e| &mut e.#field)?); }
+        } else {
+            let assign = matches!(n.kind, NavigationKindConfig::BelongsTo).then(|| quote! {
+                ::sql_orm::AddedGraph::reference_fk(&mut self.#fk, &original.#fk, &mut self.#field, &original.#field)?;
+            });
+            quote! { #assign writes.push(graph.edited_reference(self, original, id, #name, nested, |e| &mut e.#field)?); }
+        };
+        quote! { if let Some(nested) = paths.get(#name) { #stage } }
+    }).collect::<Vec<_>>();
+    let stage_edits = (!edit_fields.is_empty()).then(|| quote! {
+        fn stage_loaded_edits(&mut self, original: &mut Self, paths: &::sql_orm::LoadedPaths, graph: &mut ::sql_orm::AddedGraph<'_>, id: usize) -> ::std::result::Result<::std::vec::Vec<::sql_orm::RestoreCollection<Self>>, ::sql_orm::core::OrmError> {
+            let mut writes = ::std::vec::Vec::new();
+            #(#edit_fields)*
+            Ok(writes)
+        }
+    });
+    let nav_fields = navigations.iter().map(|n| &n.field).collect::<Vec<_>>();
+    let retain_loaded = (!nav_fields.is_empty()).then(|| quote! {
+        fn retain_loaded_navigations(&mut self, source: Self) { #(self.#nav_fields = source.#nav_fields;)* }
+    });
+    let fk_arms = fields.iter().filter_map(|f| {
+        let field = f.ident.as_ref()?;
+        let column = &field_foreign_keys.get(&field.to_string())?.local_column;
+        Some(quote! { #column => {
+            use ::sql_orm::core::SqlTypeMapping;
+            let current = SqlTypeMapping::to_sql_value(self.#field.clone());
+            if value.value.is_null() || current.is_null() || matches!(current, ::sql_orm::core::SqlValue::I32(0) | ::sql_orm::core::SqlValue::I64(0)) {
+                self.#field = SqlTypeMapping::from_sql_value(value.value.clone()).map_err(|_| ::sql_orm::core::OrmError::compile("incompatible assignment or required foreign key"))?;
+            }
+        } })
+    }).collect::<Vec<_>>();
+    let bind_fk = (!fk_arms.is_empty()).then(|| quote! {
+        fn bind_collection_fk(&mut self, value: &::sql_orm::core::ColumnValue) -> ::std::result::Result<(), ::sql_orm::core::OrmError> {
+            match value.column_name { #(#fk_arms)* _ => {} }
+            Ok(())
+        }
+    });
+    let references = native
+        .filter(|n| !matches!(n.kind, NavigationKindConfig::HasMany))
+        .map(|n| &n.field)
+        .collect::<Vec<_>>();
+    let retain_references = (!references.is_empty()).then(|| {
+        quote! {
+            fn retain_insert_references(&mut self, source: Self) {
+                #(self.#references = source.#references;)*
+            }
+        }
+    });
+    let tracked_navigations = navigations
+        .iter()
+        .filter(|n| !matches!(n.wrapper, NavigationWrapperConfig::Native));
+    let merge_wrappers = tracked_navigations.clone().map(|n| {
+        let field = &n.field;
+        quote! {
+            if !canonical.#field.relationship_changes().is_empty() {
+                if self.#field.relationship_changes().is_empty() {
+                    self.#field = canonical.#field;
+                } else if self.#field.relationship_identity_changes() != canonical.#field.relationship_identity_changes() {
+                    return Err(::sql_orm::core::OrmError::compile("conflicting edits to the same relationship wrapper"));
+                }
+            }
+        }
+    });
+    let relationship_change_counts = tracked_navigations
+        .clone()
         .map(|navigation| {
-            let field_ident =
-                Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
+            let field_ident = &navigation.field;
             quote! {
                 + self.#field_ident.relationship_changes().len()
             }
         })
         .collect::<Vec<_>>();
-    let clear_relationship_changes = navigations
-        .iter()
+    let clear_relationship_changes = tracked_navigations
+        .clone()
         .map(|navigation| {
-            let field_ident =
-                Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
+            let field_ident = &navigation.field;
             quote! {
                 let _ = self.#field_ident.take_relationship_change_batch();
             }
         })
         .collect::<Vec<_>>();
-    let relationship_change_batches = navigations
-        .iter()
+    let relationship_change_batches = tracked_navigations
         .map(|navigation| {
-            let field_ident =
-                Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
+            let field_ident = &navigation.field;
             let rust_field = &navigation.rust_field;
             let identity_change_variant = match navigation.kind {
                 NavigationKindConfig::HasMany => {
@@ -1295,7 +1521,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             quote! {
                 #metadata_ident.get_or_init(|| {
                     let mut columns = ::std::vec::Vec::new();
-                    columns.extend_from_slice(&[#(#columns),*]);
+                    columns.extend_from_slice(#ident::__SQL_ORM_COLUMNS);
                     #audit_columns_extend
                     #soft_delete_columns_extend
                     #tenant_columns_extend
@@ -1312,7 +1538,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                         columns,
                         primary_key: #primary_key_metadata,
                         indexes: #indexes_metadata,
-                        foreign_keys: #foreign_keys_metadata,
+                        foreign_keys: #ident::__SQL_ORM_FOREIGN_KEYS,
                         navigations,
                     }
                 })
@@ -1327,10 +1553,10 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                         schema: #schema,
                         table: #table,
                         renamed_from: #renamed_from,
-                        columns: &[#(#columns),*],
+                        columns: #ident::__SQL_ORM_COLUMNS,
                         primary_key: #primary_key_metadata,
                         indexes: #indexes_metadata,
-                        foreign_keys: #foreign_keys_metadata,
+                        foreign_keys: #ident::__SQL_ORM_FOREIGN_KEYS,
                         navigations: #navigations_metadata,
                     };
             },
@@ -1349,16 +1575,36 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         #tenant_context_bound_check
 
         #metadata_static
+        #(#target_type_checks)*
+        #(#native_key_checks)*
+
+        const _: () = {
+            pub struct #descriptor { #(#typed_fields,)* }
+            impl ::sql_orm::core::EntityFields for #ident {
+                type Fields = #descriptor;
+                fn fields() -> Self::Fields {
+                    #descriptor { #(#field_initializers,)* }
+                }
+            }
+        };
 
         #[allow(non_upper_case_globals)]
         impl #ident {
+            #[doc(hidden)]
+            pub const __SQL_ORM_ENTITY_NAME: &'static str = #rust_name;
+
             #[doc(hidden)]
             pub const __SQL_ORM_ENTITY_SCHEMA: &'static str = #schema;
 
             #[doc(hidden)]
             pub const __SQL_ORM_ENTITY_TABLE: &'static str = #table;
 
-            #(#column_symbols)*
+            #[doc(hidden)]
+            pub const __SQL_ORM_COLUMNS: &'static [::sql_orm::core::ColumnMetadata] = &[#(#columns),*];
+
+            const __SQL_ORM_FOREIGN_KEYS: &'static [::sql_orm::core::ForeignKeyMetadata] = #foreign_keys_metadata;
+
+            #(#associated_symbols)*
             #(#foreign_key_accessors)*
         }
 
@@ -1380,9 +1626,13 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             fn primary_key_value(&self) -> Result<::sql_orm::core::SqlValue, ::sql_orm::core::OrmError> {
                 #primary_key_value_impl
             }
+            #composite_extractor
         }
 
         impl ::sql_orm::EntityPersist for #ident {
+            #retain_references
+            #retain_loaded
+            #bind_fk
             fn persist_mode(&self) -> Result<::sql_orm::EntityPersistMode, ::sql_orm::core::OrmError> {
                 #persist_mode_impl
             }
@@ -1412,6 +1662,13 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         #soft_delete_contract_impl
         #tenant_contract_impl
         impl ::sql_orm::RelationshipMutationSource for #ident {
+            #stage_collections
+            #stage_edits
+            fn merge_graph_edits(&mut self, original: &Self, canonical: Self) -> ::std::result::Result<(), ::sql_orm::core::OrmError> {
+                #(#merge_fields)*
+                #(#merge_wrappers)*
+                Ok(())
+            }
             fn relationship_change_batches(&self) -> ::std::vec::Vec<::sql_orm::RelationshipMutationBatch> {
                 let mut batches = ::std::vec::Vec::new();
                 #(#relationship_change_batches)*
@@ -1426,8 +1683,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
                 #(#clear_relationship_changes)*
             }
         }
-        #(#include_navigation_impls)*
-        #(#include_collection_impls)*
+        #(#include_setters)*
     })
 }
 
@@ -1446,132 +1702,54 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         })?;
 
     let mut seen_entities = std::collections::HashSet::new();
+    let mut initializers = Vec::new();
+    let mut migration_entity_metadata = Vec::new();
+    let mut writable = Vec::new();
     for field in &fields {
-        let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
+        let (kind, model) = dbset_model(&field.ty).ok_or_else(|| {
             Error::new_spanned(
                 &field.ty,
-                "DbContext requiere campos con tipo DbSet<Entidad>",
+                "DbContext requiere campos con tipo DbSet<Entidad> o MappedDbSet<Mapa>",
             )
         })?;
-        let entity_key = quote! { #entity_type }.to_string();
-        if !seen_entities.insert(entity_key) {
+        if !seen_entities.insert(quote!(#kind<#model>).to_string()) {
             return Err(Error::new_spanned(
                 &field.ty,
                 "DbContext no soporta múltiples DbSet para la misma entidad",
             ));
         }
+        let name = field.ident.as_ref().expect("named context field");
+        let ty = &field.ty;
+        initializers.push(quote! {
+            #name: <#ty>::with_tracking_registry(connection.clone(), ::std::sync::Arc::clone(&tracking_registry))
+        });
+        let metadata = if kind == "DbSet" {
+            writable.push((field, model));
+            quote!(<#model as ::sql_orm::core::Entity>::metadata())
+        } else {
+            quote!(<#model as ::sql_orm::EntityMapping>::metadata())
+        };
+        migration_entity_metadata.push(metadata);
     }
 
-    let initializers = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                #field_ident: ::sql_orm::DbSet::<#entity_type>::with_tracking_registry(
-                    connection.clone(),
-                    ::std::sync::Arc::clone(&tracking_registry)
-                )
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let dbset_access_impls = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                impl ::sql_orm::DbContextEntitySet<#entity_type> for #context_ident {
-                    fn db_set(&self) -> &::sql_orm::DbSet<#entity_type> {
-                        &self.#field_ident
-                    }
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_plan_entity_metadata = fields
-        .iter()
-        .map(|field| {
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                <#entity_type as ::sql_orm::core::Entity>::metadata()
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_added_steps = fields
-        .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_tracked_added().await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_modified_steps = fields
-        .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_tracked_modified().await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_deleted_steps = fields
-        .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_tracked_deleted().await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let dbset_access_impls = writable.iter().map(|(field, model)| {
+        let name = &field.ident;
+        quote! {
+            impl ::sql_orm::DbContextEntitySet<#model> for #context_ident {
+                fn db_set(&self) -> &::sql_orm::DbSet<#model> { &self.#name }
+            }
+        }
+    });
+    let register_sets = fields.iter().map(|field| {
+        let name = field.ident.as_ref().unwrap();
+        let (kind, _) = dbset_model(&field.ty).unwrap();
+        if kind == "DbSet" {
+            quote!(sets.push(self.#name.clone());)
+        } else {
+            quote!((&self.#name).register_mapped(&mut sets);)
+        }
+    });
+    let fields = writable.iter().map(|(field, _)| *field).collect::<Vec<_>>();
 
     let collect_relationship_steps = fields
         .iter()
@@ -1593,15 +1771,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         let dependent_field_ident = dependent_field.ident.as_ref().ok_or_else(|| {
             Error::new_spanned(dependent_field, "DbContext requiere campos nombrados")
         })?;
-        for principal_field in fields.iter() {
-            let principal_entity_type =
-                dbset_entity_type(&principal_field.ty).ok_or_else(|| {
-                    Error::new_spanned(
-                        &principal_field.ty,
-                        "DbContext requiere campos con tipo DbSet<Entidad>",
-                    )
-                })?;
-
+        for (_, principal_entity_type) in &writable {
             collect_dependent_relationship_steps.push(quote! {
                 relationship_commands.extend(
                     self.#dependent_field_ident
@@ -1611,59 +1781,10 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         }
     }
 
-    let save_relationship_steps = fields
+    let save_changes_bounds = writable
         .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_reconciled_relationship_operations(&relationship_plan).await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let clear_relationship_steps = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                self.#field_ident.clear_tracked_relationship_changes();
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let relationship_guard_steps = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                self.#field_ident.reject_pending_unsupported_relationship_changes()?;
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_changes_bounds = fields
-        .iter()
-        .map(|field| {
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
+        .map(|(_, entity_type)| {
+            quote! {
                 #entity_type: ::core::clone::Clone
                     + ::sql_orm::EntityPersist
                     + ::sql_orm::EntityPrimaryKey
@@ -1674,30 +1795,14 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                     + ::core::marker::Send
                     + ::core::marker::Sync
                     + 'static
-            })
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
 
     let migration_entity_metadata_static = Ident::new(
         &format!("__{}_MIGRATION_ENTITY_METADATA", ident),
         Span::call_site(),
     );
-    let migration_entity_metadata = fields
-        .iter()
-        .map(|field| {
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                <#entity_type as ::sql_orm::core::Entity>::metadata()
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
     Ok(quote! {
         impl #ident {
             fn __from_shared_parts(
@@ -1917,63 +2022,24 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                 <Self as ::sql_orm::DbContext>::clear_tracker(self)
             }
 
-            fn __sql_orm_reject_pending_relationship_changes(&self) -> Result<(), ::sql_orm::core::OrmError>
-            where
-                #(#save_changes_bounds,)*
-            {
-                #(#relationship_guard_steps)*
-                Ok(())
+            fn __sql_orm_tracking_sets(&self) -> ::sql_orm::TrackingSets
+            where #(#save_changes_bounds,)* {
+                use ::sql_orm::RegisterMappedSet as _;
+                let mut sets=::sql_orm::TrackingSets::default();
+                #(#register_sets)*
+                sets
             }
 
-            async fn __sql_orm_save_changes_without_transaction(&self) -> Result<usize, ::sql_orm::core::OrmError>
-            where
-                #(#save_changes_bounds,)*
-            {
-                let mut saved = 0usize;
-                let context_entities = &[
-                    #(#save_plan_entity_metadata),*
-                ];
-                let save_plan = ::sql_orm::save_changes_operation_plan(context_entities)?;
-
-                let mut relationship_commands = ::std::vec::Vec::new();
-                #(#collect_relationship_steps)*
-                #(#collect_dependent_relationship_steps)*
-                let relationship_plan =
-                    <Self as ::sql_orm::DbContext>::tracking_registry(self)
-                        .reconcile_relationship_commands(&relationship_commands)?;
-
-                for entity_index in save_plan.added_order() {
-                    match *entity_index {
-                        #(#save_relationship_steps)*
-                        _ => {}
-                    }
-                }
-                #(#clear_relationship_steps)*
-
-                self.__sql_orm_reject_pending_relationship_changes()?;
-
-                for entity_index in save_plan.added_order() {
-                    match *entity_index {
-                        #(#save_added_steps)*
-                        _ => {}
-                    }
-                }
-
-                for entity_index in save_plan.modified_order() {
-                    match *entity_index {
-                        #(#save_modified_steps)*
-                        _ => {}
-                    }
-                }
-
-                for entity_index in save_plan.deleted_order() {
-                    match *entity_index {
-                        #(#save_deleted_steps)*
-                        _ => {}
-                    }
-                }
-
-                Ok(saved)
+            async fn __sql_orm_save_changes_without_transaction(&self) -> Result<usize,::sql_orm::core::OrmError>
+            where #(#save_changes_bounds,)* {
+                self.__sql_orm_tracking_sets().save(
+                    <Self as ::sql_orm::DbContext>::tracking_registry(self),
+                    <Self as ::sql_orm::DbContext>::shared_connection(self),
+                    |context_entities, relationship_commands| {
+                        #(#collect_relationship_steps)*
+                        #(#collect_dependent_relationship_steps)*
+                        Ok(())
+                    }).await
             }
 
             /// Persists currently registered experimental tracking entries.
@@ -1991,14 +2057,13 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
             /// and reuses an outer `db.transaction(...)` when one is already
             /// active.
             ///
-            /// Tracking remains experimental in this release slice: dropping a
-            /// wrapper detaches it, relationship graph mutations are not
-            /// persisted, and composite primary keys are rejected before SQL
-            /// for pending tracked operations.
+            /// Named composite identities participate in all three phases.
+            /// Relationship mutations require simple foreign and primary keys.
             pub async fn save_changes(&self) -> Result<usize, ::sql_orm::core::OrmError>
             where
                 #(#save_changes_bounds,)*
             {
+                self.__sql_orm_tracking_sets().validate()?;
                 let shared_connection =
                     <Self as ::sql_orm::DbContext>::shared_connection(self);
 
@@ -2044,36 +2109,51 @@ fn derive_insertable_impl(input: DeriveInput) -> Result<TokenStream2> {
         .expect("validated persistence model must include entity");
     let fields = extract_named_fields(&ident, input.data, "Insertable")?;
 
-    let values = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "Insertable requiere campos nombrados"))?;
-            let field_config = parse_persistence_field_config(field, "Insertable")?;
-            let field_ty = &field.ty;
-            let column_name =
-                persistence_column_name_expr(entity, field_ident, field_config.column.as_ref());
-
-            Ok(quote! {
-                ::sql_orm::core::ColumnValue::new(
-                    #column_name,
-                    <#field_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
-                        ::core::clone::Clone::clone(&self.#field_ident)
-                    ),
-                )
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    Ok(quote! {
-        impl ::sql_orm::core::Insertable<#entity> for #ident {
-            fn values(&self) -> ::std::vec::Vec<::sql_orm::core::ColumnValue> {
-                ::std::vec![#(#values),*]
+    let mut values = Vec::new();
+    let mut collections = Vec::new();
+    for field in &fields {
+        let field_ident = field.ident.as_ref().expect("named insert field");
+        let config = parse_persistence_field_config(field, "Insertable")?;
+        if let Some(relation) = config.relation {
+            if config.column.is_some() {
+                return Err(Error::new_spanned(
+                    field,
+                    "un campo Insertable no puede declarar column y relation",
+                ));
             }
+            collections.push(quote_spanned! {field_ident.span()=>
+                plan.collection(#relation, self.#field_ident);
+            });
+        } else {
+            let ty = &field.ty;
+            let column = persistence_column_name_expr(entity, field_ident, config.column.as_ref());
+            values.push(quote! {
+                ::sql_orm::core::ColumnValue::new(#column,
+                    <#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
+                        ::core::clone::Clone::clone(&self.#field_ident)
+                    ))
+            });
         }
-    })
+    }
+    if collections.is_empty() {
+        Ok(quote! {
+            impl ::sql_orm::core::Insertable<#entity> for #ident {
+                fn values(&self) -> ::std::vec::Vec<::sql_orm::core::ColumnValue> {
+                    ::std::vec![#(#values),*]
+                }
+            }
+        })
+    } else {
+        Ok(quote! {
+            impl ::sql_orm::InsertInput<#entity> for #ident {
+                fn into_insert_plan(self) -> ::sql_orm::InsertPlan<#entity> {
+                    let mut plan = ::sql_orm::InsertPlan::new(::std::vec![#(#values),*]);
+                    #(#collections)*
+                    plan
+                }
+            }
+        })
+    }
 }
 
 fn derive_changeset_impl(input: DeriveInput) -> Result<TokenStream2> {
@@ -2331,6 +2411,11 @@ fn parse_persistence_field_config(
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("column") {
                 config.column = Some(parse_lit_str(meta.value()?.parse()?)?);
+            } else if derive_name == "Insertable" && meta.path.is_ident("relation") {
+                if config.relation.is_some() {
+                    return Err(meta.error("relation duplicada"));
+                }
+                config.relation = Some(meta.value()?.parse()?);
             } else {
                 return Err(meta.error(format!(
                     "atributo orm no soportado en campos de {derive_name}"
@@ -2656,15 +2741,18 @@ fn parse_navigation_config(
     let content;
     syn::parenthesized!(content in meta.input);
 
-    let target: Path = content.parse()?;
+    let target = if content.peek(Ident) && content.peek2(Token![=]) {
+        None
+    } else {
+        let path = content.parse::<Path>()?;
+        if !content.is_empty() {
+            content.parse::<Token![,]>()?;
+        }
+        Some(path)
+    };
     let mut foreign_key = None;
 
     while !content.is_empty() {
-        content.parse::<Token![,]>()?;
-        if content.is_empty() {
-            break;
-        }
-
         let key: Ident = content.parse()?;
         content.parse::<Token![=]>()?;
 
@@ -2682,6 +2770,9 @@ fn parse_navigation_config(
                 format!("{} solo soporta foreign_key", kind.attribute_name()),
             ));
         }
+        if !content.is_empty() {
+            content.parse::<Token![,]>()?;
+        }
     }
 
     let foreign_key = foreign_key.ok_or_else(|| {
@@ -2698,16 +2789,34 @@ fn parse_navigation_config(
     })
 }
 
+fn foreign_key_symbol(field: &str, occupied: impl Fn(&str) -> bool) -> Ident {
+    let field = field.trim_start_matches("r#");
+    let mut name = field
+        .strip_suffix("_id")
+        .unwrap_or(field)
+        .to_upper_camel_case();
+    if syn::parse_str::<Ident>(&name).is_err() {
+        name.insert_str(0, "Fk");
+    }
+    while occupied(&name) {
+        name.push_str("Link");
+    }
+    format_ident!("{}", name)
+}
+
 fn validate_repeated_structured_foreign_keys(
     foreign_keys: &BTreeMap<String, FieldForeignKeyInfo>,
 ) -> Result<()> {
-    let mut targets = BTreeMap::<&str, Vec<&FieldForeignKeyInfo>>::new();
+    let mut targets = BTreeMap::<String, Vec<&FieldForeignKeyInfo>>::new();
 
     for foreign_key in foreign_keys.values() {
-        let Some(target) = foreign_key.structured_target.as_deref() else {
+        let Some(target) = foreign_key.structured_target.as_ref() else {
             continue;
         };
-        targets.entry(target).or_default().push(foreign_key);
+        targets
+            .entry(path_key(target))
+            .or_default()
+            .push(foreign_key);
     }
 
     for foreign_keys_for_target in targets.values() {
@@ -2897,239 +3006,118 @@ fn navigation_kind_tokens(kind: NavigationKindConfig) -> TokenStream2 {
     }
 }
 
-fn include_navigation_impls(
-    entity_ident: &Ident,
-    navigations: &[PendingNavigation],
-) -> Result<Vec<TokenStream2>> {
-    let mut grouped =
-        BTreeMap::<String, (Path, Vec<(Ident, LitStr, NavigationWrapperConfig)>)>::new();
-
-    for navigation in navigations {
-        if !matches!(
-            navigation.kind,
-            NavigationKindConfig::BelongsTo | NavigationKindConfig::HasOne
-        ) {
-            continue;
-        }
-
-        let field_ident = Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
-        let target = &navigation.target;
-        let key = quote! { #target }.to_string();
-        grouped
-            .entry(key)
-            .or_insert_with(|| (navigation.target.clone(), Vec::new()))
-            .1
-            .push((
-                field_ident,
-                navigation.rust_field.clone(),
-                navigation.wrapper,
-            ));
+fn include_setters(entity: &Ident, navigations: &[PendingNavigation]) -> Vec<TokenStream2> {
+    // Rust allows one impl per trait and target, including when several FKs point there.
+    let mut groups = BTreeMap::new();
+    for nav in navigations {
+        let many = matches!(nav.kind, NavigationKindConfig::HasMany);
+        groups
+            .entry((many, path_key(&nav.target)))
+            .or_insert_with(Vec::new)
+            .push(nav);
     }
 
-    grouped
-        .into_values()
-        .map(|(target, fields)| {
-            let arms = fields.into_iter().map(|(field_ident, rust_field, wrapper)| {
-                let assignment = match wrapper {
-                    NavigationWrapperConfig::Eager => {
-                        quote! { self.#field_ident = ::sql_orm::Navigation::from_option(value); }
+    groups.into_iter().map(|((many, _), fields)| {
+        let target = &fields[0].target;
+        let (contract, setter, argument, kind) = if many {
+            (quote!(::sql_orm::IncludeCollection), quote!(set_included_collection),
+             quote!(::std::vec::Vec<#target>), "collection")
+        } else {
+            (quote!(::sql_orm::IncludeNavigation), quote!(set_included_navigation),
+             quote!(::core::option::Option<#target>), "navigation")
+        };
+        let arms = fields.iter().map(|nav| {
+            let field = &nav.field;
+            let name = &nav.rust_field;
+            let value = match (nav.wrapper, many) {
+                (NavigationWrapperConfig::Native, _) => quote!(value),
+                (NavigationWrapperConfig::Eager, false) => quote!(::sql_orm::Navigation::from_option(value)),
+                (NavigationWrapperConfig::Lazy, false) => quote!(::sql_orm::LazyNavigation::from_option(value)),
+                (NavigationWrapperConfig::Eager, true) => quote!(::sql_orm::Collection::from_vec(value)),
+                (NavigationWrapperConfig::Lazy, true) => quote!(::sql_orm::LazyCollection::from_vec(value)),
+            };
+            quote!(#name => self.#field = #value)
+        });
+        quote! {
+            impl #contract<#target> for #entity {
+                fn #setter(&mut self, navigation: &str, value: #argument) -> ::core::result::Result<(), ::sql_orm::core::OrmError> {
+                    match navigation {
+                        #(#arms,)*
+                        _ => return Err(::sql_orm::core::OrmError::mapping(::std::format!(
+                            "entity `{}` does not support include {} `{}` for `{}`",
+                            <Self as ::sql_orm::core::Entity>::metadata().rust_name, #kind, navigation,
+                            ::core::any::type_name::<#target>(),
+                        ))),
                     }
-                    NavigationWrapperConfig::Lazy => {
-                        quote! { self.#field_ident = ::sql_orm::LazyNavigation::from_option(value); }
-                    }
-                };
-
-                quote! {
-                    #rust_field => {
-                        #assignment
-                        Ok(())
-                    }
+                    Ok(())
                 }
-            });
-
-            Ok(quote! {
-                impl ::sql_orm::IncludeNavigation<#target> for #entity_ident {
-                    fn set_included_navigation(
-                        &mut self,
-                        navigation: &str,
-                        value: ::core::option::Option<#target>,
-                    ) -> ::core::result::Result<(), ::sql_orm::core::OrmError> {
-                        match navigation {
-                            #(#arms,)*
-                            _ => Err(::sql_orm::core::OrmError::mapping(
-                                ::std::format!(
-                                    "entity `{}` does not support include navigation `{}` for `{}`",
-                                    <Self as ::sql_orm::core::Entity>::metadata().rust_name,
-                                    navigation,
-                                    ::core::any::type_name::<#target>(),
-                                )
-                            )),
-                        }
-                    }
-                }
-            })
-        })
-        .collect()
-}
-
-fn include_collection_impls(
-    entity_ident: &Ident,
-    navigations: &[PendingNavigation],
-) -> Result<Vec<TokenStream2>> {
-    let mut grouped =
-        BTreeMap::<String, (Path, Vec<(Ident, LitStr, NavigationWrapperConfig)>)>::new();
-
-    for navigation in navigations {
-        if !matches!(navigation.kind, NavigationKindConfig::HasMany) {
-            continue;
+            }
         }
-
-        let field_ident = Ident::new(&navigation.rust_field.value(), navigation.rust_field.span());
-        let target = &navigation.target;
-        let key = quote! { #target }.to_string();
-        grouped
-            .entry(key)
-            .or_insert_with(|| (navigation.target.clone(), Vec::new()))
-            .1
-            .push((
-                field_ident,
-                navigation.rust_field.clone(),
-                navigation.wrapper,
-            ));
-    }
-
-    grouped
-        .into_values()
-        .map(|(target, fields)| {
-            let arms = fields.into_iter().map(|(field_ident, rust_field, wrapper)| {
-                let assignment = match wrapper {
-                    NavigationWrapperConfig::Eager => {
-                        quote! { self.#field_ident = ::sql_orm::Collection::from_vec(values); }
-                    }
-                    NavigationWrapperConfig::Lazy => {
-                        quote! { self.#field_ident = ::sql_orm::LazyCollection::from_vec(values); }
-                    }
-                };
-
-                quote! {
-                    #rust_field => {
-                        #assignment
-                        Ok(())
-                    }
-                }
-            });
-
-            Ok(quote! {
-                impl ::sql_orm::IncludeCollection<#target> for #entity_ident {
-                    fn set_included_collection(
-                        &mut self,
-                        navigation: &str,
-                        values: ::std::vec::Vec<#target>,
-                    ) -> ::core::result::Result<(), ::sql_orm::core::OrmError> {
-                        match navigation {
-                            #(#arms,)*
-                            _ => Err(::sql_orm::core::OrmError::mapping(
-                                ::std::format!(
-                                    "entity `{}` does not support include collection `{}` for `{}`",
-                                    <Self as ::sql_orm::core::Entity>::metadata().rust_name,
-                                    navigation,
-                                    ::core::any::type_name::<#target>(),
-                                )
-                            )),
-                        }
-                    }
-                }
-            })
-        })
-        .collect()
+    }).collect()
 }
 
-fn validate_navigation_field_type(
+fn navigation_field_type(
     ty: &Type,
     navigation: &NavigationConfig,
-) -> Result<NavigationWrapperConfig> {
-    let expected_wrappers = match navigation.kind {
+) -> Result<(Path, NavigationWrapperConfig)> {
+    let (native, eager, lazy) = match navigation.kind {
         NavigationKindConfig::BelongsTo | NavigationKindConfig::HasOne => {
-            ("Navigation", "LazyNavigation")
+            ("Option", "Navigation", "LazyNavigation")
         }
-        NavigationKindConfig::HasMany => ("Collection", "LazyCollection"),
+        NavigationKindConfig::HasMany => ("Vec", "Collection", "LazyCollection"),
     };
-
-    let (actual_target, wrapper) = navigation_wrapper_inner_last_ident(ty, expected_wrappers)
-        .ok_or_else(|| {
-            Error::new_spanned(
-                ty,
-                format!(
-                    "{} requiere un campo {}<{}> o {}<{}>",
-                    navigation.kind.attribute_name(),
-                    expected_wrappers.0,
-                    path_last_ident(&navigation.target)
-                        .map(|ident| ident.to_string())
-                        .unwrap_or_else(|| "Entidad".to_string()),
-                    expected_wrappers.1,
-                    path_last_ident(&navigation.target)
-                        .map(|ident| ident.to_string())
-                        .unwrap_or_else(|| "Entidad".to_string()),
-                ),
-            )
-        })?;
-
-    let Some(expected_target) = path_last_ident(&navigation.target) else {
-        return Err(Error::new_spanned(
-            &navigation.target,
-            format!(
-                "{} requiere una ruta de entidad válida",
-                navigation.kind.attribute_name()
-            ),
-        ));
-    };
-
-    if actual_target != expected_target {
-        return Err(Error::new_spanned(
+    let invalid_type = || {
+        let name = navigation
+            .target
+            .as_ref()
+            .and_then(path_last_ident)
+            .map_or_else(|| "Entidad".into(), Ident::to_string);
+        Error::new_spanned(
             ty,
             format!(
-                "{} apunta a {}, pero el campo usa {}",
-                navigation.kind.attribute_name(),
-                expected_target,
-                actual_target,
+                "{} requiere un campo {native}<{name}>, {eager}<{name}> o {lazy}<{name}>",
+                navigation.kind.attribute_name()
             ),
-        ));
+        )
+    };
+    let Type::Path(container) = ty else {
+        return Err(invalid_type());
+    };
+    let segment = container.path.segments.last().ok_or_else(invalid_type)?;
+    let wrapper = if segment.ident == native {
+        NavigationWrapperConfig::Native
+    } else if segment.ident == eager {
+        NavigationWrapperConfig::Eager
+    } else if segment.ident == lazy {
+        NavigationWrapperConfig::Lazy
+    } else {
+        return Err(invalid_type());
+    };
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return Err(invalid_type());
+    };
+    let Some(syn::GenericArgument::Type(Type::Path(inner))) = args.args.first() else {
+        return Err(invalid_type());
+    };
+    if args.args.len() != 1 || inner.qself.is_some() {
+        return Err(invalid_type());
     }
-
-    Ok(wrapper)
-}
-
-fn navigation_wrapper_inner_last_ident<'a>(
-    ty: &'a Type,
-    wrappers: (&str, &str),
-) -> Option<(&'a Ident, NavigationWrapperConfig)> {
-    generic_wrapper_inner_last_ident(ty, wrappers.0)
-        .map(|ident| (ident, NavigationWrapperConfig::Eager))
-        .or_else(|| {
-            generic_wrapper_inner_last_ident(ty, wrappers.1)
-                .map(|ident| (ident, NavigationWrapperConfig::Lazy))
-        })
-}
-
-fn generic_wrapper_inner_last_ident<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Ident> {
-    let Type::Path(type_path) = ty else {
-        return None;
-    };
-
-    let segment = type_path.path.segments.last()?;
-    if segment.ident != wrapper {
-        return None;
+    if let Some(target) = &navigation.target {
+        let expected = path_last_ident(target).ok_or_else(invalid_type)?;
+        let actual = path_last_ident(&inner.path).ok_or_else(invalid_type)?;
+        if actual != expected {
+            return Err(Error::new_spanned(
+                ty,
+                format!(
+                    "{} apunta a {expected}, pero el campo usa {actual}",
+                    navigation.kind.attribute_name()
+                ),
+            ));
+        }
+        Ok((target.clone(), wrapper))
+    } else {
+        Ok((inner.path.clone(), wrapper))
     }
-
-    let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
-        return None;
-    };
-
-    let syn::GenericArgument::Type(Type::Path(inner)) = arguments.args.first()? else {
-        return None;
-    };
-
-    path_last_ident(&inner.path)
 }
 
 fn is_navigation_wrapper_type(ty: &Type) -> bool {
@@ -3318,13 +3306,13 @@ fn option_inner_type(ty: &Type) -> Option<&Type> {
     Some(inner)
 }
 
-fn dbset_entity_type(ty: &Type) -> Option<&Type> {
+fn dbset_model(ty: &Type) -> Option<(&Ident, &Type)> {
     let Type::Path(type_path) = ty else {
         return None;
     };
 
     let segment = type_path.path.segments.last()?;
-    if segment.ident != "DbSet" {
+    if segment.ident != "DbSet" && segment.ident != "MappedDbSet" {
         return None;
     }
 
@@ -3336,7 +3324,7 @@ fn dbset_entity_type(ty: &Type) -> Option<&Type> {
         return None;
     };
 
-    Some(inner)
+    Some((&segment.ident, inner))
 }
 
 fn type_path_is_vec_u8(path: &Path) -> bool {
@@ -3485,6 +3473,7 @@ struct PersistenceModelConfig {
 
 #[derive(Default)]
 struct PersistenceFieldConfig {
+    relation: Option<Path>,
     column: Option<LitStr>,
 }
 
@@ -3555,23 +3544,24 @@ struct FieldForeignKeyInfo {
     referenced_column: TokenStream2,
     field_span: Span,
     has_explicit_name: bool,
-    structured_target: Option<String>,
+    structured_target: Option<Path>,
 }
 
 struct PendingNavigation {
+    field: Ident,
+    symbol: String,
     rust_field: LitStr,
     kind: NavigationKindConfig,
     kind_tokens: TokenStream2,
     wrapper: NavigationWrapperConfig,
     target: Path,
-    target_rust_name: LitStr,
     foreign_key_field: Ident,
     foreign_key_field_name: String,
 }
 
 struct NavigationConfig {
     kind: NavigationKindConfig,
-    target: Path,
+    target: Option<Path>,
     foreign_key: Ident,
 }
 
@@ -3584,6 +3574,7 @@ enum NavigationKindConfig {
 
 #[derive(Clone, Copy)]
 enum NavigationWrapperConfig {
+    Native,
     Eager,
     Lazy,
 }
@@ -3599,13 +3590,6 @@ impl NavigationKindConfig {
 }
 
 impl ForeignKeyConfig {
-    fn structured_target_key(&self) -> Option<String> {
-        match &self.target {
-            ForeignKeyTarget::Structured { entity, .. } => Some(path_key(entity)),
-            ForeignKeyTarget::Legacy { .. } => None,
-        }
-    }
-
     fn referenced_schema_tokens(&self) -> TokenStream2 {
         match &self.target {
             ForeignKeyTarget::Legacy {

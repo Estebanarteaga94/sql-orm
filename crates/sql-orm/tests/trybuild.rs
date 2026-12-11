@@ -1,4 +1,24 @@
 #[test]
+fn projected_shapes_ui() {
+    trybuild::TestCases::new().compile_fail("tests/ui/dto_shapes_invalid.rs");
+}
+
+#[test]
+fn typed_fields_ui() {
+    let tests = trybuild::TestCases::new();
+    tests.pass("tests/ui/typed_fields_valid.rs");
+    tests.pass("tests/ui/external_navigation_valid.rs");
+    tests.compile_fail("tests/ui/external_navigation_absent.rs");
+    tests.compile_fail("tests/ui/typed_fields_invalid.rs");
+    tests.compile_fail("tests/ui/external_configuration_invalid.rs");
+    tests.compile_fail("tests/ui/external_private_field.rs");
+    tests.compile_fail("tests/ui/external_mapping_invalid.rs");
+    tests.compile_fail("tests/ui/external_policy_collision.rs");
+    tests.compile_fail("tests/ui/external_relationship_invalid.rs");
+    tests.compile_fail("tests/ui/query_only_link_invalid.rs");
+}
+
+#[test]
 fn entity_derive_ui() {
     let tests = trybuild::TestCases::new();
 
@@ -11,6 +31,8 @@ fn entity_derive_ui() {
     tests.pass("tests/ui/entity_foreign_key_default_schema_valid.rs");
     tests.pass("tests/ui/entity_foreign_key_structured_valid.rs");
     tests.pass("tests/ui/entity_navigation_attr_valid.rs");
+    tests.pass("tests/ui/entity_native_navigation.rs");
+    tests.compile_fail("tests/ui/entity_native_navigation_invalid.rs");
     tests.pass("tests/ui/entity_todo_app_domain_valid.rs");
     tests.pass("tests/ui/insertable_changeset_valid.rs");
     tests.pass("tests/ui/dbcontext_valid.rs");
@@ -59,6 +81,7 @@ fn entity_derive_ui() {
     tests.compile_fail("tests/ui/entity_foreign_key_same_target_requires_name.rs");
     tests.compile_fail("tests/ui/entity_rowversion_invalid_type.rs");
     tests.compile_fail("tests/ui/insertable_missing_entity.rs");
+    tests.compile_fail("tests/ui/insertable_relation_invalid.rs");
     tests.compile_fail("tests/ui/changeset_field_not_option.rs");
     tests.compile_fail("tests/ui/from_row_tuple_struct.rs");
     tests.compile_fail("tests/ui/from_row_unit_struct.rs");
@@ -81,4 +104,9 @@ fn entity_derive_ui() {
     tests.compile_fail("tests/ui/dbset_include_projection_unavailable.rs");
     tests.compile_fail("tests/ui/query_aggregates_public_invalid.rs");
     tests.compile_fail("tests/ui/tracking_registry_internal_unavailable.rs");
+}
+
+#[test]
+fn query_macro_ui() {
+    trybuild::TestCases::new().compile_fail("tests/ui/query_macro_*.rs");
 }

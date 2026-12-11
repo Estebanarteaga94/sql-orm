@@ -389,7 +389,8 @@ fn slugify(name: &str) -> String {
     slug.trim_matches('_').to_string()
 }
 
-fn checksum_hex(bytes: &[u8]) -> String {
+/// Stable FNV-1a content fingerprint used by migration artifacts.
+pub fn checksum_hex(bytes: &[u8]) -> String {
     let mut hash = 0xcbf29ce484222325u64;
     for byte in bytes {
         hash ^= u64::from(*byte);

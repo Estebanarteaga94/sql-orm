@@ -61,7 +61,7 @@ struct CompositeActiveRecordUser {
 }
 
 #[test]
-fn active_record_generated_composite_primary_key_errors_are_compile_errors() {
+fn active_record_uses_all_assigned_composite_key_components() {
     let user = CompositeActiveRecordUser {
         tenant_id: 10,
         id: 20,
@@ -73,20 +73,19 @@ fn active_record_generated_composite_primary_key_errors_are_compile_errors() {
             .unwrap_err();
     assert_eq!(
         key_error.message(),
-        "ActiveRecord currently supports delete only for entities with a single primary key column"
+        "scalar primary-key extraction requires exactly one primary key column"
     );
     assert_eq!(key_error.kind(), sql_orm::core::OrmErrorKind::Compile);
 
-    let persist_error =
-        match <CompositeActiveRecordUser as sql_orm::EntityPersist>::persist_mode(&user) {
-            Ok(_) => panic!("composite primary key persist mode must fail"),
-            Err(error) => error,
-        };
-    assert_eq!(
-        persist_error.message(),
-        "ActiveRecord currently supports save only for entities with a single primary key column"
+    let expected = sql_orm::PersistedKey::from_named::<CompositeActiveRecordUser>([
+        ColumnValue::new("id", SqlValue::I64(20)),
+        ColumnValue::new("tenant_id", SqlValue::I64(10)),
+    ])
+    .unwrap();
+    assert!(
+        matches!(sql_orm::EntityPersist::persist_mode(&user).unwrap(),
+        sql_orm::EntityPersistMode::NamedInsertOrUpdate(key) if key == expected)
     );
-    assert_eq!(persist_error.kind(), sql_orm::core::OrmErrorKind::Compile);
 }
 
 #[tokio::test]

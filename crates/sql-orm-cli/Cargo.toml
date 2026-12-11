@@ -13,6 +13,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+sql-orm-core.workspace = true
 sql-orm-migrate.workspace = true
 sql-orm-query.workspace = true
 sql-orm-sqlserver.workspace = true
@@ -20,4 +21,4 @@ sql-orm-tiberius.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [dev-dependencies]
-sql-orm-core.workspace = true
+sql-orm-sqlserver = { workspace = true, features = ["static-sql"] }

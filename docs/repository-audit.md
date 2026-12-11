@@ -57,8 +57,8 @@ Verified runtime/query API in the root crate:
 - `DbSetQuery::filter`, `order_by`, `limit`, `take`, `paginate`, `count`
 - `DbSetQuery::exists`, `any`, `sum`, `avg`, `min`, `max`, `group_by`
 - `DbSetQuery::inner_join`, `left_join`, `join`
-- `DbSetQuery::try_inner_join_navigation`, `try_left_join_navigation`, and `_as` variants
-- `DbSetQuery::include`, `include_as`, `include_many`, `include_many_as`
+- `DbSetQuery::try_inner_join_navigation`, `try_left_join_navigation` with typed descriptors and optional aliases
+- `DbSetQuery::include` with plain or joined relationship descriptors
 - `DbSetQuery::select`, `all_as::<T>()`, `first_as::<T>()`
 - `DbSetQuery::with_deleted`, `only_deleted`
 - `DbSetGroupedQuery::select_aggregate`, `try_select_aggregate`, `having`, `order_by`, `all_as::<T>()`, `first_as::<T>()`
@@ -114,7 +114,7 @@ These items exist only with explicit limits or partial scope:
 - `raw<T>()` and `raw_exec()` do not apply ORM filters for `tenant` or `soft_delete`. The caller must write those predicates manually.
 - Soft-delete automatic read filters apply to the root entity of `DbSetQuery<E>`, not to every manually joined entity.
 - Query aliases for multiple references to the same table are supported through explicit aliases. Fully automatic alias assignment is still not implemented.
-- Navigation properties expose metadata, explicit navigation joins, single-navigation includes, join-based collection includes, explicit collection loading and a validated simple-FK graph-persistence slice for tracked relationship mutations. Direct many-to-many, split-query execution, automatic lazy loading and composite relationship persistence remain limited or deferred.
+- Navigation properties expose metadata, explicit navigation joins, single-navigation includes, join-based and batched collection includes for simple keys, explicit collection loading and a validated simple-FK graph-persistence slice for tracked relationship mutations. Direct many-to-many, automatic lazy loading and composite relationship persistence remain limited or deferred.
 - Typed aggregations are implemented for scalar and grouped DTO queries. Window functions, rollups, cubes and distinct aggregates remain outside the current cut.
 - Audit policy columns are not visible entity fields and do not generate column symbols. Audited entities expose audit-owned columns through `AuditEntity::audit_policy()`.
 - `AuditProvider` has a public runtime contract, is transported through contexts, and is applied to insert/update paths when audited entities have missing audit-owned values.
@@ -127,7 +127,7 @@ These items exist only with explicit limits or partial scope:
 The following should not be documented as available behavior:
 
 - Field-level access or generated symbols for policy-contributed audit columns such as `Todo::created_at`.
-- Direct many-to-many navigation, automatic nested includes, automatic lazy loading and graph persistence beyond the validated simple-FK tracking slice.
+- Direct many-to-many navigation, automatic lazy loading and graph persistence beyond the validated simple-FK tracking slice.
 - Fully automatic table alias assignment for self-joins or repeated table joins.
 - Window functions, rollups, cubes and distinct aggregate APIs.
 - Complete composite-primary-key persistence across all public CRUD, Active Record and tracking paths.

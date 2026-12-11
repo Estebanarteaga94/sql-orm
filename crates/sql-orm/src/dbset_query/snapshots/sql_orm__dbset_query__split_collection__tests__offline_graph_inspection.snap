@@ -1,0 +1,39 @@
+---
+source: crates/sql-orm/src/dbset_query/split_collection.rs
+expression: preview
+---
+QueryInspection {
+    root: InspectedStatement {
+        sql: "SELECT TOP (1) [p].[id] AS [id], [p].[deleted_at] AS [deleted_at], [p].[tenant_id] AS [tenant_id] FROM [dbo].[parents] AS [p] WHERE ((([p].[id] <> @P1) AND ([p].[tenant_id] = @P2)) AND ([p].[deleted_at] IS NULL)) ORDER BY [p].[id] ASC",
+        parameter_types: [
+            Some(
+                BigInt,
+            ),
+            Some(
+                BigInt,
+            ),
+        ],
+    },
+    batches: [
+        BatchInspection {
+            navigation: "children",
+            parent_key: "id",
+            max_parent_keys: 2096,
+            one_key: InspectedStatement {
+                sql: "SELECT [p].[id] AS [parent_key], [children].[id] AS [child__id], [children].[parent_id] AS [child__parent_id], [children].[deleted_at] AS [child__deleted_at], [children].[tenant_id] AS [child__tenant_id] FROM [dbo].[parents] AS [p] INNER JOIN [dbo].[children] AS [children] ON (([p].[id] = [children].[parent_id]) AND (([children].[tenant_id] = @P1) AND ([children].[deleted_at] IS NULL))) WHERE ((([p].[tenant_id] = @P2) AND ([p].[deleted_at] IS NULL)) AND ([p].[id] IN (@P3)))",
+                parameter_types: [
+                    Some(
+                        BigInt,
+                    ),
+                    Some(
+                        BigInt,
+                    ),
+                    Some(
+                        BigInt,
+                    ),
+                ],
+            },
+            children: [],
+        },
+    ],
+}

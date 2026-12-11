@@ -98,6 +98,40 @@ impl FromRow for SupportedSqlTypes {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn val002_overflow_skips_mapping_and_allows_reuse() -> Result<(), OrmError> {
+    let url = test_connection_string().expect("SQL_ORM_TEST_CONNECTION_STRING is required");
+    let mut connection = MssqlConnection::connect(&url).await?;
+    let query = CompiledQuery::new(
+        "SELECT v FROM (VALUES (1), (2), (3)) AS source(v) ORDER BY v",
+        vec![],
+    );
+    let mut mapped = 0;
+    for limit in [Some(2), Some(3), None] {
+        let result = connection
+            .fetch_all_with_row_limit(query.clone(), limit, |row| {
+                mapped += 1;
+                row.get_required_typed::<i32>("v")
+            })
+            .await;
+        if limit == Some(2) {
+            assert!(
+                result
+                    .unwrap_err()
+                    .message()
+                    .contains("configured limit of 2")
+            );
+            assert_eq!(mapped, 0);
+        } else {
+            assert_eq!(result?, [1, 2, 3]);
+            assert_eq!(mapped, 3);
+        }
+        mapped = 0;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn sqlserver_adapter_executes_and_maps_rows_against_real_database() -> Result<(), OrmError> {
     let Some(connection_string) = test_connection_string() else {
         eprintln!("skipping SQL Server integration test because {TEST_CONNECTION_ENV} is not set");

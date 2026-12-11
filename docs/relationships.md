@@ -1,5 +1,8 @@
 # Relationships and Joins
 
+The [graph persistence design](relaciones-y-escritura-de-grafos.md) describes typed navigation, proposed Rust-native relationship fields, and creating or editing orders with their lines.
+
+
 In `sql-orm`, a relationship declared with `foreign_key` produces relational metadata, migration snapshots, diffs, and SQL Server DDL. Queries remain explicit: declaring a foreign key does not make joins implicit, and navigation loading must be requested through the public query APIs.
 
 See also [Core concepts](core-concepts.md) and
@@ -102,7 +105,7 @@ Use `left_join::<T>(...)` when the relationship can be missing or when you need 
 
 ## Materialization
 
-The default public `DbSetQuery<T>` materializes entities from the base table (`T`). Joins are used to filter or order through related tables. A first `include::<T>(...)` cut exists for single navigations and explicitly constructs one related `Navigation<T>`.
+The default public `DbSetQuery<T>` materializes entities from the base table (`T`). Joins are used to filter or order through related tables. Use `include(relation)` for a batched graph and `include(relation.joined())` for a joined single navigation.
 
 ## Navigation Surface
 
@@ -208,7 +211,7 @@ pub struct UserRole {
 ```
 
 Query through the join entity using explicit joins, navigation joins or
-`include(...)` / `include_many(...)` on the supported `belongs_to` and
+`include(...)` on the supported `belongs_to` and
 `has_many` edges. Persisting direct many-to-many relationship changes is also
 explicit: insert or delete `UserRole` rows directly. Mutating
 `User.roles`-style direct collections is not supported because `save_changes()`
@@ -223,7 +226,7 @@ duplicate links, composite keys, tenant boundaries or soft-deleted join rows.
 let lists = db
     .users
     .query()
-    .try_left_join_navigation_as::<TodoList>("lists", "lists")?
+    .try_left_join_navigation(User::fields().lists.aliased("lists"))?
     .filter(TodoList::id.aliased("lists").gt(0_i64))
     .all()
     .await?;
@@ -235,7 +238,7 @@ target table matches the joined entity type. It uses `local_columns` and
 This is not eager loading: the query still materializes the root entity or an
 explicit projection only.
 
-### `include(...)` for Single Navigations
+### `include(relation.joined())` for a joined single navigation
 
 The current eager-loading API is explicit and supports `belongs_to` / `has_one`:
 
@@ -243,7 +246,7 @@ The current eager-loading API is explicit and supports `belongs_to` / `has_one`:
 let lists = db
     .todo_lists
     .query()
-    .include::<User>("owner")?
+    .include(TodoList::fields().owner.joined())
     .all()
     .await?;
 ```
@@ -259,7 +262,7 @@ semantics: a related row hidden by tenant or soft-delete policy leaves the
 navigation empty instead of dropping the root entity. Tenant-scoped included
 entities fail closed when the context has no compatible active tenant.
 
-`include_as::<T>("owner", "owner_alias")` is available when the query needs a
+`include(TodoList::fields().owner.aliased("owner_alias").joined())` is available when the query needs a
 specific SQL table alias.
 
 The include query can still be refined before execution with root or aliased
@@ -269,7 +272,7 @@ related predicates:
 let lists = db
     .todo_lists
     .query()
-    .include_as::<User>("owner", "owner")?
+    .include(TodoList::fields().owner.joined())
     .filter(User::id.aliased("owner").gt(0_i64))
     .order_by(User::id.aliased("owner").desc())
     .take(20)
@@ -280,7 +283,7 @@ let lists = db
 Projection DTOs remain separate from includes; `include` materializes root
 entities and attaches a `Navigation<T>`.
 
-### `include_many(...)` for Collection Navigations
+### `include(...)` for Collection Navigations
 
 `has_many` collection eager loading is exposed separately:
 
@@ -288,38 +291,25 @@ entities and attaches a `Navigation<T>`.
 let users = db
     .users
     .query()
-    .include_many_as::<TodoList>("lists", "lists")?
-    .max_joined_rows(2_000)
+    .include(User::fields().lists.joined().max_joined_rows(2_000))
     .all()
     .await?;
 
 let lists = users[0].lists.as_slice();
 ```
 
-The first implementation uses a left join and groups joined rows by the root
+The explicitly joined unwindowed loader uses a left join and groups joined rows by the root
 entity primary key before assigning `Collection<T>`. This avoids returning
-duplicate root entities to the caller. Pagination is rejected on this path
-because limiting joined rows would produce unstable root-entity pages.
+duplicate root entities to the caller. For a page or `first()`, the ORM selects ordered roots first
+and then fetches their visible children in batches.
 
 The default join strategy has a safety limit of 10,000 joined rows before
 grouping. `max_joined_rows(...)` adjusts that limit for a query, and
-`unbounded_join()` is available only as an explicit opt-out. `split_query()` is
-available on the builder to make the intended large-collection strategy
-visible, but it currently returns an error until the two-query loader is
-implemented.
-
-For large collections, the preferred implemented direction remains split
-queries:
-
-```text
-1. Load root rows.
-2. Load related rows with one filtered query.
-3. Attach related rows to the matching root navigation collection.
-```
-
-Split queries keep row duplication predictable and avoid forcing every large
-collection include through a wide join. The execution path for split queries
-remains a separate backlog item.
+`unbounded_join()` is available only as an explicit opt-out. For larger collections,
+`include(relation).all()` fetches roots first and related rows in key batches.
+Each root keeps its position and receives an empty collection if no child matches.
+See [split collection loading](query-builder.md#split-collection-loading) for
+parameter limits, transaction visibility, and child filters.
 
 ### Explicit Loading
 
@@ -330,7 +320,7 @@ materialized root entity:
 let mut user = db.users.find(7_i64).await?.expect("user");
 
 db.users
-    .load_collection::<TodoList>(&mut user, "lists")
+    .load_collection(&mut user, User::fields().lists)
     .await?;
 
 let lists = user.lists.as_slice();
@@ -342,7 +332,7 @@ For tracked entities, use the tracked variant:
 let mut user = db.users.find_tracked(7_i64).await?.expect("user");
 
 db.users
-    .load_collection_tracked::<TodoList>(&mut user, "lists")
+    .load_collection_tracked(&mut user, User::fields().lists)
     .await?;
 ```
 
@@ -356,14 +346,14 @@ field access performs I/O.
 Navigation loading and stable explicit `Tracked<T>` are intentionally connected
 only through the current context registry and the root entity for this cut:
 
-- `include(...)` and `include_many(...)` materialize ordinary entity values;
+- `include(...)` materializes ordinary entity values;
   they do not automatically register the root or included entities in the
   tracking registry.
 - `load_collection_tracked(...)` attaches a collection to the current tracked
   root without changing its state from `Unchanged` to `Modified`. If a related
   row is already tracked in the same context, the collection receives the
   registry-owned current snapshot for that identity.
-- `include(...)`, `include_many(...)` and ordinary `load_collection(...)` also
+- `include(...)` and ordinary `load_collection(...)` also
   reuse registry-owned snapshots for related rows that are already tracked in
   the same context.
 - Related entities loaded into `Navigation<T>`, `Collection<T>`,
@@ -446,7 +436,7 @@ assert_eq!(list.owner.as_ref(), None);
 The current executable contract is:
 
 - `LazyNavigation<T>` / `LazyCollection<T>` are separate wrappers from eager-loaded `Navigation<T>` / `Collection<T>`.
-- `include(...)` / `include_many(...)` can populate lazy wrappers and mark them loaded.
+- `include(...)` can populate lazy wrappers and mark them loaded.
 - `load_collection(...)` / `load_collection_tracked(...)` can populate `LazyCollection<T>` and mark it loaded.
 - A future single-navigation explicit loader may populate `LazyNavigation<T>` outside an include; it must receive an explicit context-bearing value, such as `&DbSet<E>` or a future entry API.
 - Lazy wrappers do not store an open SQL Server connection by themselves.
@@ -467,7 +457,7 @@ Rust async and ownership make transparent lazy loading a poor default for this O
 - Hidden per-row loads create N+1 query regressions that are hard to see in review and telemetry.
 
 For those reasons, the stable path remains explicit eager loading with
-`include(...)` / `include_many(...)`, explicit collection loading with
+`include(...)`, explicit collection loading with
 `load_collection(...)`, explicit joins for query shaping, and raw SQL for fully
 manual shapes.
 
@@ -509,9 +499,10 @@ Navigation support depends on earlier internal work:
 
 ## Limits
 
-- `include::<T>(...)` currently supports one `belongs_to` or `has_one` navigation.
-- `include_many::<T>(...)` currently supports one `has_many` navigation, defaults to join loading with a 10,000 joined-row safety limit, exposes explicit `split_query()`, and rejects pagination in the join-based loading path.
-- `load_collection::<T>(...)` currently supports `has_many` collection loading for single-column root primary keys.
+- Chain independent root relationships on the same include builder.
+- `include(relation.joined())` supports one `belongs_to` or `has_one` navigation.
+- A joined collection defaults to 10,000 rows. Windowed collection reads load the children of the selected roots in batches.
+- `load_collection(&mut entity, relation)` currently supports `has_many` collection loading for single-column root primary keys.
 - Lazy wrappers exist, but they do not query by themselves; there is no automatic single-navigation lazy loader yet.
 - No automatic projection of joined entity graphs.
 - Tenant and soft-delete automatic filters apply to the root entity and to explicitly included entities; filters on manually joined entities must be explicit.

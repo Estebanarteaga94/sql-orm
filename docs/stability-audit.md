@@ -9,6 +9,9 @@ The master plan requested as `plan_orm_sqlserver_tiberius_code_first.md` is not
 present at the repository root. The active plan file is
 `docs/plan_orm_sqlserver_tiberius_code_first.md`.
 
+The query-construction section below was refreshed on 2026-10-17 against
+local source. Older runtime evidence retains its original dates and scope.
+
 ## Audit Result
 
 The public surfaces that were previously marked as experimental were promoted
@@ -26,12 +29,12 @@ explicit single-primary-key tracking. The current implementation keeps pending
 `Added`, `Modified` and `Deleted` work in registry-owned snapshots after a
 wrapper is dropped or consumed, marks `Modified` on mutable access before later
 structural no-op detection, supports persistence through the existing simple-PK
-CRUD routes, and does not track navigation graphs or relationship changes.
-CRUD routes. Navigation loading still does not register loaded graphs
-automatically, but the runtime now has a validated simple-FK relationship
-persistence slice for tracked wrapper mutations: dependent insert, FK move,
-optional removal as `SET NULL`, required removal rejection and conflicting
-assignment rejection.
+CRUD routes. Includes can reuse tracked snapshots. Loading a relationship leaves
+previously untracked entities unregistered. After rc.2, explicit mutations on
+tracked wrappers gained support for simple-FK dependent inserts, FK moves and
+optional removals. [Persistence examples](api.md#when-writes-occur)
+
+The development navigation fixture ran against SQL Server 2022 Developer and verified batched child reads, empty collections and complete collections for ordered root pages (QRY-011–013).
 
 ## Deferred Or Blocked Surfaces
 
@@ -39,15 +42,43 @@ These surfaces are documented as unavailable or blocked, not experimental:
 
 | Surface | Current status | Next backlog stage |
 | --- | --- | --- |
-| `include_many(...).split_query()` | Public builder method exists, but execution returns a clear not-implemented error. Join-based collection include is the available path. | Future navigation follow-up |
 | Direct many-to-many navigation | Rejected; use an explicit join entity with ordinary foreign keys and supported navigation edges. | Future relationship-update design |
 | Automatic lazy loading | Not available; lazy wrappers are state containers and never issue SQL by themselves. | Future explicit async loader design |
 | Navigation graph tracking and relationship persistence | Simple-FK tracked relationship mutations are implemented and validated for dependent insert, FK move, optional `SET NULL`, required-removal rejection and assignment conflicts. Includes and explicit loads still do not register loaded graphs automatically. | Future relationship-update hardening |
-| Split-query execution for `include_many(...)` | `include_many(...)` is available through join-based loading; `split_query()` remains a documented non-executing builder path. | Future navigation follow-up |
+| Query construction correctness and composition | Type/null/pagination/projection/alias gaps remain; current methods and limitations are documented in the query guide. | Etapa 30, QRY-001 through QRY-017 |
 | `database downgrade` | Implemented in Etapa 23 as explicit-target script generation plus opt-in `--execute`; requires local `up.sql` checksum validation and executable `down.sql`. | Available with limits |
 | `migration.rs` | Deferred from the migration MVP; current artifacts are `up.sql`, `down.sql`, and `model_snapshot.json`. | Future migrations stage |
 | Composite primary key persistence | Metadata supports composite PKs, but public CRUD, Active Record, and tracking persistence remain centered on simple primary keys. | Future persistence hardening |
 | Automatic policy filters over manually joined entities | Not available; `soft_delete` and `tenant` automatic filters apply to root entities and selected include predicates, not arbitrary manual joins. | Future policy/query design |
+
+## Query Construction Review (2026-10-17)
+
+Source review covered `DbSetQuery` and its include/grouped builders,
+`sql-orm-query` ASTs, the SQL Server compiler and the Tiberius first-row path.
+Seven temporary regression probes against the local crates confirmed:
+
+| Probe | Observed current behavior | Pending task |
+| --- | --- | --- |
+| Numeric column compared with owned text, or used with `contains` | Accepted and compiled | QRY-007 |
+| Predicate referencing a table absent from `FROM`/joins | Compiled | QRY-004 |
+| `.eq(None::<i64>)` | Equality with a null parameter, not `IS NULL` | QRY-001 |
+| Limit without ordering | Compiler rejects missing `ORDER BY` | QRY-005 retains this explicit limit contract |
+| `u64::MAX` as a pagination limit | Converted to `-1` | QRY-002 |
+| Zero pagination limit | Emitted without validation | QRY-002 |
+| Allowlisted `LOWER` function with no arguments | Compiled as `LOWER()` | QRY-007 |
+
+The probes passed by asserting these existing behaviors; they do not show
+that the defects are fixed. A separate compile probe confirmed that partial
+`select(...).all()` is accepted by the public Rust API. The tests lived outside
+the repository; each implementation task must add permanent regression
+coverage. No database queries or performance measurements were run for this
+review. The root-policy alias issue and missing query shapes were established
+by source inspection, not by a new runtime test.
+
+The [query guide](query-builder.md), [aggregation guide](aggregations.md) and
+[agent backlog](query-construction-tasks.md) distinguish
+current behavior from target behavior. Updating documentation does not close
+the implementation tasks.
 
 ## SQL Server Example Verification
 
@@ -56,6 +87,16 @@ local `tempdb`. The current recorded evidence covers fixture setup with
 `sqlcmd`, the ignored smoke test using `DATABASE_URL`, HTTP read endpoints, and
 the migration script apply path. Future release candidates should rerun the
 same flow before claiming fresh validation.
+
+## SQL Server Relationship Tracking Verification
+
+The relationship tracking runtime matrix was validated against real SQL Server
+on 2026-06-20 with `SQL_ORM_TEST_CONNECTION_STRING` configured only for the
+test process. The recorded command was
+`cargo test -p sql-orm --test stage21_graph_runtime`, and all four runtime
+tests passed. The covered scenarios were dependent insert from a tracked
+relationship mutation, FK move, optional removal as `SET NULL`,
+required-removal rejection and conflicting assignment rejection.
 
 ## Rustdoc Findings
 
@@ -66,18 +107,25 @@ Public rustdoc already marks the same stability boundaries:
 - `DbContext::transaction(...)` supports direct connections and, with
   `pool-bb8`, contexts created from `from_pool(...)` by pinning one physical
   pooled connection for the closure.
-- `DbSetQueryIncludeMany::split_query()` documents that execution is not
-  implemented.
+- `include(relation)` selects batched reads for simple keys.
 
 No additional public rustdoc surface was found that presents the deferred
 items above as stable.
 
 ## Documentation Consistency
 
-The audited documents are consistent with the current implementation:
+The 2026-10-17 documentation update corrected stale query claims and examples:
 
-- `README.md` lists the current limits and records the latest real SQL Server
-  validation date for `todo-app`.
+- `count()` already preserves joins through `AggregateQuery`.
+- Scalar/grouped aggregations are implemented; their guide now uses fallible
+  `group_by(...)`, actual predicate constructors and matching DTO types.
+- Ordinary `take/limit` examples include ordering, and known correctness gaps
+  are explicit rather than presented as implemented safeguards.
+
+The broader documentation continues to record these release boundaries:
+
+- `README.md` lists the current limits and records real SQL Server validation
+  dates for `todo-app` and relationship tracking runtime coverage.
 - `CHANGELOG.md` separates the historical `0.1.0` release from the
   `0.2.0-rc.2` pre-release surface and the post-RC hardening backlog.
 - `docs/api.md` and `docs/core-concepts.md` document deferred surfaces as

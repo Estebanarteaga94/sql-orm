@@ -81,6 +81,50 @@ struct CombinedTrackedCrudDb {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn qry005_first_returns_none_or_the_first_row_of_the_requested_page() -> Result<(), OrmError>
+{
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = public_crud_fixture_lock().await;
+    reset_test_table(&connection).await?;
+    let result = async {
+        let db = PublicCrudDb::connect(&connection).await?;
+        assert!(db.users.query().first().await?.is_none());
+        for name in ["a", "b", "c"] {
+            db.users
+                .insert(NewPublicCrudUser {
+                    name: name.into(),
+                    active: true,
+                })
+                .await?;
+        }
+        let ordered = db.users.query().order_by(PublicCrudUser::name.asc());
+        assert_eq!(ordered.clone().first().await?.unwrap().name, "a");
+        assert_eq!(
+            ordered
+                .clone()
+                .paginate(PageRequest::new(2, 2))
+                .first()
+                .await?
+                .unwrap()
+                .name,
+            "c"
+        );
+        assert!(
+            ordered
+                .paginate(PageRequest::new(3, 2))
+                .first()
+                .await?
+                .is_none()
+        );
+        Ok(())
+    }
+    .await;
+    cleanup_test_table(&connection, keep_test_tables()).await?;
+    result
+}
+
+#[tokio::test]
 async fn public_dbset_crud_api_roundtrips_against_real_sql_server() -> Result<(), OrmError> {
     let Some(connection_string) = test_connection_string() else {
         eprintln!("skipping public CRUD integration test because {TEST_CONNECTION_ENV} is not set");
@@ -1157,4 +1201,146 @@ async fn cleanup_versioned_test_table(
         .await?;
 
     Ok(())
+}
+
+#[test]
+fn qry008_compiles_membership_with_aliases_types_and_ordered_parameters() {
+    use sql_orm::sqlserver::ReadOperandTypes;
+    let types = ReadOperandTypes::for_entity::<PublicCrudUser>();
+    let root = SelectQuery::from_entity_as::<PublicCrudUser>("u");
+    let ids = vec![7_i32];
+    let query = root
+        .clone()
+        .filter(PublicCrudUser::id.aliased("u").is_in(&ids))
+        .filter(PublicCrudUser::name.aliased("u").not_in(["O'Brien", "Ana"]))
+        .filter(PublicCrudUser::active.aliased("u").eq(true));
+    let compiled = types.compile_select(&query).unwrap();
+    assert!(compiled.sql.contains("([u].[id] IN (@P1))"));
+    assert!(compiled.sql.contains("([u].[name] NOT IN (@P2, @P3))"));
+    assert!(!compiled.sql.contains("O'Brien"));
+    assert_eq!(
+        compiled.params,
+        vec![
+            SqlValue::I32(7),
+            SqlValue::String("O'Brien".into()),
+            SqlValue::String("Ana".into()),
+            SqlValue::Bool(true)
+        ]
+    );
+    for predicate in [
+        PublicCrudUser::id.aliased("u").is_in(["abc"]),
+        PublicCrudUser::name.aliased("u").not_in([42_i64]),
+    ] {
+        assert!(
+            types
+                .compile_select(&root.clone().filter(predicate))
+                .unwrap_err()
+                .message()
+                .contains("incompatible")
+        );
+    }
+    for predicate in [
+        PublicCrudUser::id.aliased("u").is_in([Some(3_i32), None]),
+        PublicCrudUser::id
+            .aliased("u")
+            .not_in([SqlValue::TypedNull(SqlServerType::BigInt)]),
+    ] {
+        let error = types
+            .compile_select(&root.clone().filter(predicate))
+            .unwrap_err();
+        assert!(error.message().contains("is_null() or is_not_null()"));
+    }
+    for (predicate, constant) in [
+        (
+            PublicCrudUser::id.aliased("u").is_in(Vec::<i64>::new()),
+            "(1 = 0)",
+        ),
+        (
+            PublicCrudUser::id.aliased("u").not_in(Vec::<i64>::new()),
+            "(1 = 1)",
+        ),
+    ] {
+        let compiled = types
+            .compile_select(&root.clone().filter(predicate))
+            .unwrap();
+        assert!(compiled.sql.ends_with(constant));
+        assert!(compiled.params.is_empty());
+    }
+}
+
+#[test]
+fn qry008_counts_pagination_and_multiple_lists_in_the_same_parameter_budget() {
+    use sql_orm::query::Pagination;
+    use sql_orm::sqlserver::ReadOperandTypes;
+    let types = ReadOperandTypes::for_entity::<PublicCrudUser>();
+    let paged = |end| {
+        SelectQuery::from_entity::<PublicCrudUser>()
+            .filter(PublicCrudUser::id.is_in(0..1000))
+            .filter(PublicCrudUser::id.not_in(1000..end))
+            .order_by(PublicCrudUser::id.asc())
+            .paginate(Pagination::new(0, 10))
+    };
+    let compiled = types.compile_select(&paged(2096)).unwrap();
+    assert_eq!(compiled.params.len(), 2098);
+    assert_eq!(
+        &compiled.params[2096..],
+        &[SqlValue::I64(0), SqlValue::I64(10)]
+    );
+    assert!(
+        types
+            .compile_select(&paged(2097))
+            .unwrap_err()
+            .message()
+            .contains("2098")
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn qry008_roundtrips_inclusion_exclusion_and_quoted_text() -> Result<(), OrmError> {
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = public_crud_fixture_lock().await;
+    reset_test_table(&connection).await?;
+    let result = async {
+        let db = PublicCrudDb::connect(&connection).await?;
+        for name in ["Ana", "O'Brien", "Luis"] {
+            db.users
+                .insert(NewPublicCrudUser {
+                    name: name.into(),
+                    active: true,
+                })
+                .await?;
+        }
+        let rows = db
+            .users
+            .query()
+            .filter(PublicCrudUser::name.is_in(["Ana", "O'Brien"]))
+            .filter(PublicCrudUser::name.not_in(["Ana"]))
+            .all()
+            .await?;
+        assert_eq!(
+            rows.into_iter().map(|row| row.name).collect::<Vec<_>>(),
+            ["O'Brien"]
+        );
+        assert_eq!(
+            db.users
+                .query()
+                .filter(PublicCrudUser::id.is_in(Vec::<i64>::new()))
+                .count()
+                .await?,
+            0
+        );
+        assert_eq!(
+            db.users
+                .query()
+                .filter(PublicCrudUser::id.not_in(Vec::<i64>::new()))
+                .count()
+                .await?,
+            3
+        );
+        Ok(())
+    }
+    .await;
+    cleanup_test_table(&connection, keep_test_tables()).await?;
+    result
 }

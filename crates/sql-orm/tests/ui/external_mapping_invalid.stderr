@@ -1,0 +1,19 @@
+error: duplicate mapped field or SQL column
+ --> tests/ui/external_mapping_invalid.rs:9:9
+  |
+9 |         b.property::<bool>(Employee::active);
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: expected a fluent call on the configuration builder
+  --> tests/ui/external_mapping_invalid.rs:17:9
+   |
+17 |         if true { b.property::<bool>(Employee::active); }
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `sql_orm_test_domain::EmployeeProfile as Employee`
+ --> tests/ui/external_mapping_invalid.rs:2:5
+  |
+2 | use sql_orm_test_domain::EmployeeProfile as Employee;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

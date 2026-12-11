@@ -1,0 +1,23 @@
+error: unknown query alias `outside`
+  --> tests/ui/query_macro_shapes.rs:11:61
+   |
+11 |     let _ = query! { from i: Item in (items.query()); where outside.id == 1; };
+   |                                                             ^^^^^^^
+
+error: only one page or take clause is allowed
+  --> tests/ui/query_macro_shapes.rs:12:64
+   |
+12 |     let _ = query! { from i: Item in (items.query()); take 10; page 1 size 2; };
+   |                                                                ^^^^
+
+error: select requires an unprojected query without includes; use a join for related DTO fields
+  --> tests/ui/query_macro_shapes.rs:13:74
+   |
+13 |     let _ = query! { from i: Item in (items.query()); include i.related; select Item { id: i.id }; };
+   |                                                                          ^^^^^^
+
+error: unknown query alias `r`
+  --> tests/ui/query_macro_shapes.rs:14:104
+   |
+14 |     let _ = query! { from i: Item in (items.query()); where exists i.related as r (r.id > 0); order by r.id asc; };
+   |                                                                                                        ^

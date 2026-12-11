@@ -14,15 +14,16 @@ mod update;
 use sql_orm_core::{CrateIdentity, SqlValue};
 
 pub use aggregate::{
-    AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
+    AggregateComparison, AggregateExpr, AggregateOperand, AggregateOrderBy, AggregatePredicate,
+    AggregateProjection, AggregateQuery,
 };
 pub use delete::DeleteQuery;
 pub use expr::{BinaryOp, ColumnRef, Expr, SqlFunction, TableRef, UnaryOp};
 pub use insert::InsertQuery;
 pub use join::{Join, JoinType};
-pub use order::{OrderBy, SortDirection};
+pub use order::{OrderBy, SortDirection, SortExpr};
 pub use pagination::Pagination;
-pub use predicate::Predicate;
+pub use predicate::{Predicate, Subquery};
 pub use select::{CountQuery, ExistsQuery, SelectProjection, SelectQuery};
 pub use update::UpdateQuery;
 
@@ -78,6 +79,7 @@ pub enum QueryExecution {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Query {
     Select(SelectQuery),
+    SelectDistinct(SelectQuery),
     Aggregate(Box<AggregateQuery>),
     Exists(Box<ExistsQuery>),
     Insert(InsertQuery),

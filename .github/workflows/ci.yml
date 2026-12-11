@@ -22,7 +22,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, rust-analyzer, rust-src
 
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
@@ -42,5 +42,73 @@ jobs:
       - name: Run tests
         run: cargo test --workspace
 
+      - name: Test the static T-SQL corpus
+        run: cargo test --locked -p sql-orm-sqlserver --features static-sql --test static_select
+
+      - name: Verify checked SQL macro diagnostics
+        run: cargo test --locked -p sql-orm --features static-sql --test sql_macro_ui
+
+      - name: Verify SQL diagnostic ranges in rust-analyzer
+        run: python3 .github/scripts/test-sql-editor.py
+
+      - name: Compile query macro with a renamed dependency
+        run: bash .github/scripts/test-query-consumer.sh
+
+      - name: Verify offline snapshot rebuilds
+        run: bash .github/scripts/test-static-catalog.sh
+
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  sqlserver:
+    name: SQL Server integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Start disposable SQL Server Developer
+        env:
+          ACCEPT_EULA: ${{ vars.MSSQL_ACCEPT_EULA }}
+        run: |
+          if [[ "$ACCEPT_EULA" != Y ]]; then
+            echo "Set MSSQL_ACCEPT_EULA to Y after accepting the SQL Server Developer license."
+            exit 1
+          fi
+          export MSSQL_SA_PASSWORD="Aa1!$(openssl rand -hex 24)"
+          echo "::add-mask::$MSSQL_SA_PASSWORD"
+          docker run --detach --rm --name orm-sqlserver \
+            --publish 127.0.0.1:1433:1433 --env ACCEPT_EULA --env MSSQL_SA_PASSWORD \
+            --env MSSQL_PID=Developer mcr.microsoft.com/mssql/server:2022-latest
+          export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+          sqlcmd=(docker exec --env SQLCMDPASSWORD orm-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -l 2)
+          for attempt in {1..60}; do
+            if "${sqlcmd[@]}" -Q 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_ci'
+          "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_directory'
+          echo "DIRECTORY_DATABASE_URL=server=tcp:127.0.0.1,1433;database=orm_directory;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
+          echo "SQL_ORM_TEST_CONNECTION_STRING=server=tcp:127.0.0.1,1433;database=orm_ci;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
+      - name: Verify the published quickstart on the empty database
+        run: |
+          cargo install sql-orm-cli --version '=0.2.0-rc.2' --locked
+          cp -R examples/quickstart "$RUNNER_TEMP/orm-quickstart"
+          cd "$RUNNER_TEMP/orm-quickstart"
+          export DATABASE_URL="$SQL_ORM_TEST_CONNECTION_STRING"
+          cargo build --locked --bins
+          sql-orm-cli migration add CreateUsers --snapshot-bin model_snapshot
+          sql-orm-cli database update --execute
+          cargo run --locked --bin orm-quickstart
+      - name: Run the external mapping consumer on an empty database
+        env:
+          DATABASE_URL: ${{ env.DIRECTORY_DATABASE_URL }}
+        run: bash .github/scripts/test-external-mapping.sh
+      - name: Run SQL Server fixtures
+        run: bash .github/scripts/test-sqlserver.sh
+      - name: Remove SQL Server
+        if: always()
+        run: docker rm --force orm-sqlserver >/dev/null 2>&1 || true

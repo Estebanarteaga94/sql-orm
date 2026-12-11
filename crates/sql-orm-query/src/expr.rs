@@ -1,4 +1,4 @@
-use sql_orm_core::{Entity, EntityColumn, SqlValue};
+use sql_orm_core::{Entity, EntityColumn, Field, SqlValue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableRef {
@@ -103,6 +103,26 @@ impl ColumnRef {
     }
 }
 
+impl<E: Entity, T> From<Field<E, T>> for ColumnRef {
+    fn from(field: Field<E, T>) -> Self {
+        let table = match field.alias() {
+            Some(alias) => TableRef::for_entity_as::<E>(alias),
+            None => TableRef::for_entity::<E>(),
+        };
+        Self::new(
+            table,
+            field.column().rust_field(),
+            field.column().column_name(),
+        )
+    }
+}
+
+impl<E: Entity, T> From<Field<E, T>> for Expr {
+    fn from(field: Field<E, T>) -> Self {
+        Self::Column(field.into())
+    }
+}
+
 impl<E: Entity> From<EntityColumn<E>> for ColumnRef {
     fn from(value: EntityColumn<E>) -> Self {
         Self::for_entity_column(value)
@@ -171,6 +191,25 @@ pub enum Expr {
 }
 
 impl Expr {
+    /// Visits the columns of a scalar expression, stopping at the first error.
+    pub fn try_for_each_column<T>(
+        &self,
+        visit: &mut impl FnMut(&ColumnRef) -> Result<(), T>,
+    ) -> Result<(), T> {
+        match self {
+            Self::Column(column) => visit(column),
+            Self::Value(_) => Ok(()),
+            Self::Unary { expr, .. } => expr.try_for_each_column(visit),
+            Self::Binary { left, right, .. } => {
+                left.try_for_each_column(visit)?;
+                right.try_for_each_column(visit)
+            }
+            Self::Function { args, .. } | Self::UnsafeFunction { args, .. } => args
+                .iter()
+                .try_for_each(|arg| arg.try_for_each_column(visit)),
+        }
+    }
+
     pub fn column<E: Entity>(column: EntityColumn<E>) -> Self {
         Self::Column(column.into())
     }

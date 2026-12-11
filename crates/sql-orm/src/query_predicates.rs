@@ -31,6 +31,28 @@ pub trait EntityColumnPredicateExt<E: Entity> {
     where
         V: SqlTypeMapping;
 
+    /// Matches a value in the collection. An empty collection matches no rows.
+    fn is_in<V: crate::RawParam>(self, values: impl IntoIterator<Item = V>) -> Predicate
+    where
+        Self: Into<Expr>,
+    {
+        Predicate::In(
+            self.into(),
+            values.into_iter().map(V::into_sql_value).collect(),
+        )
+    }
+
+    /// Excludes values in the collection. An empty collection matches all rows.
+    fn not_in<V: crate::RawParam>(self, values: impl IntoIterator<Item = V>) -> Predicate
+    where
+        Self: Into<Expr>,
+    {
+        Predicate::NotIn(
+            self.into(),
+            values.into_iter().map(V::into_sql_value).collect(),
+        )
+    }
+
     fn is_null(self) -> Predicate;
 
     fn is_not_null(self) -> Predicate;
@@ -94,36 +116,15 @@ impl<E: Entity> EntityColumnPredicateExt<E> for EntityColumn<E> {
     }
 
     fn contains(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "%")
     }
 
     fn starts_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "", "%")
     }
 
     fn ends_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "")
     }
 }
 
@@ -179,37 +180,25 @@ impl<E: Entity> EntityColumnPredicateExt<E> for AliasedEntityColumn<E> {
     }
 
     fn contains(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "%")
     }
 
     fn starts_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "{}%",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "", "%")
     }
 
     fn ends_with(self, value: impl Into<String>) -> Predicate {
-        Predicate::like_escaped(
-            Expr::from(self),
-            Expr::value(SqlValue::String(format!(
-                "%{}",
-                escape_like_literal(value.into())
-            ))),
-            LIKE_ESCAPE_CHAR,
-        )
+        like_literal(self.into(), value.into(), "%", "")
     }
+}
+
+pub(crate) fn like_literal(column: Expr, value: String, prefix: &str, suffix: &str) -> Predicate {
+    let escaped = escape_like_literal(value);
+    Predicate::like_escaped(
+        column,
+        Expr::value(SqlValue::String(format!("{prefix}{escaped}{suffix}"))),
+        LIKE_ESCAPE_CHAR,
+    )
 }
 
 fn escape_like_literal(value: impl AsRef<str>) -> String {

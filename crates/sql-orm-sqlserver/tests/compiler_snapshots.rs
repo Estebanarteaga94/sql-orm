@@ -512,3 +512,201 @@ fn render_sql_value(value: &SqlValue) -> String {
         SqlValue::DateTimeOffset(value) => format!("DateTimeOffset({value})"),
     }
 }
+
+#[test]
+fn qry004_rejects_unbound_sources_in_reads() {
+    let foreign = Expr::from(Order::customer_id);
+    let predicate = Predicate::eq(foreign.clone(), Expr::value(SqlValue::I64(7461)));
+    let root = SelectQuery::from_entity::<Customer>();
+    let missing_alias = Expr::column_as(Customer::email, "missing");
+    for query in [
+        root.clone().filter(predicate.clone()),
+        root.clone()
+            .select([sql_orm_query::SelectProjection::expr_as(
+                missing_alias,
+                "email",
+            )]),
+        root.clone().order_by(OrderBy::desc(Order::customer_id)),
+    ] {
+        let error = SqlServerCompiler::compile_select(&query).unwrap_err();
+        assert!(error.message().contains("outside the query scope"));
+        assert!(!error.message().contains("7461"));
+    }
+    let count = CountQuery::from_entity::<Customer>().filter(predicate.clone());
+    assert!(SqlServerCompiler::compile_count(&count).is_err());
+    let exists = ExistsQuery::from_entity::<Customer>().filter(predicate);
+    assert!(SqlServerCompiler::compile_exists(&exists).is_err());
+    let grouped =
+        AggregateQuery::from_entity::<Customer>().project([AggregateProjection::count_as("total")]);
+    let sum = AggregateExpr::sum(foreign.clone());
+    for query in [
+        grouped.clone().group_by([foreign.clone()]),
+        grouped
+            .clone()
+            .project([AggregateProjection::sum_as(foreign, "sum")]),
+        grouped.clone().having(AggregatePredicate::gt(
+            sum.clone(),
+            Expr::value(SqlValue::I64(0)),
+        )),
+        grouped.order_by(AggregateOrderBy::desc(sum)),
+    ] {
+        assert!(
+            SqlServerCompiler::compile_aggregate(&query)
+                .unwrap_err()
+                .message()
+                .contains("outside the query scope")
+        );
+    }
+}
+
+#[test]
+fn qry004_join_predicate_can_only_see_declared_sources() {
+    let on = |alias| {
+        Predicate::eq(
+            Expr::from(Customer::id),
+            Expr::column_as(Order::customer_id, alias),
+        )
+    };
+    let base = SelectQuery::from_entity::<Customer>();
+    let valid = base
+        .clone()
+        .inner_join_as::<Order>("a", on("a"))
+        .inner_join_as::<Order>("b", on("b"));
+    SqlServerCompiler::compile_select(&valid).unwrap();
+    let repeated_alias =
+        SelectQuery::from_entity_as::<Customer>("a").inner_join_as::<Order>("a", on("a"));
+    assert!(
+        SqlServerCompiler::compile_select(&repeated_alias)
+            .unwrap_err()
+            .message()
+            .contains("duplicate source alias")
+    );
+    let forward = base
+        .inner_join_as::<Order>("a", on("b"))
+        .inner_join_as::<Order>("b", on("b"));
+    let error = SqlServerCompiler::compile_select(&forward).unwrap_err();
+    assert!(error.message().contains("reference b"));
+}
+
+#[test]
+fn qry005_first_limits_entity_and_projected_rows_preserving_offset() {
+    let query = SelectQuery::from_entity::<Customer>()
+        .select([Expr::from(Customer::id)])
+        .filter(Predicate::eq(
+            Expr::from(Customer::active),
+            Expr::value(SqlValue::Bool(true)),
+        ));
+    let unordered = SqlServerCompiler::compile_select_first(&query).unwrap();
+    assert!(unordered.sql.starts_with("SELECT TOP (1) "));
+    assert!(!unordered.sql.contains("ORDER BY"));
+    let ordered = query.order_by(OrderBy::asc(Customer::id));
+    let single = SqlServerCompiler::compile_select_first(&ordered).unwrap();
+    assert!(single.sql.contains("ORDER BY"));
+    let page = ordered.clone().paginate(Pagination::page(3, 10));
+    let first = SqlServerCompiler::compile_select_first(&page).unwrap();
+    let all = SqlServerCompiler::compile_select(&page).unwrap();
+    assert_eq!(first.sql, all.sql);
+    assert_eq!(
+        first.params,
+        [SqlValue::Bool(true), SqlValue::I64(20), SqlValue::I64(1)]
+    );
+    assert_eq!(all.params.last(), Some(&SqlValue::I64(10)));
+    for limit in [0, u64::MAX] {
+        assert!(
+            SqlServerCompiler::compile_select_first(
+                &ordered.clone().paginate(Pagination::new(0, limit))
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn qry005_first_limits_groups_after_grouping() {
+    let groups = AggregateQuery::from_entity::<Order>()
+        .group_by([Expr::from(Order::customer_id)])
+        .project([AggregateProjection::count_as("orders")])
+        .order_by(AggregateOrderBy::desc(AggregateExpr::count_all()));
+    let first = SqlServerCompiler::compile_aggregate_first(&groups).unwrap();
+    assert!(first.sql.starts_with("SELECT TOP (1) COUNT(*)"));
+    assert!(first.sql.contains("GROUP BY"));
+    assert!(first.sql.contains("ORDER BY COUNT(*) DESC"));
+    let paged =
+        SqlServerCompiler::compile_aggregate_first(&groups.paginate(Pagination::page(2, 5)))
+            .unwrap();
+    assert!(!paged.sql.contains("TOP"));
+    assert_eq!(paged.params, [SqlValue::I64(5), SqlValue::I64(1)]);
+}
+
+#[test]
+fn qry007_known_scalar_functions_require_one_argument_even_when_nested() {
+    use sql_orm_query::{SelectProjection, SqlFunction};
+
+    for function in [
+        SqlFunction::Lower,
+        SqlFunction::Upper,
+        SqlFunction::Len,
+        SqlFunction::Trim,
+        SqlFunction::Year,
+        SqlFunction::Month,
+        SqlFunction::Day,
+    ] {
+        for arity in [0, 1, 2] {
+            let args = vec![Expr::value(SqlValue::Null); arity];
+            let inner = Expr::function(function, args);
+            let expr = Expr::unsafe_function("COALESCE", vec![inner, Expr::value(SqlValue::Null)]);
+            let query = SelectQuery::from_entity::<Customer>()
+                .select(vec![SelectProjection::expr_as(expr, "result")]);
+            let result = SqlServerCompiler::compile_select(&query);
+            if arity == 1 {
+                let compiled = result.unwrap();
+                assert!(
+                    compiled
+                        .sql
+                        .contains(&format!("COALESCE({}(@P1), @P2)", function.sql_name()))
+                );
+                assert_eq!(compiled.params, [SqlValue::Null, SqlValue::Null]);
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.kind(), sql_orm_core::OrmErrorKind::Compile);
+                assert_eq!(
+                    error.message(),
+                    format!(
+                        "{} expects one argument, received {arity}",
+                        function.sql_name()
+                    )
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn qry007_direct_compilation_uses_aliased_metadata_and_preserves_sql_and_params() {
+    use sql_orm_sqlserver::ReadOperandTypes;
+    let mut types = ReadOperandTypes::for_entity::<Customer>();
+    types.bind_join::<Order>(Some("o"));
+    let query = SelectQuery::from_entity_as::<Customer>("c").inner_join_as::<Order>(
+        "o",
+        Predicate::eq(
+            Expr::column_as(Customer::id, "c"),
+            Expr::column_as(Order::customer_id, "o"),
+        ),
+    );
+    let total = Expr::column_as(Order::total_cents, "o");
+    let valid = query
+        .clone()
+        .filter(Predicate::gt(total.clone(), SqlValue::I32(3).into()));
+    assert_eq!(
+        types.compile_select_first(&valid).unwrap(),
+        SqlServerCompiler::compile_select_first(&valid).unwrap()
+    );
+    let invalid = query.filter(Predicate::eq(total, SqlValue::String("abc".into()).into()));
+    assert!(
+        types
+            .compile_select(&invalid)
+            .unwrap_err()
+            .message()
+            .contains("incompatible operands")
+    );
+}

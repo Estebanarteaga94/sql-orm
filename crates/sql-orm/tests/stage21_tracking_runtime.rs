@@ -86,6 +86,35 @@ impl FromRow for TrackingRuntimeRow {
 }
 
 #[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn qry003_aliased_reads_preserve_tenant_isolation_and_visibility() -> Result<(), OrmError> {
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = tracking_runtime_fixture_lock().await;
+    reset_test_table(&connection).await?;
+    let result = async {
+        let db = TrackingRuntimeDb::connect(&connection).await?;
+        db.raw_exec(format!(
+            "INSERT INTO {TEST_TABLE_NAME} (tenant_id,name,created_by,deleted_at) VALUES
+             (7,'visible','fixture',NULL),(7,'deleted','fixture',SYSUTCDATETIME()),(8,'other','fixture',NULL)"
+        )).execute().await?;
+        for (tenant_id, expected, total) in [(7, "visible", 2), (8, "other", 1)] {
+            let scoped = db.with_tenant(RuntimeTenant {tenant_id});
+            let query = scoped.users.query_with(sql_orm::query::SelectQuery::from_entity_as::<TrackedPolicyUser>("r"));
+            let typed = query.clone().filter(TrackedPolicyUser::fields().name.aliased("r").eq(expected));
+            let legacy = query.clone().filter(TrackedPolicyUser::name.aliased("r").eq(expected.to_owned()));
+            assert_eq!(typed.all().await?, legacy.all().await?);
+            let visible = query.clone().filter(TrackedPolicyUser::fields().name.aliased("r").is_in(["visible", "deleted", "other"]));
+            let rows = visible.all().await?;
+            assert_eq!(rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), vec![expected]);
+            assert_eq!(query.with_deleted().count().await?, total);
+        }
+        Ok(())
+    }.await;
+    cleanup_test_table(&connection, keep_test_tables()).await?;
+    result
+}
+
+#[tokio::test]
 async fn public_save_changes_preserves_tenant_and_audit_runtime_values() -> Result<(), OrmError> {
     let Some(connection_string) = test_connection_string() else {
         eprintln!(
@@ -134,6 +163,17 @@ async fn public_save_changes_preserves_tenant_and_audit_runtime_values() -> Resu
             .await?
             .with_tenant(RuntimeTenant { tenant_id: 8 });
         assert_eq!(other_tenant.users.find(tracked.id).await?, None);
+        other_tenant
+            .raw_exec(format!(
+                "INSERT INTO {TEST_TABLE_NAME} (tenant_id, name, created_by) VALUES (8, 'tenant eight', 'fixture')"
+            ))
+            .execute()
+            .await?;
+        for (scoped, expected) in [(&db, "tenant audited insert"), (&other_tenant, "tenant eight")] {
+            let visible = scoped.users.query().all().await?;
+            assert_eq!(visible.len(), 1);
+            assert_eq!(visible[0].name, expected);
+        }
 
         let db =
             db.clear_audit_request_values()

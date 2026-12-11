@@ -1,6 +1,40 @@
 use crate::AliasedEntityColumn;
-use sql_orm_core::{Entity, EntityColumn};
-use sql_orm_query::{Expr, SelectProjection};
+use sql_orm_core::{Entity, EntityColumn, OrmError};
+use sql_orm_query::{Expr, SelectProjection, SelectQuery};
+
+/// Checks the result column names and their sources before mapping a full entity.
+pub(crate) fn validate_entity_projection<E: Entity>(query: &SelectQuery) -> Result<(), OrmError> {
+    if query.projection.is_empty() {
+        return Ok(());
+    }
+
+    let metadata = E::metadata();
+    for field in metadata.columns {
+        let present = query.projection.iter().any(|item| {
+            item.alias.as_deref() == Some(field.column_name)
+                && matches!(&item.expr, Expr::Column(column)
+                    if column.table == query.from && column.column_name == field.column_name)
+        });
+        if !present {
+            return Err(OrmError::compile(format!(
+                "loading `{}` requires root column `{}` under its mapped name; use all_as or first_as for a DTO projection",
+                metadata.rust_name, field.column_name
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Includes rebuild the SELECT list with the root and prefixed related columns.
+pub(crate) fn validate_include_projection<E: Entity>(query: &SelectQuery) -> Result<(), OrmError> {
+    validate_entity_projection::<E>(query)?;
+    if query.projection.len() > E::metadata().columns.len() {
+        return Err(OrmError::compile(
+            "an include would discard extra projected columns; use all_as or first_as for a DTO projection",
+        ));
+    }
+    Ok(())
+}
 
 pub trait SelectProjections {
     fn into_select_projections(self) -> Vec<SelectProjection>;
@@ -33,6 +67,12 @@ impl SelectProjections for SelectProjection {
 impl SelectProjections for Expr {
     fn into_select_projections(self) -> Vec<SelectProjection> {
         vec![SelectProjection::from(self)]
+    }
+}
+
+impl<E: Entity, T> SelectProjections for crate::Field<E, T> {
+    fn into_select_projections(self) -> Vec<SelectProjection> {
+        vec![self.into()]
     }
 }
 

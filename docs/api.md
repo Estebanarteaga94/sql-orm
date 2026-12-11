@@ -163,7 +163,7 @@ The main data-access API is:
 `DbSet<T>` exposes CRUD and query operations:
 
 - `find(key).await`
-- `insert(model).await`
+- `insert(model).await` accepts a flat input or an input with typed dependent collections. [Order and lines example](relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
 - `update(key, changeset).await`
 - `delete(key).await`
 - `query()`
@@ -175,7 +175,7 @@ The main data-access API is:
 
 Relevant limits:
 
-- `find`, `update`, `delete`, Active Record, and public tracking remain oriented around simple primary keys.
+- Scalar lookups accept a single key. Use `find_by_key` or `find_tracked_by_key` for composite keys.
 - `save_changes()` and `Tracked<T>` are stable for explicit tracking with
   simple primary keys.
 - Pending `Added`, `Modified` and `Deleted` tracking work is held by the
@@ -189,7 +189,7 @@ Relevant limits:
 - Registry-owned snapshots are also used when `save_changes()` accepts no-op
   modifications or synchronizes persisted rows, so those paths do not require
   the original wrapper to remain alive.
-- Navigation wrapper mutations are graph update commands only for the validated
+- On the development branch after rc.2, navigation wrapper mutations are graph update commands only for the validated
   simple-FK tracking slice: dependent insert, FK move and optional removal as
   `SET NULL`. Required removals without explicit dependent delete, conflicting
   assignments, direct many-to-many and composite relationship shapes are
@@ -203,6 +203,58 @@ Relevant limits:
 The current inventory of deferred and blocked public surfaces is tracked in
 [Stability audit](stability-audit.md). The criteria used to stabilize tracking are tracked in
 [Tracking stability criteria](tracking-stability.md).
+
+### Composite keys in DbSet CRUD
+
+Mark each key field with `#[orm(primary_key)]`. Use the generated column
+symbols to pass named components in any order. The ORM binds them in the order
+declared by primary-key metadata.
+
+```rust
+let key = || [
+    ColumnValue::new(Line::order_id.column_name(), SqlValue::I64(42)),
+    ColumnValue::new(Line::line_no.column_name(), SqlValue::I32(2)),
+];
+let line = db.lines.find_by_key(key()).await?;
+let updated = db.lines.update_by_key(key(), edit).await?;
+let deleted = db.lines.delete_by_key(key()).await?;
+```
+
+Use `insert(new_line)` with all application-assigned key components. The
+returned entity includes database-generated values. Named lookups reject
+missing, duplicate, unknown, null and type-incompatible components before
+execution. Updates accept the same rowversion changeset as scalar-key updates.
+Use the same key with Active Record or tracking:
+
+```rust
+let line = Line::find_by_key(&db, key()).await?;
+if let Some(mut tracked) = db.lines.find_tracked_by_key(key()).await? {
+    tracked.current_mut().label = "edited".into();
+    db.save_changes().await?;
+}
+```
+
+A second live handle for the same identity returns a tracking error, even when
+the caller reverses the key components. A tracked update or delete uses the
+original key and rowversion. For a new entity, `add_tracked(line)` holds a
+temporary identity until SQL Server returns the full key. Active Record's
+`save` checks existence for application-assigned keys. A zero integer identity
+component requests an insert and a populated identity requests an update.
+Tracked relationship mutations require simple keys on both ends.
+
+## When writes occur
+
+| Application operation | SQL and tracking effect |
+| --- | --- |
+| `db.users.update(id, changes).await?` | Executes the update during this call. Inside `db.transaction(...)`, the outer commit or rollback determines whether the change persists. |
+| `db.users.find_tracked(id).await?`, then change the user's name and call `db.save_changes().await?` | Loading reads and registers the user. Editing changes the in-memory snapshot. Saving writes an effective change and reuses the active transaction, or opens its own. This explicit single-key contract is stable since rc.1. |
+| `db.users.query().include(User::fields().orders).all().await?` | Reads users and attaches their orders. A matching registered snapshot can be reused. Loading alone registers zero new entities and queues zero writes. In rc.2, persist an edited dependent explicitly. |
+
+On the development branch after rc.2, explicit relationship mutations on tracked
+wrappers participate in the next `save_changes()`. The simple-FK cases cover
+a dependent moving to another parent, insertion of a new dependent, and removal
+of an optional relationship by setting the FK to NULL. A required removal needs
+an explicit delete. [Version history](../CHANGELOG.md#unreleased)
 
 ## Query Builder
 
@@ -223,38 +275,50 @@ Common query methods:
 - `paginate(...)`
 - `inner_join::<T>(...)`
 - `left_join::<T>(...)`
-- `try_inner_join_navigation::<T>(...)`
-- `try_left_join_navigation::<T>(...)`
-- `try_inner_join_navigation_as::<T>(...)`
-- `try_left_join_navigation_as::<T>(...)`
-- `include::<T>(...)`
-- `include_as::<T>(...)`
-- `include_many::<T>(...)`
-- `include_many_as::<T>(...)`
+- `try_inner_join_navigation(relation)` and `try_left_join_navigation(relation)`
+- `include(path)` for batched graphs
+- `include(relation.joined())` for a joined reference or collection
 - `select(...)`
 - `all().await`
 - `first().await`
 - `count().await`
+- `exists().await` / `any().await`
+- `sum::<T>(...)`, `avg::<T>(...)`, `min::<T>(...)`, `max::<T>(...)`
+- `select_aggregate(...)?` for a single report over the filtered rows
+- `group_by(...)?.select_aggregate(...)`
 - `all_as::<T>().await`
 - `first_as::<T>().await`
 
 The query builder produces AST values. SQL generation belongs to `sql-orm-sqlserver`.
 
-`include::<T>(...)` and `include_as::<T>(...)` load one `belongs_to` /
-`has_one` navigation. `include_many::<T>(...)` and `include_many_as::<T>(...)`
-load one `has_many` navigation through a join grouped by root primary key,
-default to a 10,000 joined-row safety limit, and reject pagination in this
-first cut. Collection includes expose `max_joined_rows(...)`,
-`unbounded_join()`, `join_strategy()`, and explicit `split_query()`; the
-split-query execution path currently returns a clear not-implemented error.
+`DbSetGroupedQuery<E>` exposes `filter`, `join`, `inner_join`, `left_join`, the
+navigation join helpers, `select_aggregate`, `try_select_aggregate`,
+`having`, aggregate `order_by`, `take/limit/paginate`, `all_as` and `first_as`.
+See [aggregations](aggregations.md) for signatures and result types.
+
+`count` preserves joins and counts joined rows. Scalar aggregates and
+`exists/any` ignore projection, ordering and pagination. `first` terminals
+currently do not introduce a SQL limit, and `take/limit` require an explicit
+order. Partial selections must use `_as` materialization, although the type
+system does not yet enforce that rule. The
+[query guide](query-builder.md) records the full composition matrix and known
+validation gaps; [Etapa 30](query-construction-tasks.md)
+tracks their correction.
+
+A direct relationship can request a left join with `include(relation.joined())`.
+For collections, `relation.joined().max_joined_rows(n)` customizes the default
+limit of 10,000. A window over joined collections selects ordered roots first,
+then loads children in batches. Use `filter_included(...)` to restrict the
+most recently included relationship while retaining roots. Chain further
+includes, filters, ordering and terminals on the same builder.
 Root policies are applied to the effective query predicate, while
 included-entity `tenant` and default `soft_delete` policies are applied to the
 include join predicate.
 
 Explicit collection loading is available from `DbSet<E>`:
 
-- `load_collection::<T>(&mut entity, "navigation").await`
-- `load_collection_tracked::<T>(&mut tracked, "navigation").await`
+- `load_collection(&mut entity, relation).await`
+- `load_collection_tracked(&mut tracked, relation).await`
 
 This first explicit loading cut supports `has_many` navigations where the root
 entity has a single-column primary key and the navigation local column is that
@@ -297,15 +361,15 @@ policy permits only one live `Tracked<T>` handle for the same persisted
 identity in one context; attempting to load another live handle returns an
 `OrmError` and asks the caller to detach or drop the existing handle first.
 `load_collection_tracked(...)`
-also consults those snapshots for already tracked related rows. `include(...)`,
-`include_many(...)` and ordinary `load_collection(...)` now reuse those
+also consults those snapshots for already tracked related rows. `include(...)` and ordinary `load_collection(...)` now reuse those
 registry-owned related snapshots when a related entity with the same simple
 primary key is already tracked in the context. This is snapshot replacement,
 not graph tracking: newly materialized related rows are not registered
 automatically.
 
-Navigation includes are not projection builders. After `include(...)` or
-`include_many(...)`, the returned builder does not expose `select(...)`,
+For editing a loaded graph, `include(...).first_tracked()` returns a tracked root. The context records which navigation paths were materialized and uses their original values during `save_changes()`. [Filtered collection example](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
+Navigation includes are not projection builders. After `include(...)`, the returned builder does not expose `select(...)`,
 `all_as::<T>()` or `first_as::<T>()`; use plain `DbSetQuery` with explicit
 joins for DTO projections, or raw SQL for fully manual result shapes.
 
@@ -448,8 +512,11 @@ These are useful for tests, tooling, snapshots, and advanced diagnostics. Normal
 - SQL Server is the only backend.
 - Navigation properties currently expose metadata, explicit join inference, single-navigation eager loading for `belongs_to` / `has_one`, join-based `has_many` eager loading, and explicit `has_many` collection loading.
 - Lazy wrappers are implemented as opt-in state containers, but they never query by themselves. There is no automatic single-navigation lazy loader yet.
-- High-level typed aggregations are not available.
-- Composite primary-key persistence is not complete across public CRUD and Active Record.
+- Scalar and grouped reports support aggregate arithmetic, aggregate comparisons in `having`,
+  and `COUNT(DISTINCT expression)`.
+- Query construction still has type, null, pagination, projection and alias
+  validation gaps documented in [the query guide](query-builder.md).
+- Composite-key entities support scalar persistence. Relationship mutations require simple PK/FK pairs.
 - `database downgrade` does not infer reverse SQL from snapshots and does not
   read `migration.rs`; migrations without executable `down.sql` are treated as
   non-reversible.

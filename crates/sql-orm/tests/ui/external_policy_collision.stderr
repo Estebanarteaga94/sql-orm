@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: policy column collides with a mapped field or another policy
+  --> tests/ui/external_policy_collision.rs:11:1
+   |
+11 | #[entity_mapping(Employee)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here

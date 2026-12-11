@@ -14,6 +14,15 @@ The projection surface is available on `DbSetQuery<E>`:
 
 `all()` and `first()` still mean “materialize the full entity `E`”. Partial selections must use the `_as` methods.
 
+An explicit entity projection must include every persisted column of the root
+table under its mapped SQL name, including nullable columns. For example,
+`users.query().select(User::id).first().await` returns a query compilation
+error before acquiring a connection if the entity also maps `email`.
+Use `first_as::<UserId>()` with an `id`-only DTO for this query. A computed
+expression or joined column aliased as `email` cannot supply the root's
+`email`. A complete selection can reorder the columns. The local development
+version limits `first_as` to one row in SQL.
+
 ## Basic Example
 
 ```rust
@@ -112,11 +121,61 @@ let rows = db
     .query()
     .select((
         User::id,
-        SelectProjection::expr_as(User::email.lower(), "email_lower"),
+        SelectProjection::expr_as(
+            sql_orm::query::Expr::function(
+                SqlFunction::Lower,
+                vec![sql_orm::query::Expr::from(User::email)],
+            ),
+            "email_lower",
+        ),
     ))
     .all_as::<UserEmailProjection>()
     .await?;
 ```
+
+The SQL Server compiler requires exactly one argument for `Lower`, `Upper`,
+`Len`, `Trim`, `Year`, `Month` and `Day`. A missing or extra argument produces
+an `OrmError::Compile` before execution, including inside a nested expression.
+For `Expr::unsafe_function(name, args)`, the compiler checks the function
+identifier and compiles each argument. SQL Server resolves its signature.
+
+### Operand types in fluent filters
+
+When preparing a `DbSet` query, the ORM checks `WHERE` and `JOIN ON`
+predicates against the root entity and the entities supplied to typed joins
+and navigation joins. Aliases identify the source of each column. For example,
+given an integer `Payment::amount`, `.filter(Payment::amount.gt(3_i32))`
+accepts the numeric operand and `.filter(Payment::amount.contains("3"))`
+returns a compile-kind ORM error when preparing the query. This happens
+before acquiring the connection.
+
+Numeric widths can be compared, as can date and timestamp values. Text
+patterns require text operands. Explicit null equality and inequality keep
+their null-test semantics. A manual AST join without entity metadata, a
+custom SQL type, or the result of an unsafe function can have an unknown
+operand type. SQL Server resolves those types.
+
+The same operand rules apply to expressions in the final projection, group
+keys, aggregate ordering and `HAVING`. For example, `SUM` and `AVG` require
+numeric inputs. A comparison of `COUNT(*)` with a text value in `HAVING`
+fails during query preparation. Both first-row and all-row terminals check
+the expressions they execute. A preceding projection is discarded for
+`count()`, `exists()` and scalar aggregates.
+
+For a manually constructed AST, register the joined sources and compile
+through `ReadOperandTypes`. For example, if `query` is a `SelectQuery`
+rooted at `Customer` with an `Order` join aliased as `o`:
+
+```rust
+use sql_orm::sqlserver::ReadOperandTypes;
+
+let mut types = ReadOperandTypes::for_entity::<Customer>();
+types.bind_join::<Order>(Some("o"));
+let compiled = types.compile_select(&query)?;
+```
+
+Use `compile_aggregate` for a grouped AST. Both compilation methods also
+have a `_first` variant that applies first-row pagination.
 
 ## Joins and Aliases
 
@@ -163,14 +222,18 @@ Raw SQL remains different: `raw<T>()` does not apply ORM runtime filters automat
 ## Navigation Boundaries
 
 Projection DTOs and navigation loading are intentionally separate. A query that
-uses `include(...)` or `include_many(...)` materializes root entities and
+uses `include(...)` materializes root entities and
 attaches `Navigation<T>` or `Collection<T>` values. It does not expose
 `select(...)`, `all_as::<T>()` or `first_as::<T>()`.
 
-Use `select(...).all_as::<T>()` for flat SQL DTOs. Use `include(...)` /
-`include_many(...)` for entity graphs. If a DTO needs data from related tables,
+Use `select(...).all_as::<T>()` for flat SQL DTOs. Use `include(...)` for entity graphs. If a DTO needs data from related tables,
 build an explicit join and projection with aliases instead of expecting
 navigation wrappers to be populated.
+
+Both include builders accept a preceding selection of exactly the mapped root
+columns. They check it when the include is added, then expand it with the
+related entity columns. A partial selection or an extra projected value
+returns an error at the include call.
 
 ## FromRow Derive Limits
 
@@ -186,11 +249,14 @@ Manual `impl FromRow` is still available for DTOs that need custom decoding logi
 
 ## Not in This Cut
 
-- High-level typed aggregation DSL.
 - Automatic table aliases.
-- Self-join support.
 - Navigation-property projection.
 - Automatic query projection generation from DTO definitions.
+- A future projected-query type could expose only DTO terminals after partial selections. Introducing it requires a migration plan for callers that currently obtain `DbSetQuery<E>` from `select`.
+- Ordering ordinary queries by arbitrary computed expressions (QRY-014).
+
+Self-joins are supported with explicit table aliases. Scalar and grouped
+aggregations are implemented in the separate [aggregation API](aggregations.md).
 
 ## Validation
 

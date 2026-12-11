@@ -1,4 +1,4 @@
-use crate::expr::{Expr, TableRef};
+use crate::expr::{BinaryOp, Expr, TableRef};
 use crate::join::Join;
 use crate::order::SortDirection;
 use crate::pagination::Pagination;
@@ -7,9 +7,15 @@ use sql_orm_core::{Entity, EntityColumn};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AggregateExpr {
+    Binary {
+        left: Box<Self>,
+        op: BinaryOp,
+        right: Box<Self>,
+    },
     GroupKey(Expr),
     CountAll,
     Count(Expr),
+    CountDistinct(Expr),
     Sum(Expr),
     Avg(Expr),
     Min(Expr),
@@ -17,6 +23,48 @@ pub enum AggregateExpr {
 }
 
 impl AggregateExpr {
+    /// Assigns the output column name used by DTO materialization.
+    pub fn alias(self, alias: &'static str) -> AggregateProjection {
+        AggregateProjection::expr_as(self, alias)
+    }
+
+    /// Names a DTO column and keeps the expression available for ordering or HAVING.
+    pub fn as_(&self, name: &'static str) -> AggregateProjection {
+        self.clone().alias(name)
+    }
+
+    pub fn asc(&self) -> AggregateOrderBy {
+        AggregateOrderBy::asc(self.clone())
+    }
+
+    pub fn desc(&self) -> AggregateOrderBy {
+        AggregateOrderBy::desc(self.clone())
+    }
+
+    pub fn eq(self, right: impl Into<AggregateOperand>) -> AggregatePredicate {
+        AggregatePredicate::eq(self, right)
+    }
+
+    pub fn ne(self, right: impl Into<AggregateOperand>) -> AggregatePredicate {
+        AggregatePredicate::ne(self, right)
+    }
+
+    pub fn gt(self, right: impl Into<AggregateOperand>) -> AggregatePredicate {
+        AggregatePredicate::gt(self, right)
+    }
+
+    pub fn gte(self, right: impl Into<AggregateOperand>) -> AggregatePredicate {
+        AggregatePredicate::gte(self, right)
+    }
+
+    pub fn lt(self, right: impl Into<AggregateOperand>) -> AggregatePredicate {
+        AggregatePredicate::lt(self, right)
+    }
+
+    pub fn lte(self, right: impl Into<AggregateOperand>) -> AggregatePredicate {
+        AggregatePredicate::lte(self, right)
+    }
+
     pub fn group_key(expr: impl Into<Expr>) -> Self {
         Self::GroupKey(expr.into())
     }
@@ -29,6 +77,16 @@ impl AggregateExpr {
         Self::Count(expr.into())
     }
 
+    pub fn count_distinct(expr: impl Into<Expr>) -> Self {
+        Self::CountDistinct(expr.into())
+    }
+
+    /// Sums a row expression. Aggregate results can be combined after aggregation.
+    ///
+    /// ```compile_fail
+    /// use sql_orm_query::AggregateExpr;
+    /// let nested = AggregateExpr::sum(AggregateExpr::count_all());
+    /// ```
     pub fn sum(expr: impl Into<Expr>) -> Self {
         Self::Sum(expr.into())
     }
@@ -43,6 +101,50 @@ impl AggregateExpr {
 
     pub fn max(expr: impl Into<Expr>) -> Self {
         Self::Max(expr.into())
+    }
+}
+
+impl std::ops::Add for AggregateExpr {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        Self::Binary {
+            left: Box::new(self),
+            op: BinaryOp::Add,
+            right: Box::new(rhs),
+        }
+    }
+}
+
+impl std::ops::Sub for AggregateExpr {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self {
+        Self::Binary {
+            left: Box::new(self),
+            op: BinaryOp::Subtract,
+            right: Box::new(rhs),
+        }
+    }
+}
+
+impl std::ops::Mul for AggregateExpr {
+    type Output = Self;
+    fn mul(self, rhs: Self) -> Self {
+        Self::Binary {
+            left: Box::new(self),
+            op: BinaryOp::Multiply,
+            right: Box::new(rhs),
+        }
+    }
+}
+
+impl std::ops::Div for AggregateExpr {
+    type Output = Self;
+    fn div(self, rhs: Self) -> Self {
+        Self::Binary {
+            left: Box::new(self),
+            op: BinaryOp::Divide,
+            right: Box::new(rhs),
+        }
     }
 }
 
@@ -76,6 +178,10 @@ impl AggregateProjection {
         Self::expr_as(AggregateExpr::CountAll, alias)
     }
 
+    pub fn count_distinct_as(expr: impl Into<Expr>, alias: &'static str) -> Self {
+        Self::expr_as(AggregateExpr::count_distinct(expr), alias)
+    }
+
     pub fn sum_as(expr: impl Into<Expr>, alias: &'static str) -> Self {
         Self::expr_as(AggregateExpr::sum(expr), alias)
     }
@@ -93,8 +199,49 @@ impl AggregateProjection {
     }
 }
 
+impl<E: Entity, T> From<sql_orm_core::Field<E, T>> for AggregateProjection {
+    fn from(field: sql_orm_core::Field<E, T>) -> Self {
+        Self::group_key_as(field, field.column().column_name())
+    }
+}
+
+impl<E: Entity> From<EntityColumn<E>> for AggregateProjection {
+    fn from(column: EntityColumn<E>) -> Self {
+        Self::group_key(column)
+    }
+}
+
+/// Right operand of a HAVING comparison.
+pub enum AggregateOperand {
+    Scalar(Expr),
+    Aggregate(AggregateExpr),
+}
+
+impl<T: Into<Expr>> From<T> for AggregateOperand {
+    fn from(value: T) -> Self {
+        Self::Scalar(value.into())
+    }
+}
+
+impl From<AggregateExpr> for AggregateOperand {
+    fn from(value: AggregateExpr) -> Self {
+        Self::Aggregate(value)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AggregateComparison {
+    Eq,
+    Ne,
+    Gt,
+    Gte,
+    Lt,
+    Lte,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum AggregatePredicate {
+    Compare(AggregateExpr, AggregateComparison, AggregateExpr),
     Eq(AggregateExpr, Expr),
     Ne(AggregateExpr, Expr),
     Gt(AggregateExpr, Expr),
@@ -107,28 +254,50 @@ pub enum AggregatePredicate {
 }
 
 impl AggregatePredicate {
-    pub fn eq(left: AggregateExpr, right: impl Into<Expr>) -> Self {
-        Self::Eq(left, right.into())
+    pub fn eq(left: AggregateExpr, right: impl Into<AggregateOperand>) -> Self {
+        match right.into() {
+            AggregateOperand::Scalar(expr) => Self::Eq(left, expr),
+            AggregateOperand::Aggregate(expr) => Self::Compare(left, AggregateComparison::Eq, expr),
+        }
     }
 
-    pub fn ne(left: AggregateExpr, right: impl Into<Expr>) -> Self {
-        Self::Ne(left, right.into())
+    pub fn ne(left: AggregateExpr, right: impl Into<AggregateOperand>) -> Self {
+        match right.into() {
+            AggregateOperand::Scalar(expr) => Self::Ne(left, expr),
+            AggregateOperand::Aggregate(expr) => Self::Compare(left, AggregateComparison::Ne, expr),
+        }
     }
 
-    pub fn gt(left: AggregateExpr, right: impl Into<Expr>) -> Self {
-        Self::Gt(left, right.into())
+    pub fn gt(left: AggregateExpr, right: impl Into<AggregateOperand>) -> Self {
+        match right.into() {
+            AggregateOperand::Scalar(expr) => Self::Gt(left, expr),
+            AggregateOperand::Aggregate(expr) => Self::Compare(left, AggregateComparison::Gt, expr),
+        }
     }
 
-    pub fn gte(left: AggregateExpr, right: impl Into<Expr>) -> Self {
-        Self::Gte(left, right.into())
+    pub fn gte(left: AggregateExpr, right: impl Into<AggregateOperand>) -> Self {
+        match right.into() {
+            AggregateOperand::Scalar(expr) => Self::Gte(left, expr),
+            AggregateOperand::Aggregate(expr) => {
+                Self::Compare(left, AggregateComparison::Gte, expr)
+            }
+        }
     }
 
-    pub fn lt(left: AggregateExpr, right: impl Into<Expr>) -> Self {
-        Self::Lt(left, right.into())
+    pub fn lt(left: AggregateExpr, right: impl Into<AggregateOperand>) -> Self {
+        match right.into() {
+            AggregateOperand::Scalar(expr) => Self::Lt(left, expr),
+            AggregateOperand::Aggregate(expr) => Self::Compare(left, AggregateComparison::Lt, expr),
+        }
     }
 
-    pub fn lte(left: AggregateExpr, right: impl Into<Expr>) -> Self {
-        Self::Lte(left, right.into())
+    pub fn lte(left: AggregateExpr, right: impl Into<AggregateOperand>) -> Self {
+        match right.into() {
+            AggregateOperand::Scalar(expr) => Self::Lte(left, expr),
+            AggregateOperand::Aggregate(expr) => {
+                Self::Compare(left, AggregateComparison::Lte, expr)
+            }
+        }
     }
 
     pub fn and(predicates: Vec<AggregatePredicate>) -> Self {

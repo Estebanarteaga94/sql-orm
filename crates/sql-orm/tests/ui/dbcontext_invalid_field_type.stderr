@@ -1,4 +1,4 @@
-error: DbContext requiere campos con tipo DbSet<Entidad>
+error: DbContext requiere campos con tipo DbSet<Entidad> o MappedDbSet<Mapa>
   --> tests/ui/dbcontext_invalid_field_type.rs:13:16
    |
 13 |     pub users: User,

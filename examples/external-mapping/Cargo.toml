@@ -1,0 +1,17 @@
+[package]
+name = "directory-storage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["domain"]
+resolver = "2"
+
+[features]
+pool-bb8 = ["sql-orm/pool-bb8"]
+
+[dependencies]
+directory-domain = { path = "domain" }
+sql-orm = { path = "../../crates/sql-orm" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

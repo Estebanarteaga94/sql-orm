@@ -1,0 +1,27 @@
+error[E0277]: the trait bound `Option<std::string::String>: sql_orm::sql_orm_core::ReferencesKey<i64>` is not satisfied
+  --> tests/ui/external_relationship_invalid.rs:23:22
+   |
+23 |         b.property::<Option<String>>(Incorrect::department_id);
+   |                      ^^^^^^^^^^^^^^ the trait `sql_orm::sql_orm_core::ReferencesKey<i64>` is not implemented for `Option<std::string::String>`
+   |
+help: the trait `ReferencesKey<i64>` is not implemented for `Option<std::string::String>`
+      but trait `ReferencesKey<std::string::String>` is implemented for it
+  --> $WORKSPACE/crates/sql-orm-core/src/configuration.rs
+   |
+   | impl<K> ReferencesKey<K> for Option<K> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `std::string::String`, found `i64`
+note: required by a bound in `_::compatible`
+  --> tests/ui/external_relationship_invalid.rs:19:1
+   |
+19 | #[entity_mapping(Incorrect)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `compatible`
+   = note: this error originates in the attribute macro `entity_mapping` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0609]: no field `employees` on type `&mut sql_orm_test_domain::scalar::Department`
+  --> tests/ui/external_relationship_invalid.rs:35:39
+   |
+35 |             .inverse_many(Department::Employees);
+   |                                       ^^^^^^^^^ unknown field
+   |
+   = note: available field is: `id`

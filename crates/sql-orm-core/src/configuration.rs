@@ -1,0 +1,397 @@
+use super::{
+    ColumnMetadata, Entity, EntityColumn, EntityMapping, EntityMetadata, Field, IdentityMetadata,
+    SqlTypeMapping, SqlValue,
+};
+use core::marker::PhantomData;
+
+/// Infrastructure's fluent configuration for a domain model.
+pub trait EntityConfiguration<Model> {
+    fn configure(builder: &mut EntityBuilder<Model>);
+}
+
+/// A mapped SQL source. During graph loading it holds the model produced by the map.
+pub struct MappingSource<M: EntityMapping>(#[doc(hidden)] pub M::Model);
+
+impl<M: EntityMapping> Clone for MappingSource<M>
+where
+    M::Model: Clone,
+{
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+/// Decodes rows for graph assignment and returns the model at a graph terminal.
+pub trait GraphEntity: QuerySource {
+    fn read_graph_row<R: super::Row>(row: &R) -> Result<Self, super::OrmError>;
+    fn into_model(self) -> QueryModel<Self>;
+}
+
+impl<E: Entity + super::FromRow> GraphEntity for E {
+    fn read_graph_row<R: super::Row>(row: &R) -> Result<Self, super::OrmError> {
+        E::from_row(row)
+    }
+    fn into_model(self) -> Self {
+        self
+    }
+}
+impl<M: EntityMapping> GraphEntity for MappingSource<M> {
+    fn read_graph_row<R: super::Row>(row: &R) -> Result<Self, super::OrmError> {
+        M::from_row(row).map(Self)
+    }
+    fn into_model(self) -> M::Model {
+        self.0
+    }
+}
+
+impl<M: EntityMapping> Entity for MappingSource<M> {
+    fn metadata() -> &'static EntityMetadata {
+        M::metadata()
+    }
+}
+
+/// Connects a query's SQL source with the mapping used by full-row terminals.
+pub trait QuerySource: Entity {
+    type Mapping: EntityMapping;
+}
+
+impl<E: Entity + super::FromRow> QuerySource for E {
+    type Mapping = super::DerivedMapping<E>;
+}
+
+impl<M: EntityMapping> QuerySource for MappingSource<M> {
+    type Mapping = M;
+}
+
+pub type QueryModel<E> = <<E as QuerySource>::Mapping as EntityMapping>::Model;
+
+pub type MappedField<M, T> = Field<MappingSource<M>, T>;
+
+impl<M: EntityMapping, T> Field<MappingSource<M>, T> {
+    /// The accessor checks the model's field type and visibility at the declaration site.
+    pub const fn mapped(
+        column: &'static EntityColumn<MappingSource<M>>,
+        _accessor: fn(&M::Model) -> &T,
+    ) -> Self {
+        Self::new(column)
+    }
+}
+
+/// Column options collected before the configuration is translated to static metadata.
+pub struct ConfiguredProperty {
+    pub column: ColumnMetadata,
+    pub default_value: Option<SqlValue>,
+}
+
+pub struct EntityBuilder<Model> {
+    table: &'static str,
+    schema: &'static str,
+    properties: Vec<ConfiguredProperty>,
+    relationships: &'static [MappedRelationship],
+    // Same metadata order as the entity derive: audit, soft delete, tenant.
+    policies: [Option<super::EntityPolicyMetadata>; 3],
+    model: PhantomData<fn() -> Model>,
+}
+
+impl<Model> EntityBuilder<Model> {
+    pub fn new(table: &'static str) -> Self {
+        Self {
+            table,
+            schema: "dbo",
+            properties: Vec::new(),
+            relationships: &[],
+            policies: [None; 3],
+            model: PhantomData,
+        }
+    }
+
+    pub fn table(&self) -> &'static str {
+        self.table
+    }
+    pub fn schema(&self) -> &'static str {
+        self.schema
+    }
+    pub fn properties(&self) -> &[ConfiguredProperty] {
+        &self.properties
+    }
+
+    pub fn relationships(&self) -> &'static [MappedRelationship] {
+        self.relationships
+    }
+
+    #[doc(hidden)]
+    pub fn set_relationships(&mut self, links: &'static [MappedRelationship]) {
+        self.relationships = links;
+    }
+
+    pub fn has_audit<P: super::EntityPolicy>(&mut self) -> &mut Self {
+        self.policies[0] = Some(P::metadata());
+        self
+    }
+
+    pub fn has_soft_delete<P: super::EntityPolicy>(&mut self) -> &mut Self {
+        self.policies[1] = Some(P::metadata());
+        self
+    }
+
+    pub fn has_tenant<P: super::EntityPolicy>(&mut self) -> &mut Self {
+        self.policies[2] = Some(P::metadata());
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn into_columns(self, defaults: &[Option<&'static str>]) -> Box<[ColumnMetadata]> {
+        assert_eq!(defaults.len(), self.properties.len());
+        let mut columns: Vec<_> = self
+            .properties
+            .into_iter()
+            .zip(defaults)
+            .map(|(property, default)| ColumnMetadata {
+                default_sql: *default,
+                ..property.column
+            })
+            .collect();
+        for policy in self.policies.into_iter().flatten() {
+            for column in policy.columns {
+                assert!(
+                    !columns
+                        .iter()
+                        .any(|c| c.column_name.eq_ignore_ascii_case(column.column_name)),
+                    "duplicate mapped policy column `{}`",
+                    column.column_name
+                );
+                columns.push(*column);
+            }
+        }
+        columns.into_boxed_slice()
+    }
+
+    pub fn to_table(&mut self, table: &'static str) -> &mut Self {
+        self.table = table;
+        self
+    }
+
+    pub fn has_schema(&mut self, schema: &'static str) -> &mut Self {
+        self.schema = schema;
+        self
+    }
+
+    pub fn property<M: EntityMapping<Model = Model>, T: SqlTypeMapping>(
+        &mut self,
+        field: MappedField<M, T>,
+    ) -> PropertyBuilder<'_, T> {
+        let symbol = field.column();
+        let index = self
+            .properties
+            .iter()
+            .position(|p| p.column.rust_field == symbol.rust_field())
+            .unwrap_or_else(|| {
+                self.properties.push(ConfiguredProperty {
+                    column: ColumnMetadata {
+                        rust_field: symbol.rust_field(),
+                        column_name: symbol.column_name(),
+                        renamed_from: None,
+                        sql_type: T::SQL_SERVER_TYPE,
+                        nullable: T::NULLABLE,
+                        primary_key: false,
+                        identity: None,
+                        default_sql: None,
+                        computed_sql: None,
+                        rowversion: false,
+                        insertable: true,
+                        updatable: true,
+                        max_length: T::DEFAULT_MAX_LENGTH,
+                        precision: T::DEFAULT_PRECISION,
+                        scale: T::DEFAULT_SCALE,
+                    },
+                    default_value: None,
+                });
+                self.properties.len() - 1
+            });
+        PropertyBuilder {
+            property: &mut self.properties[index],
+            marker: PhantomData,
+        }
+    }
+
+    pub fn has_key<M: EntityMapping<Model = Model>, T: SqlTypeMapping>(
+        &mut self,
+        field: MappedField<M, T>,
+    ) -> PropertyBuilder<'_, T> {
+        let builder = self.property(field);
+        builder.property.column.primary_key = true;
+        builder.property.column.updatable = false;
+        builder
+    }
+}
+
+pub struct PropertyBuilder<'a, T> {
+    property: &'a mut ConfiguredProperty,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<T: SqlTypeMapping> PropertyBuilder<'_, T> {
+    pub fn has_default(&mut self, value: T) -> &mut Self {
+        self.property.default_value = Some(value.to_sql_value());
+        self
+    }
+}
+
+macro_rules! length_options {
+    ($($ty:ty),+) => {$(
+        impl PropertyBuilder<'_, $ty> {
+            pub fn has_max_length(&mut self, length: u32) -> &mut Self {
+                self.property.column.max_length = Some(length);
+                self
+            }
+        }
+    )+};
+}
+
+length_options!(String, Option<String>, Vec<u8>, Option<Vec<u8>>);
+
+macro_rules! identity_options {
+    ($($ty:ty),+) => {$(
+        impl PropertyBuilder<'_, $ty> {
+            pub fn is_identity(&mut self) -> &mut Self {
+                self.property.column.identity = Some(IdentityMetadata::new(1, 1));
+                self.property.column.insertable = false;
+                self.property.column.updatable = false;
+                self
+            }
+        }
+    )+};
+}
+
+identity_options!(i32, i64);
+
+impl PropertyBuilder<'_, Vec<u8>> {
+    pub fn is_rowversion(&mut self) -> &mut Self {
+        let column = &mut self.property.column;
+        column.sql_type = super::SqlServerType::RowVersion;
+        column.rowversion = true;
+        column.insertable = false;
+        column.updatable = false;
+        column.max_length = None;
+        self
+    }
+}
+
+/// Checks SQL names declared by the mapping and its policies during macro expansion.
+#[doc(hidden)]
+pub const fn mapping_columns_are_disjoint(groups: &[&[&str]]) -> bool {
+    let mut group = 0;
+    while group < groups.len() {
+        let mut index = 0;
+        while index < groups[group].len() {
+            let mut previous = 0;
+            while previous < group {
+                if super::column_name_in_list(groups[previous], groups[group][index], true) {
+                    return false;
+                }
+                previous += 1;
+            }
+            index += 1;
+        }
+        group += 1;
+    }
+    true
+}
+
+/// Static target information allows cyclic links without recursively initializing maps.
+pub trait MappedPrimaryKey: EntityMapping {
+    const MODEL_NAME: &'static str;
+    type Key: SqlTypeMapping;
+    const SCHEMA: &'static str;
+    const TABLE: &'static str;
+    const KEY_COLUMN: &'static str;
+}
+
+/// Rust types accepted by a reference to a mapped scalar key.
+#[doc(hidden)]
+pub trait ReferencesKey<K> {}
+impl<K> ReferencesKey<K> for K {}
+impl<K> ReferencesKey<K> for Option<K> {}
+
+#[doc(hidden)]
+pub fn singular_value<T>(nav: &str, mut values: Vec<T>) -> Result<Option<T>, super::OrmError> {
+    if values.len() > 1 {
+        return Err(super::OrmError::mapping(format!(
+            "multiple rows for singular navigation `{nav}`"
+        )));
+    }
+    Ok(values.pop())
+}
+
+/// Permitted singular field shapes, including an indirection for recursive models.
+#[doc(hidden)]
+pub trait MappedSingular<T> {
+    fn take_value(&mut self) -> Option<T>;
+    fn assign(&mut self, value: Option<T>);
+}
+impl<T> MappedSingular<T> for Option<T> {
+    fn take_value(&mut self) -> Option<T> {
+        self.take()
+    }
+    fn assign(&mut self, value: Option<T>) {
+        *self = value;
+    }
+}
+impl<T> MappedSingular<T> for Option<Box<T>> {
+    fn take_value(&mut self) -> Option<T> {
+        self.take().map(|v| *v)
+    }
+    fn assign(&mut self, value: Option<T>) {
+        *self = value.map(Box::new);
+    }
+}
+
+/// Navigation endpoints are optional and belong to the same database constraint.
+#[derive(Debug, Clone, Copy)]
+pub struct MappedRelationship {
+    pub foreign_key: super::ForeignKeyMetadata,
+    pub navigation: Option<super::NavigationMetadata>,
+    pub inverse: Option<super::NavigationMetadata>,
+}
+
+impl MappedRelationship {
+    #[doc(hidden)]
+    pub const fn new(
+        fk: super::ForeignKeyMetadata,
+        source: (&'static str, &'static str, &'static str),
+        target_name: &'static str,
+        navigation: Option<&'static str>,
+        inverse: Option<(&'static str, super::NavigationKind)>,
+    ) -> Self {
+        use super::{NavigationKind, NavigationMetadata};
+        Self {
+            foreign_key: fk,
+            navigation: match navigation {
+                Some(name) => Some(NavigationMetadata::new(
+                    name,
+                    NavigationKind::BelongsTo,
+                    target_name,
+                    fk.referenced_schema,
+                    fk.referenced_table,
+                    fk.columns,
+                    fk.referenced_columns,
+                    Some(fk.name),
+                )),
+                None => None,
+            },
+            inverse: match inverse {
+                Some((name, kind)) => Some(NavigationMetadata::new(
+                    name,
+                    kind,
+                    source.0,
+                    source.1,
+                    source.2,
+                    fk.referenced_columns,
+                    fk.columns,
+                    Some(fk.name),
+                )),
+                None => None,
+            },
+        }
+    }
+}

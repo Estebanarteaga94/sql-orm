@@ -216,3 +216,187 @@ Coverage includes:
 - ignored placeholder-like text in strings, delimited identifiers, and comments;
 - explicit raw SQL execution classification for retry;
 - public real SQL Server tests behind `SQL_ORM_TEST_CONNECTION_STRING`.
+
+## Offline SELECT analysis (development)
+
+SQL-001 adds `sql_orm_sqlserver::static_sql::analyze(sql, parameter_count)`
+behind the `static-sql` Cargo feature. This is the analysis stage for the
+public `sql!` macro. The input SQL is borrowed unchanged. Successful
+analysis returns half-open UTF-8 byte ranges into that input for each
+projection, source (including its alias), and occurrence of a parameter.
+Diagnostics distinguish syntax, unsupported constructs and parameter binding.
+For column existence and projected types, use the snapshot check below. DTO row mapping remains the responsibility of the execution layer.
+
+The initial grammar accepts one SELECT with an optional trailing semicolon:
+
+- A comma-separated projection of columns, positional parameters, unsigned
+  integer literals, SQL strings (including `N'…'`), `NULL`, or `*`. Named
+  projections and table aliases use explicit `AS`.
+- An optional FROM with one- or two-part table names and `JOIN`, `INNER JOIN`,
+  `LEFT JOIN` or `LEFT OUTER JOIN`. Each join requires an `ON` comparison.
+  WHERE and ON accept binary comparisons combined with AND.
+- Ordinary identifiers and bracket-quoted names, including escaped `]]`.
+  Use brackets for keyword names. Use LF or CRLF for line comments and plain
+  block comments. CTEs, subqueries, SELECT INTO, functions, sorting, batches
+  and writes fall outside this cut.
+
+For example, the following input takes **one** bound value:
+
+```sql
+SELECT u.[name] AS [label], o.id
+FROM dbo.users AS u
+LEFT JOIN dbo.orders AS o ON o.user_id = u.id AND o.id > @P1
+WHERE u.id = @P1
+```
+
+The analyzer uses the MSSQL tokenizer from `sqlparser` 0.55 for quoting,
+comments and source locations, with a restricted grammar for accepted reads.
+The dialect parser alone accepts a broader language, including statements
+outside the read subset. The existing raw placeholder scanner alone cannot
+check SELECT or JOIN structure. Both entry points share the positive,
+continuous `@P1..@Pn` binding and argument-count checks. The public `raw()`
+and `raw_exec()` paths retain their own statement and execution contracts.
+
+Run the [dialect corpus](../crates/sql-orm-sqlserver/tests/static_select.rs)
+with `cargo test --locked -p sql-orm-sqlserver --features static-sql --test static_select`.
+
+### Checking a versioned model snapshot
+
+A consumer build script can check SQL against a specific migration's
+`model_snapshot.json`. Add `sql-orm-sqlserver` from the development checkout
+to `[build-dependencies]` with the `static-sql` feature. For example, given
+a snapshot containing `sales.customers` with an `id` column:
+
+```rust
+// build.rs
+use sql_orm_sqlserver::static_sql::Catalog;
+
+fn main() {
+    let catalog = Catalog::from_json(include_str!("schema/model_snapshot.json"))
+        .expect("invalid model snapshot");
+    let sql = "SELECT c.id FROM sales.customers AS c WHERE c.id = @P1";
+    if let Err(error) = catalog.check(sql, 1, "dbo") {
+        panic!("{} at {:?} in {sql}", error.message, error.range);
+    }
+}
+```
+
+Commit the snapshot alongside the consumer. The path in `include_str!` is
+relative to `build.rs`. Cargo tracks it as an input to the build script, so a
+snapshot-only change reruns validation. Each successful result records the
+migration-format FNV-1a fingerprint of the exact JSON bytes. The snapshot has
+no embedded release number. Its path and fingerprint identify the revision
+used for the check.
+
+- Name matching uses the snapshot's exact spelling. The last argument to
+  `check` is the schema for unqualified table names. An explicit schema
+  overrides it. Missing objects produce a catalog diagnostic, including
+  external views or tables omitted from the file.
+- A table alias becomes its name in the query. Each ON can reference sources
+  through its own join. Projections and WHERE can see every source. An
+  unqualified column must match exactly one visible source.
+- The returned columns are in projection order. A star expands the sources
+  in join order and each table's columns in snapshot order. Output aliases
+  rename columns. Repeated output labels remain separate entries.
+- Column references retain their base SQL type and declared nullability.
+  A left join makes every column on its right nullable. WHERE predicates do
+  not narrow this metadata. For literals, nullability is known; for an
+  untyped NULL the type is unresolved. A projected parameter has unknown
+  type and nullability until it is bound. Argument types, SQL Server implicit
+  conversions and DTO field compatibility are outside this check.
+
+The [offline consumer regression](../.github/scripts/test-static-catalog.sh)
+runs a valid build, edits only the snapshot and requires the next build to
+diagnose the renamed column.
+
+### Using the checked SQL macro
+
+Enable the `static-sql` feature on the development version of `sql-orm`.
+The macro is exported as `sql_orm::sql!` and in the prelude. It takes a
+context expression, a result type, a SQL string literal and the arguments
+in `@P1`, `@P2`, … order. For example, with the checked-in snapshot
+containing `sales.orders`:
+
+```rust
+use sql_orm::prelude::*;
+
+#[derive(FromRow)]
+struct OrderId { id: i64 }
+
+async fn lookup(db: &impl DbContext, customer_id: i64) -> Result<Vec<OrderId>, OrmError> {
+    sql!(db, OrderId, r#"
+        SELECT o.id FROM sales.orders AS o WHERE o.customer_id = @P1
+    "#, customer_id).all().await
+}
+```
+
+Place `model_snapshot.json` at the consumer manifest root, or set
+`SQL_ORM_SNAPSHOT` for the compiler. A query can override either setting with
+`snapshot = "schema/model_snapshot.json",` immediately before the SQL literal.
+Relative paths use the consumer's `CARGO_MANIFEST_DIR`. Unqualified tables
+use `dbo`. Cargo tracks the selected file on a successful expansion.
+
+At compile time, the macro checks the SQL subset, catalog names and the number
+of arguments. A repeated placeholder reuses its bound value. Stable Rust
+highlights the literal and the diagnostic prints the SQL line, character
+column and an indicator within the decoded text. Rust escapes such as
+`\n` count as their SQL characters. Raw Rust literals preserve their text.
+
+The expression produces a deferred `RawQuery<OrderId>`. Each argument is
+evaluated once and converted through `RawParam`. Calling `.first().await`
+or `.all().await` executes it. `FromRow` maps returned column names and types
+at execution time. The macro does not check DTO field compatibility or
+server-side implicit type conversions. As with `raw()`, write tenant and
+soft-delete predicates explicitly. Retry behavior follows the raw query default.
+
+### Highlight SQL errors in the editor
+
+To underline the offending SQL token on save, configure rust-analyzer to run
+the repository's Python 3 adapter. For example, in VS Code workspace settings,
+replace the script path with its absolute path on your machine.
+
+```json
+{
+  "rust-analyzer.check.overrideCommand": [
+    "python3", "/absolute/path/to/tools/sql-orm-editor-check.py",
+    "--workspace", "--all-targets"
+  ]
+}
+```
+
+The adapter runs `cargo check` from the workspace root. Append any Cargo flags
+your project uses for checking, including required features. The adapter
+translates the macro's decoded SQL byte offsets back to Rust source positions,
+including raw literals, escaped characters and line continuations. For example,
+a diagnostic for SQL column `bad` in a cooked literal spelled `b\u{61}d`
+underlines that entire spelling. Other compiler messages pass through. If a
+source excerpt has changed since compilation, the adapter preserves the
+original diagnostic. Correct the query and save to refresh the result.
+
+### External view and table catalogs
+
+The optional CLI commands read the declared result columns of named SQL Server
+objects. Set `DATABASE_URL` in the command environment. Supply every view or
+table referenced by queries that will use this catalog, including ordinary
+tables joined to a view.
+
+```bash
+sql-orm-cli catalog describe reporting.open_orders sales.customers > external_catalog.new.json &&
+    mv external_catalog.new.json external_catalog.json
+sql-orm-cli catalog check external_catalog.json
+```
+
+Commit the generated file with the consumer. Select it in the macro with
+`snapshot = "external_catalog.json",` before the SQL literal. Compilation reads
+the saved file offline. Keep this read catalog separate from migration
+snapshots, since the migration planner treats table entries as managed objects.
+
+`catalog check` returns a nonzero exit status on drift. Refresh by running
+`describe` again and reviewing the JSON diff. Schema and object order are
+deterministic. Column order, names, mapped SQL types, nullability, length,
+precision and scale participate in comparison. Supply two-part names with a
+literal dot between schema and object. The command describes a parameterized,
+identifier-quoted SELECT using SQL Server result metadata and retrieves no
+application rows. Unavailable objects, insufficient description permissions and
+unsupported result types fail the command. Diagnostics omit connection strings,
+statement text and server error details.

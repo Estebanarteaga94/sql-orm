@@ -1,0 +1,24 @@
+error[E0277]: the trait bound `ParentRow: InsertInput<Child>` is not satisfied
+  --> tests/ui/insertable_relation_invalid.rs:29:5
+   |
+29 |     children: Vec<ParentRow>,
+   |     ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `Insertable<Child>` is not implemented for `ParentRow`
+      but trait `Insertable<Parent>` is implemented for it
+  --> tests/ui/insertable_relation_invalid.rs:19:10
+   |
+19 | #[derive(Insertable)]
+   |          ^^^^^^^^^^
+   = help: for that trait implementation, expected `Parent`, found `Child`
+   = note: required for `ParentRow` to implement `InsertInput<Child>`
+note: required by a bound in `sql_orm::InsertPlan::<E>::collection`
+  --> src/insert_graph.rs
+   |
+   | impl<E: Entity> InsertPlan<E> {
+...
+   |     pub fn collection<C, I>(&mut self, relation: Relation<E, C, ToMany>, inputs: Vec<I>)
+...
+   |         I: InsertInput<C>,
+   |            ^^^^^^^^^^^^^^ required by this bound in `InsertPlan::<E>::collection`
+   = note: this error originates in the derive macro `Insertable` (in Nightly builds, run with -Z macro-backtrace for more info)

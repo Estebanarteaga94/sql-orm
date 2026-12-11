@@ -1,0 +1,25 @@
+error: belongs_to requiere un campo Option<Entidad>, Navigation<Entidad> o LazyNavigation<Entidad>
+  --> tests/ui/entity_native_navigation_invalid.rs:23:13
+   |
+23 |     owners: Vec<Customer>,
+   |             ^^^^^^^^^^^^^
+
+error[E0080]: evaluation panicked: navigation foreign key and referenced column have incompatible SQL types
+  --> tests/ui/entity_native_navigation_invalid.rs:13:36
+   |
+13 |     #[orm(belongs_to(foreign_key = owner_id))]
+   |                                    ^^^^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `sql_orm::sql_orm_core::validate_navigation_key`
+  --> $RUST/core/src/panic.rs
+   |
+   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: $WORKSPACE/crates/sql-orm-core/src/lib.rs
+   |
+   | /     assert!(
+   | |         compatible,
+   | |         "navigation foreign key and referenced column have incompatible SQL types"
+   | |     );
+   | |_____- in this macro invocation

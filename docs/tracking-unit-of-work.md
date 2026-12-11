@@ -8,6 +8,10 @@ The current implementation now keeps pending `Added`, `Modified` and `Deleted`
 work in registry-owned snapshots after wrapper drop or consume. This document
 does not claim that the runtime has already been stabilized.
 
+## Editing included entities
+
+Use `query().include(...).first_tracked().await?` to register a root with the navigation paths actually read. The original values of the loaded rows are the baseline for `save_changes()`. A filtered collection can be edited or extended without loading its remaining rows. Reordering it produces zero writes. To delete a row, mark its tracked entry for deletion. A confirmed rollback restores pending edits for retry. [Usage and SQL Server coverage](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
 ## Implementation Status
 
 As of 2026-05-17, the first registry-backed unit-of-work slice is implemented:
@@ -40,10 +44,7 @@ As of 2026-05-17, the first registry-backed unit-of-work slice is implemented:
   focused coverage proving they continue through the existing insert, update
   and delete pipelines for tenant predicates, rowversion predicates, audit
   provider/request values and soft-delete provider/request values,
-- composite primary keys are an explicit first-stable-cut limit for tracking:
-  `find_tracked(...)` and pending `save_changes()` routes return
-  `OrmError` before SQL execution when the entity primary key is not a single
-  column,
+- named composite identities support tracked inserts, updates and deletes through `find_tracked_by_key`, `add_tracked` and `save_changes`,
 - no-op phase helpers short-circuit before SQL and before unsupported-primary-key
   validation: `save_tracked_added()` returns `0` when there are no `Added`
   entries, `save_tracked_modified()` returns `0` when there are no `Modified`
@@ -115,7 +116,7 @@ As of 2026-05-17, the first registry-backed unit-of-work slice is implemented:
   that are already tracked and attaches their registry-owned current snapshots
   to the navigation collection, without registering newly materialized related
   rows automatically.
-- `include(...)`, `include_many(...)` and ordinary `load_collection(...)` now
+- `include(...)` and ordinary `load_collection(...)` now
   use the same registry lookup for related entities that are already tracked in
   the context, without turning navigation materialization into implicit graph
   tracking.
@@ -280,10 +281,9 @@ graphs in the first stable cut.
 
 Current rules:
 
-- `include(...)` and `include_many(...)` materialize ordinary entity values;
+- `include(...).first()` and `include(...).all()` materialize ordinary entity values;
   they do not automatically register roots or related rows in the tracker.
-- already tracked related rows materialized by `include(...)` and
-  `include_many(...)` are replaced with registry-owned current snapshots when
+- already tracked related rows materialized by `include(...)` are replaced with registry-owned current snapshots when
   the target has a simple primary key present in the registry.
 - `load_collection_tracked(...)` attaches a collection to an already tracked
   root without changing the root state to `Modified`; already tracked related
@@ -303,7 +303,7 @@ Current rules:
 The current identity-map slice is context-owned for tracked entries and shared
 with navigation materialization only as related-entity snapshot replacement.
 Registry-owned pending snapshots remove the immediate wrapper-lifetime blocker,
-and `include(...)`, `include_many(...)`, ordinary `load_collection(...)` and
+and `include(...)`, ordinary `load_collection(...)` and
 `load_collection_tracked(...)` now reuse already tracked related snapshots.
 Root materialization and untracked related rows remain ordinary values.
 
@@ -698,29 +698,14 @@ struct TrackedIdentity {
 }
 
 enum PrimaryKeyIdentity {
-    Simple(SqlValue),
-}
-```
-
-The first stable cut keeps composite primary keys out of scope. Entities with a
-composite primary key fail with a stable error when loaded through
-`find_tracked(...)` or when pending `Added`, `Modified` or `Deleted` entries
-are persisted through `save_changes()`. `add_tracked(...)` can still create a
-temporary in-memory entry because it is infallible and does not need the
-database key yet; that entry fails before SQL execution if `save_changes()` is
-called. `remove_tracked(...)` remains an infallible state transition and the
-same `save_changes()` guard applies when a composite-key entry is pending
-delete.
-
-For `Added` entities without a database-generated key yet, the registry uses a
-temporary local identity:
-
-```rust
-enum PrimaryKeyIdentity {
-    Simple(SqlValue),
+    Persisted(PersistedKey),
     Temporary(u64),
 }
 ```
+
+For a composite key, the persisted identity stores each column name and SQL
+value in metadata order. A new entry receives a temporary local identity.
+Tracked relationship commands still require simple primary and foreign keys.
 
 After insert, the entry identity is replaced with the materialized persisted
 primary key returned by SQL Server.
@@ -739,7 +724,7 @@ Rules:
 - `find_tracked(id)` returns an error if another live wrapper is still attached
   to the same persisted identity; callers must detach or drop that wrapper
   before loading the same identity again.
-- navigation materialization through `include(...)`, `include_many(...)`,
+- navigation materialization through `include(...)`,
   `load_collection(...)` and `load_collection_tracked(...)` may clone a
   registry-owned current snapshot for related rows that are already tracked,
   but it does not create a second live tracked handle.
@@ -871,10 +856,9 @@ closure.
 
 ## Composite Primary Key Design
 
-Composite primary keys are not implemented in the current tracking runtime, but
-the future implementation must use the following contract. This section is the
-source of truth for replacing the current single-column guard without changing
-crate boundaries.
+PK-001 and PK-002 implement named composite identities in DbSet CRUD,
+Active Record and tracking. The design below records the contract and the
+implementation sequence. [Usage and limits](api.md#composite-keys-in-dbset-crud)
 
 ### Identity Model
 
@@ -1071,5 +1055,4 @@ This design deliberately excludes:
 - SQL generation inside tracking,
 - and Tiberius-specific state in the registry.
 
-Composite primary-key persistence is not part of the current runtime slice, but
-its future implementation contract is defined above.
+Composite-key persistence is available through DbSet, Active Record and tracked entries. [DbSet CRUD](api.md#composite-keys-in-dbset-crud)

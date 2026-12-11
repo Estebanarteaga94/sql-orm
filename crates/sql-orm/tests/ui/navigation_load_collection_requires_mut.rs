@@ -32,6 +32,6 @@ fn main() {
             posts: Collection::empty(),
         };
 
-        let _future = db.users.load_collection::<Post>(&user, "posts");
+        let _future = db.users.load_collection(&user, User::fields().posts);
     };
 }

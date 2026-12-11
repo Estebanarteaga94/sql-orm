@@ -99,8 +99,7 @@ fn main() {
         let _single_include = db
             .posts
             .query()
-            .include_as::<User>("user", "user")
-            .unwrap()
+            .include(Post::User.joined())
             .filter(User::id.aliased("user").gt(0_i64))
             .order_by(User::id.aliased("user").asc())
             .take(10);
@@ -108,25 +107,22 @@ fn main() {
         let _has_one_include = db
             .users
             .query()
-            .include::<Profile>("profile")
-            .unwrap()
+            .include(User::Profile)
             .first();
 
         let _collection_include = db
             .users
             .query()
-            .include_many_as::<Post>("posts", "posts")
-            .unwrap()
-            .max_joined_rows(500)
+            .include(User::fields().posts.joined().max_joined_rows(500))
             .filter(Post::id.aliased("posts").gt(0_i64))
             .all();
 
         let _navigation_join = db
             .users
             .query()
-            .try_left_join_navigation_as::<UserRole>("user_roles", "user_roles")
+            .try_left_join_navigation(User::UserRoles.aliased("user_roles"))
             .unwrap()
-            .try_inner_join_navigation_as::<Post>("posts", "posts")
+            .try_inner_join_navigation(User::fields().posts.aliased("posts"))
             .unwrap()
             .filter(Post::id.aliased("posts").gt(0_i64));
 
@@ -137,7 +133,7 @@ fn main() {
             posts: Collection::empty(),
             user_roles: LazyCollection::unloaded(),
         };
-        let _explicit_load = db.users.load_collection::<Post>(&mut user, "posts");
+        let _explicit_load = db.users.load_collection(&mut user, User::fields().posts);
 
         let mut tracked = Tracked::from_loaded(User {
             id: 2,
@@ -148,15 +144,14 @@ fn main() {
         });
         let _tracked_explicit_load = db
             .users
-            .load_collection_tracked::<Post>(&mut tracked, "posts");
+            .load_collection_tracked(&mut tracked, User::fields().posts);
 
         let _many_to_many_through_join_entity = db
             .user_roles
             .query()
-            .try_left_join_navigation_as::<Role>("role", "role")
+            .try_left_join_navigation(UserRole::fields().role.aliased("role"))
             .unwrap()
-            .include::<User>("user")
-            .unwrap()
+            .include(UserRole::fields().user.joined())
             .filter(Role::id.aliased("role").gt(0_i64));
     };
 }

@@ -52,7 +52,17 @@ cargo clippy --workspace --all-targets --all-features
 
 For targeted changes, run focused tests first. For public API, macros, migrations, or query compilation, prefer adding or updating focused unit tests, snapshot tests, and `trybuild` fixtures.
 
-Real SQL Server tests require `SQL_ORM_TEST_CONNECTION_STRING`.
+The SQL Server integration job creates a disposable SQL Server 2022 Developer
+database. Configure the repository Actions variable `MSSQL_ACCEPT_EULA=Y`
+once the license has been accepted. Each run generates its own password and
+records each passing fixture in the job summary.
+
+To reproduce the integration job locally, set `SQL_ORM_TEST_CONNECTION_STRING`
+to a disposable test database and run `bash .github/scripts/test-sqlserver.sh`.
+These fixtures create and drop tables. The script checks each exact test name
+and enables `pool-bb8` for the pooled transaction case. It also exercises nullable
+comparisons, tenant visibility on aliased roots, paged relationship loading and
+ungrouped and grouped reports against the server.
 
 ## Documentation
 
