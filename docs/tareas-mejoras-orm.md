@@ -343,6 +343,8 @@ Implementada con `#[entity_mapping(Model, writable)]`. La integración contrasta
 - Exponer los metadatos al snapshot y al exportador que consume la CLI. Asociar los tipos reutilizables de tenant, auditoría y borrado lógico a cada mapa y obtener sus valores del contexto.
 - Criterio de aceptación. Comparar snapshot y diff de ambos modos para el mismo esquema. Un contexto mixto exporta ambas tablas. En SQL Server comprobar aislamiento de tenants, visibilidad y auditoría también al escribir con MAP-005.
 
+Implementada. La CLI genera la migración de un contexto mixto y la comparación con el esquema derivado no produce operaciones. En SQL Server se verificaron lecturas, inserciones, actualizaciones y borrados lógicos con dos tenants, incluidos los valores persistidos de auditoría. [Configuración y verificación](mapeo-externo-de-entidades.md#migraciones-y-políticas-de-mapas-externos)
+
 ### MAP-007
 
 **P2 · Integrar relaciones externas y seguimiento de cambios.**

@@ -40,7 +40,7 @@ pub struct Item {
     pub label: Option<String>,
 }
 RUST
-cp "$root/crates/sql-orm/tests/ui/support/employee_config.rs" models/src/employee_config.rs
+cp "$root/crates/sql-orm/tests/ui/support/employee_policy_map.rs" models/src/employee_config.rs
 echo 'pub mod employee_config;' >> models/src/lib.rs
 cat > src/lib.rs <<'RUST'
 extern crate storage as sql_orm;
@@ -94,3 +94,18 @@ pub fn items(set: &storage::DbSet<models::Item>, id: i64) -> storage::DbSetQuery
 }
 RUST
 cargo check --offline
+
+mkdir -p src/bin
+cat > src/bin/model_snapshot.rs <<'RUST'
+fn main() {
+    print!("{}", storage::model_snapshot_json_from_source::<query_consumer::MixedDb>().unwrap());
+}
+RUST
+cargo run --offline --locked --manifest-path "$root/Cargo.toml" -p sql-orm-cli -- \
+    migration add MixedPolicies --snapshot-bin model_snapshot --manifest-path "$consumer/Cargo.toml"
+up_sql=(migrations/*/up.sql)
+grep -Fq 'CREATE TABLE [dbo].[sql_orm_map006_employees]' "${up_sql[@]}"
+grep -Fq 'CREATE TABLE [dbo].[items]' "${up_sql[@]}"
+for column in tenant_id created_by updated_by deleted_by; do
+    grep -Fq "[$column]" "${up_sql[@]}"
+done

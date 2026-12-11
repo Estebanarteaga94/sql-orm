@@ -93,10 +93,22 @@ impl<M: WritableMapping> MappedDbSet<M> {
         model: &M::Model,
         include: impl Fn(&ColumnMetadata) -> bool,
     ) -> Result<Vec<ColumnValue>, OrmError> {
+        let policies = [
+            M::tenant_policy(),
+            M::audit_policy(),
+            M::soft_delete_policy(),
+        ];
         M::metadata()
             .columns
             .iter()
-            .filter(|c| include(c))
+            .filter(|c| {
+                include(c)
+                    && !policies.iter().flatten().any(|p| {
+                        p.columns
+                            .iter()
+                            .any(|owned| owned.column_name == c.column_name)
+                    })
+            })
             .map(|c| {
                 Ok(ColumnValue::new(
                     c.column_name,

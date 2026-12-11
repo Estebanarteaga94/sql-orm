@@ -250,6 +250,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         map_name.strip_suffix("Map").unwrap_or(&map_name)
     );
     let mut fields = Vec::new();
+    let mut policies = std::collections::BTreeMap::new();
     let mut names = HashSet::new();
     let mut columns = HashSet::new();
     for stmt in &mut config.block.stmts {
@@ -261,20 +262,43 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         };
         let chain = calls(expr, builder)?;
         let first = chain[0];
-        if first.method == "to_table" || first.method == "has_schema" {
+        if first.method != "property" && first.method != "has_key" {
             for call in chain {
-                if call.method != "to_table" && call.method != "has_schema" {
-                    return Err(Error::new_spanned(&call.method, "unsupported table option"));
+                match call.method.to_string().as_str() {
+                    "to_table" | "has_schema" => {
+                        string(call)?;
+                    }
+                    "has_audit" | "has_soft_delete" | "has_tenant" => {
+                        let policy = call
+                            .turbofish
+                            .as_ref()
+                            .and_then(|args| match args.args.first() {
+                                Some(GenericArgument::Type(ty))
+                                    if args.args.len() == 1 && call.args.is_empty() =>
+                                {
+                                    Some(ty.clone())
+                                }
+                                _ => None,
+                            })
+                            .ok_or_else(|| {
+                                Error::new_spanned(
+                                    call,
+                                    "expected a single policy type and no arguments",
+                                )
+                            })?;
+                        if policies.insert(call.method.to_string(), policy).is_some() {
+                            return Err(Error::new_spanned(call, "duplicate mapping policy"));
+                        }
+                    }
+                    _ => {
+                        return Err(Error::new_spanned(
+                            &call.method,
+                            "unsupported external mapping option",
+                        ));
+                    }
                 }
-                string(call)?;
             }
             continue;
-        }
-        if first.method != "property" && first.method != "has_key" {
-            return Err(Error::new_spanned(
-                &first.method,
-                "expected property or has_key",
-            ));
         }
         let mut field = property(first, model_name)?;
         let name = &field.name;
@@ -304,6 +328,31 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
             "only one rowversion is supported per table",
         ));
     }
+    let policy_hook = |option: &str, hook: &str| {
+        policies.get(option).map(|ty| {
+            let hook = format_ident!("{hook}");
+            quote!(fn #hook() -> Option<::sql_orm::core::EntityPolicyMetadata> {
+                Some(<#ty as ::sql_orm::core::EntityPolicy>::metadata())
+            })
+        })
+    };
+    let audit = policy_hook("has_audit", "audit_policy");
+    let tenant = policy_hook("has_tenant", "tenant_policy");
+    let soft_delete = policy_hook("has_soft_delete", "soft_delete_policy");
+    let tenant_bound = policies.get("has_tenant").map(|ty| {
+        quote!(
+            const _: &'static str = <#ty as ::sql_orm::TenantContext>::COLUMN_NAME;
+        )
+    });
+    let policy_checks = (!policies.is_empty()).then(|| {
+        let types = policies.values();
+        let columns = fields.iter().map(|f| &f.column);
+        quote! {
+            const _: () = assert!(::sql_orm::core::mapping_columns_are_disjoint(&[
+                &[#(#columns),*], #(<#types as ::sql_orm::core::EntityPolicy>::COLUMN_NAMES),*
+            ]), "policy column collides with a mapped field or another policy");
+        }
+    });
     let write_impl = args.writable.then(|| {
         let values = fields.iter().map(|f| {
             let (name, ty, col) = (&f.name, &f.ty, &f.column);
@@ -315,6 +364,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         });
         quote! {
             impl ::sql_orm::WritableMapping for #map {
+                #audit
                 fn column_value(record: &Self::Model, column: &'static str) -> ::core::result::Result<::sql_orm::core::SqlValue, ::sql_orm::core::OrmError> {
                     match column {
                         #(#values,)*
@@ -340,7 +390,6 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         Some(s) => quote!(Some(#s)),
         None => quote!(None),
     });
-    let n = fields.len();
     let reads = fields.iter().map(|f| {
         let (ty, col) = (&f.ty, &f.column);
         quote!(::sql_orm::core::Row::get_mapped::<#ty>(row, #col)?)
@@ -354,23 +403,25 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
     Ok(quote! {
         #item
         #write_impl
+        #policy_checks
+        #tenant_bound
         #[allow(non_upper_case_globals)]
         pub trait #fields_trait { #(#symbols)* }
         impl #fields_trait for #model {}
-        impl ::sql_orm::MappingReadPolicies for #map {}
+        impl ::sql_orm::MappingReadPolicies for #map { #soft_delete #tenant }
         impl ::sql_orm::EntityMapping for #map {
             type Model = #model;
             fn metadata() -> &'static ::sql_orm::EntityMetadata {
                 static META: ::std::sync::OnceLock<::sql_orm::EntityMetadata> = ::std::sync::OnceLock::new();
                 META.get_or_init(|| {
-                    static COLUMNS: ::std::sync::OnceLock<[::sql_orm::core::ColumnMetadata; #n]> = ::std::sync::OnceLock::new();
+                    static COLUMNS: ::std::sync::OnceLock<::std::boxed::Box<[::sql_orm::core::ColumnMetadata]>> = ::std::sync::OnceLock::new();
                     let mut config = ::sql_orm::EntityBuilder::new(stringify!(#model_name));
                     <Self as ::sql_orm::EntityConfiguration<#model>>::configure(&mut config);
                     let defaults = [#(#defaults),*];
-                    let columns = COLUMNS.get_or_init(|| ::std::array::from_fn(|i| {
-                        ::sql_orm::core::ColumnMetadata { default_sql: defaults[i], ..config.properties()[i].column }
-                    }));
-                    ::sql_orm::EntityMetadata { rust_name: stringify!(#model_name), table: config.table(), schema: config.schema(),
+                    let schema = config.schema();
+                    let table = config.table();
+                    let columns = COLUMNS.get_or_init(|| config.into_columns(&defaults));
+                    ::sql_orm::EntityMetadata { rust_name: stringify!(#model_name), table, schema,
                         renamed_from: None, columns, primary_key: ::sql_orm::core::PrimaryKeyMetadata::new(None, &[#(#keys),*]),
                         indexes: &[], foreign_keys: &[], navigations: &[] }
                 })

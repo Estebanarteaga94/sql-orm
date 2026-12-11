@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-005 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+**MAP-001 a MAP-006 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 ## Mapeo manual disponible
 
@@ -133,6 +133,20 @@ if let Some(actualizada) = db.badges.update(&badge).await? {
 - `delete(clave)` devuelve si afectó a una fila. Esta operación usa la clave simple y prescinde de la comprobación de versión.
 - Si la fábrica rechaza la fila devuelta por un insert o un update, el ORM revierte esa escritura. Dentro de `db.transaction(...)` utiliza un punto de guardado. Un rollback del contexto revierte todas las escrituras del bloque, incluidas las que ya devolvieron un modelo. [Prueba de integración](../crates/sql-orm/tests/external_crud.rs)
 
+## Migraciones y políticas de mapas externos
+
+El mapa puede reutilizar los mismos tipos `TenantContext`, `AuditFields` y `SoftDeleteFields` que una entidad con derive. En el bloque de configuración, registra las políticas de la tabla:
+
+```rust,ignore
+b.has_tenant::<Tenant>()
+    .has_audit::<Audit>()
+    .has_soft_delete::<SoftDelete>();
+```
+
+Las columnas de política pertenecen a infraestructura. Por ejemplo, el modelo de dominio puede contener solo `id`, `name` y `active`. El mapa aporta las columnas de negocio y el contexto suministra el tenant y los valores de auditoría o borrado. El acceso a una tabla con tenant requiere un tenant activo. Las consultas ordinarias ocultan las filas borradas. `with_deleted()` y `only_deleted()` conservan el filtro de tenant. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_policy_map.rs)
+
+Para migrar un contexto mixto, el binario exportador imprime `model_snapshot_json_from_source::<AppDb>()?`. Tanto la tabla mapeada como la declarada con derive aparecen en el JSON. La CLI utiliza ese snapshot mediante `migration add Nombre --snapshot-bin model_snapshot`. En dos representaciones equivalentes de una tabla, incluidas sus políticas, cambiar la estrategia de mapeo produce un diff vacío. [Prueba de equivalencia y escrituras](../crates/sql-orm/tests/external_policies.rs) · [Consumidor probado con la CLI](../.github/scripts/test-query-consumer.sh)
+
 ## Relaciones con navegaciones opcionales
 
 En el mapeo externo propuesto, la clave foránea (FK) define el vínculo en la base de datos. Cada campo de navegación declara dónde puede materializar `include` una entidad o una colección. El dominio elige los recorridos que necesita.
@@ -205,7 +219,7 @@ La nulabilidad de la FK depende de `department_id`: `i64` hace obligatoria la re
 
 ### Políticas y auditoría en ambos extremos
 
-Cada mapa configura las políticas de su tabla. En la sintaxis propuesta, `builder.has_tenant::<Tenant>()`, `builder.has_soft_delete::<SoftDelete>()` y `builder.has_audit::<Audit>()` reutilizan tipos de infraestructura. El contexto suministra los valores de ejecución mediante operaciones como `with_tenant` y `with_audit_provider`. Al guardar un empleado con `department_id`, la auditoría corresponde a la escritura del empleado. Consultar su departamento con `where_has` también debe respetar las políticas configuradas en el mapa de destino. Con un include singular, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
+Cada mapa ya puede configurar las políticas de su propia tabla. Para las relaciones previstas en MAP-009 a MAP-011, el contrato de lectura debe aplicar las políticas en cada extremo. Consultar su departamento con `where_has` también debe respetar las políticas configuradas en el mapa de destino. Con un include singular, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
 
 [Declaración del vínculo, consultas y materialización por dirección](tareas-mejoras-orm.md#map-009)
 
@@ -217,4 +231,4 @@ Cada mapa configura las políticas de su tabla. En la sintaxis propuesta, `build
 - **Compatibilidad.** El derive actual conserva sus firmas y símbolos. Los dos modos comparten AST, parametrización, validación de tipos SQL, políticas, migraciones y ejecución. Una futura fuente de metadatos basada en reflexión podría satisfacer el mismo contrato. La primera entrega tampoco necesita una macro adicional de predicados al estilo LINQ.
 - **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. Los selectores de navegación materializable permiten usar `include` y `then` en las direcciones declaradas. La carga establece relaciones mediante los mecanismos declarados por el modelo. Para `Option`, `Vec` y escritura de grafos se reutilizan las capacidades REL conforme estén disponibles. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
 
-El primer recorrido de lectura está validado con crates de aplicación separados. El dominio compila de forma independiente, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las fases siguientes añaden persistencia, migraciones, políticas, relaciones y seguimiento. [Fichas de implementación](tareas-mejoras-orm.md#map-001)
+El primer recorrido de lectura está validado con crates de aplicación separados. El dominio compila de forma independiente, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las escrituras escalares, las políticas y la exportación del snapshot también están verificadas. Las fases siguientes cubren relaciones y seguimiento. [Fichas de implementación](tareas-mejoras-orm.md#map-001)

@@ -281,9 +281,13 @@ pub trait EntityPolicy: Sized + Send + Sync + 'static {
 }
 
 pub const fn column_name_exists(columns: &[&'static str], column_name: &'static str) -> bool {
+    column_name_in_list(columns, column_name, false)
+}
+
+const fn column_name_in_list(columns: &[&str], column_name: &str, ignore_case: bool) -> bool {
     let mut index = 0;
     while index < columns.len() {
-        if column_name_eq(columns[index], column_name) {
+        if column_name_matches(columns[index], column_name, ignore_case) {
             return true;
         }
         index += 1;
@@ -292,6 +296,10 @@ pub const fn column_name_exists(columns: &[&'static str], column_name: &'static 
 }
 
 const fn column_name_eq(left: &str, right: &str) -> bool {
+    column_name_matches(left, right, false)
+}
+
+const fn column_name_matches(left: &str, right: &str, ignore_case: bool) -> bool {
     let left = left.as_bytes();
     let right = right.as_bytes();
     if left.len() != right.len() {
@@ -300,7 +308,9 @@ const fn column_name_eq(left: &str, right: &str) -> bool {
 
     let mut index = 0;
     while index < left.len() {
-        if left[index] != right[index] {
+        if left[index] != right[index]
+            && !(ignore_case && left[index].eq_ignore_ascii_case(&right[index]))
+        {
             return false;
         }
         index += 1;

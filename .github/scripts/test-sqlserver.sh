@@ -57,4 +57,5 @@ run_case sql-orm stage21_graph_runtime public_save_changes_rejects_required_rela
 run_case sql-orm stage21_graph_runtime public_save_changes_rejects_conflicting_relationship_assignments_before_sql
 run_case sql-orm external_configuration map004_mapped_and_derived_queries_return_the_same_rows
 run_case sql-orm external_crud map005_crud_returns_generated_values_and_rolls_back
+run_case sql-orm external_policies map006_scopes_mapped_writes_and_exports_policy_columns
 cargo run --locked -p sql-orm --example order_graph

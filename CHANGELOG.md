@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- External entity configurations support `has_tenant`, `has_audit` and `has_soft_delete`. Snapshot exports include the policy columns, and mapped CRUD uses context values for them. [Configuration and migrations](docs/mapeo-externo-de-entidades.md#migraciones-y-políticas-de-mapas-externos)
+
 - External mappings can opt into `MappedDbSet::insert`, `update` and `delete` with `writable`. SQL Server returns generated keys and rowversions, and a rejected materialization rolls back the write. [Mapped writes](docs/mapeo-externo-de-entidades.md#escritura-de-modelos-externos)
 
 - A derived context can combine `MappedDbSet<M>` and `DbSet<E>`. Mapped queries return the domain model from `first()` and `all()`. [Mapped reads](docs/mapeo-externo-de-entidades.md#consultas-desde-dbcontext)

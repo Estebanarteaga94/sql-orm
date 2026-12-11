@@ -55,6 +55,8 @@ pub struct EntityBuilder<Model> {
     table: &'static str,
     schema: &'static str,
     properties: Vec<ConfiguredProperty>,
+    // Same metadata order as the entity derive: audit, soft delete, tenant.
+    policies: [Option<super::EntityPolicyMetadata>; 3],
     model: PhantomData<fn() -> Model>,
 }
 
@@ -64,6 +66,7 @@ impl<Model> EntityBuilder<Model> {
             table,
             schema: "dbo",
             properties: Vec::new(),
+            policies: [None; 3],
             model: PhantomData,
         }
     }
@@ -76,6 +79,48 @@ impl<Model> EntityBuilder<Model> {
     }
     pub fn properties(&self) -> &[ConfiguredProperty] {
         &self.properties
+    }
+
+    pub fn has_audit<P: super::EntityPolicy>(&mut self) -> &mut Self {
+        self.policies[0] = Some(P::metadata());
+        self
+    }
+
+    pub fn has_soft_delete<P: super::EntityPolicy>(&mut self) -> &mut Self {
+        self.policies[1] = Some(P::metadata());
+        self
+    }
+
+    pub fn has_tenant<P: super::EntityPolicy>(&mut self) -> &mut Self {
+        self.policies[2] = Some(P::metadata());
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn into_columns(self, defaults: &[Option<&'static str>]) -> Box<[ColumnMetadata]> {
+        assert_eq!(defaults.len(), self.properties.len());
+        let mut columns: Vec<_> = self
+            .properties
+            .into_iter()
+            .zip(defaults)
+            .map(|(property, default)| ColumnMetadata {
+                default_sql: *default,
+                ..property.column
+            })
+            .collect();
+        for policy in self.policies.into_iter().flatten() {
+            for column in policy.columns {
+                assert!(
+                    !columns
+                        .iter()
+                        .any(|c| c.column_name.eq_ignore_ascii_case(column.column_name)),
+                    "duplicate mapped policy column `{}`",
+                    column.column_name
+                );
+                columns.push(*column);
+            }
+        }
+        columns.into_boxed_slice()
     }
 
     pub fn to_table(&mut self, table: &'static str) -> &mut Self {
@@ -187,4 +232,25 @@ impl PropertyBuilder<'_, Vec<u8>> {
         column.max_length = None;
         self
     }
+}
+
+/// Checks SQL names declared by the mapping and its policies during macro expansion.
+#[doc(hidden)]
+pub const fn mapping_columns_are_disjoint(groups: &[&[&str]]) -> bool {
+    let mut group = 0;
+    while group < groups.len() {
+        let mut index = 0;
+        while index < groups[group].len() {
+            let mut previous = 0;
+            while previous < group {
+                if super::column_name_in_list(groups[previous], groups[group][index], true) {
+                    return false;
+                }
+                previous += 1;
+            }
+            index += 1;
+        }
+        group += 1;
+    }
+    true
 }
