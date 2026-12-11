@@ -41,7 +41,9 @@ pub use sql_orm_sqlserver as sqlserver;
 pub use sql_orm_tiberius as tiberius;
 pub use tokio;
 
-pub use active_record::{ActiveRecord, EntityPersist, EntityPersistMode, EntityPrimaryKey};
+pub use active_record::{
+    ActiveRecord, EntityPersist, EntityPersistMode, EntityPrimaryKey, PersistedKey,
+};
 pub use audit_runtime::{
     AuditContext, AuditOperation, AuditProvider, AuditRequestValues, AuditValues,
     resolve_audit_values,

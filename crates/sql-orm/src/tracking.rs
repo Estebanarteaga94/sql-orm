@@ -16,8 +16,6 @@
 //! - replace the explicit `DbSet`/`ActiveRecord` APIs
 //! - infer inserts, updates or deletes globally outside of `Tracked<T>`
 //! - keep dropped unchanged wrappers in the unit of work
-//! - support composite primary keys through `save_changes()`; that limit is
-//!   now an explicit first-stable-cut scope rather than an implicit behavior
 //!
 //! Stable entry points:
 //! - `DbSet::find_tracked(id)` for existing entities with single-column PK
@@ -33,7 +31,7 @@
 //!   `save_changes()` through registry-owned snapshots
 //! - mutable access marks `Unchanged` entities as `Modified` immediately
 //! - loaded entities are registered with a deterministic identity made from
-//!   entity type, schema, table and single-column primary key value
+//!   entity type, schema, table and the complete ordered primary key
 //! - reloading a detached loaded identity reattaches to the registry-owned
 //!   snapshot; loading the same identity while another wrapper is still
 //!   attached returns `OrmError` instead of keeping silent duplicates. This is
@@ -49,10 +47,7 @@
 //! - removing a tracked `Added` entity cancels the pending insert locally
 //! - successful tracked deletes unregister the wrapper from the internal registry
 //! - rowversion conflicts are still surfaced as `OrmError::ConcurrencyConflict`
-//! - composite-primary-key entities fail with a stable `OrmError` when loaded
-//!   through `find_tracked(...)` or persisted through `save_changes()`; the
-//!   first stable cut intentionally keeps tracking persistence scoped to
-//!   single-column primary keys
+//! - `find_tracked_by_key` loads named composite keys for `save_changes()`
 //! - `tracked.save(&db).await` and `tracked.delete(&db).await` have explicit
 //!   wrapper semantics, so they do not dereference to Active Record and leave
 //!   stale tracker state behind
@@ -71,7 +66,7 @@ use crate::{
     RelationshipMutationIdentityChange, RelationshipNavigationIdentityChange,
 };
 use core::ops::{Deref, DerefMut};
-use sql_orm_core::{ColumnValue, Entity, EntityMetadata, NavigationKind, OrmError, SqlValue};
+use sql_orm_core::{ColumnValue, Entity, EntityMetadata, NavigationKind, OrmError};
 use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
@@ -476,6 +471,8 @@ struct TrackingRegistration {
     entity_rust_name: &'static str,
     inner_address: usize,
     wrapper_attached: bool,
+    transaction_writes: usize,
+    release_on_commit: bool,
     state: EntityState,
     snapshots: Box<dyn Any + Send + Sync>,
     sync_current_from_wrapper: unsafe fn(&mut Box<dyn Any + Send + Sync>, usize),
@@ -507,7 +504,7 @@ struct TrackedIdentity {
 
 #[derive(Debug, Clone, PartialEq)]
 enum TrackedPrimaryKeyIdentity {
-    Simple(SqlValue),
+    Persisted(crate::PersistedKey),
     Temporary(u64),
 }
 
@@ -693,17 +690,42 @@ impl<T> Tracked<T> {
                     "tracked deleted entities cannot be saved; detach them or persist deletion",
                 )),
                 EntityState::Added | EntityState::Modified => {
-                    crate::ActiveRecord::save(&mut self.inner.current, db).await?;
-                    self.inner.original = self.inner.current.clone();
-                    self.set_state(EntityState::Unchanged);
-
+                    let set = db.db_set();
+                    let composite = T::metadata().primary_key.columns.len() > 1;
+                    let persisted = if composite && self.inner.state == EntityState::Modified {
+                        let key = unchanged_key(&self.inner.original, &self.inner.current)?;
+                        set.update_matching(
+                            set.key_predicate(key)?,
+                            self.inner.current.update_changes(),
+                            self.inner.original.concurrency_token()?,
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            OrmError::concurrency(
+                                "tracked save could not update the original primary key",
+                            )
+                        })?
+                    } else if composite {
+                        set.insert_entity(&self.inner.current).await?
+                    } else {
+                        let mut value = self.inner.current.clone();
+                        crate::ActiveRecord::save(&mut value, db).await?;
+                        value
+                    };
                     if let (Some(registration_id), Some(registry)) =
                         (self.registration_id, self.tracking_registry.as_ref())
                     {
-                        let key =
-                            <T as crate::EntityPrimaryKey>::primary_key_value(&self.inner.current)?;
+                        let key = <T as crate::EntityPrimaryKey>::persisted_key(&persisted)?;
                         registry.update_persisted_identity::<T>(registration_id, key)?;
+                        registry.set_snapshots(
+                            registration_id,
+                            persisted.clone(),
+                            persisted.clone(),
+                        );
                     }
+                    self.inner.current = persisted.clone();
+                    self.inner.original = persisted;
+                    self.set_state(EntityState::Unchanged);
 
                     Ok(())
                 }
@@ -743,7 +765,8 @@ impl<T> Tracked<T> {
                 }
                 EntityState::Deleted => Ok(false),
                 EntityState::Unchanged | EntityState::Modified => {
-                    let deleted = crate::ActiveRecord::delete(&self.inner.current, db).await?;
+                    unchanged_key(&self.inner.original, &self.inner.current)?;
+                    let deleted = crate::ActiveRecord::delete(&self.inner.original, db).await?;
                     if deleted {
                         self.set_state(EntityState::Deleted);
                         self.detach_registry();
@@ -766,7 +789,7 @@ impl<T: Entity + Clone> Tracked<T> {
     pub(crate) fn attach_registry_loaded(
         &mut self,
         registry: TrackingRegistryHandle,
-        key: SqlValue,
+        key: impl Into<crate::PersistedKey>,
     ) -> Result<(), OrmError> {
         let registration_id = registry.register_or_attach_loaded(self, key)?;
         self.registration_id = Some(registration_id);
@@ -804,10 +827,11 @@ impl TrackingRegistry {
     pub(crate) fn register_or_attach_loaded<E: Entity + Clone>(
         &self,
         tracked: &mut Tracked<E>,
-        key: SqlValue,
+        key: impl Into<crate::PersistedKey>,
     ) -> Result<usize, OrmError> {
+        let key = key.into();
         let identity =
-            TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Simple(key.clone()));
+            TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Persisted(key.clone()));
         let mut state = self.state.lock().expect("tracking registry mutex poisoned");
 
         if let Some(entry) = state
@@ -831,6 +855,7 @@ impl TrackingRegistry {
             tracked.inner.state = entry.state;
             entry.inner_address = tracked.inner.as_ref() as *const TrackedInner<E> as usize;
             entry.wrapper_attached = true;
+            entry.release_on_commit = false;
             return Ok(entry.registration_id);
         }
 
@@ -845,6 +870,22 @@ impl TrackingRegistry {
             temporary_identity,
         ));
         state.push_registration(tracked, identity)
+    }
+
+    fn drop_unchanged_wrapper(&self, id: usize) {
+        let mut state = self.state.lock().unwrap();
+        let Some(index) = state.entry_index(id) else {
+            return;
+        };
+        let entry = &mut state.entries[index];
+        if entry.transaction_writes == 0 {
+            state.entries.remove(index);
+        } else {
+            // A rollback can still turn this accepted write into pending work.
+            entry.wrapper_attached = false;
+            entry.inner_address = 0;
+            entry.release_on_commit = true;
+        }
     }
 
     pub(crate) fn unregister(&self, registration_id: usize) {
@@ -972,11 +1013,23 @@ impl TrackingRegistry {
             .map(|snapshots| (snapshots.original.clone(), snapshots.current.clone()))
     }
 
+    pub(crate) fn has_persisted_key<E: Entity>(&self, key: &crate::PersistedKey) -> bool {
+        let identity =
+            TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Persisted(key.clone()));
+        self.state
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|e| e.identity == identity)
+    }
+
     pub(crate) fn current_snapshot_for_key<E: Entity + Clone + Send + Sync + 'static>(
         &self,
-        key: SqlValue,
+        key: impl Into<crate::PersistedKey>,
     ) -> Option<E> {
-        let identity = TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Simple(key));
+        let identity =
+            TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Persisted(key.into()));
         let mut state = self.state.lock().expect("tracking registry mutex poisoned");
         let entry = state
             .entries
@@ -1022,10 +1075,11 @@ impl TrackingRegistry {
     pub(crate) fn update_persisted_identity<E: Entity>(
         &self,
         registration_id: usize,
-        key: SqlValue,
+        key: impl Into<crate::PersistedKey>,
     ) -> Result<(), OrmError> {
+        let key = key.into();
         let identity =
-            TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Simple(key.clone()));
+            TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Persisted(key.clone()));
         let mut state = self.state.lock().expect("tracking registry mutex poisoned");
 
         let target_index = state
@@ -1390,6 +1444,8 @@ impl TrackingRegistryState {
             entity_rust_name: E::metadata().rust_name,
             inner_address: tracked.inner.as_ref() as *const TrackedInner<E> as usize,
             wrapper_attached: true,
+            transaction_writes: 0,
+            release_on_commit: false,
             state: tracked.inner.state,
             snapshots: Box::new(TrackingSnapshots::<E> {
                 original: tracked.inner.original.clone(),
@@ -1440,6 +1496,69 @@ impl<E: Clone + Send + Sync + 'static> RegisteredTracked<E> {
     fn sync_current_snapshot_from_wrapper(&self) {
         self.tracking_registry
             .sync_current_snapshot_from_wrapper(self.registration_id);
+    }
+
+    pub(crate) fn on_transaction_completion(&self, deleting: bool) -> Box<dyn FnOnce(bool) + Send> {
+        let registry = Arc::clone(&self.tracking_registry);
+        let id = self.registration_id;
+        let original = self.original_clone();
+        let current = self.current_clone();
+        let state = self.state();
+        let identity = {
+            let mut entries = registry.state.lock().unwrap();
+            let entry = entries
+                .entries
+                .iter_mut()
+                .find(|entry| entry.registration_id == id)
+                .unwrap();
+            entry.transaction_writes += 1;
+            entry.identity.clone()
+        };
+        Box::new(move |committed| {
+            let mut registry_state = registry.state.lock().unwrap();
+            let Some(index) = registry_state.entry_index(id) else {
+                return;
+            };
+            let entry = &mut registry_state.entries[index];
+            entry.transaction_writes -= 1;
+            if committed {
+                if deleting || (entry.transaction_writes == 0 && entry.release_on_commit) {
+                    registry_state.entries.remove(index);
+                }
+                return;
+            }
+            entry.release_on_commit = false;
+            entry.identity = identity;
+            entry.state = state;
+            if entry.wrapper_attached {
+                // Registration maintains the live wrapper address under this mutex;
+                // dropping or reattaching a wrapper updates the same entry.
+                let inner = unsafe { &mut *(entry.inner_address as *mut TrackedInner<E>) };
+                inner.original = original.clone();
+                inner.current = current.clone();
+                inner.state = state;
+            }
+            entry.snapshots = Box::new(TrackingSnapshots { original, current });
+        })
+    }
+
+    pub(crate) fn original_clone(&self) -> E {
+        self.tracking_registry
+            .original_snapshot_of::<E>(self.registration_id)
+            .expect("registered entity must have an original snapshot")
+    }
+
+    pub(crate) fn validated_key(&self, current: &E) -> Result<crate::PersistedKey, OrmError>
+    where
+        E: crate::EntityPrimaryKey,
+    {
+        let key = unchanged_key(&self.original_clone(), current)?;
+        let state = self.tracking_registry.state.lock().unwrap();
+        if state.entries.iter().find(|e| e.registration_id == self.registration_id)
+            .is_some_and(|e| matches!(&e.identity.primary_key, TrackedPrimaryKeyIdentity::Persisted(registered) if registered != &key)) {
+            return Err(OrmError::compile(format!("tracked primary key of `{}` differs from registered identity", E::metadata().rust_name)));
+        }
+        Ok(key)
     }
 
     pub(crate) fn accept_current(&self) {
@@ -1512,7 +1631,21 @@ impl<E: EntityPersist + Clone + Send + Sync + 'static> RegisteredTracked<E> {
     }
 }
 
-fn duplicate_live_identity_error<E: Entity>(key: &SqlValue) -> OrmError {
+fn unchanged_key<E: crate::EntityPrimaryKey>(
+    original: &E,
+    current: &E,
+) -> Result<crate::PersistedKey, OrmError> {
+    let key = original.persisted_key()?;
+    if key != current.persisted_key()? {
+        return Err(OrmError::compile(format!(
+            "tracked primary key of `{}` cannot be changed",
+            E::metadata().rust_name
+        )));
+    }
+    Ok(key)
+}
+
+fn duplicate_live_identity_error<E: Entity>(key: &crate::PersistedKey) -> OrmError {
     OrmError::compile(format!(
         "entity `{}` with primary key value `{:?}` already has a live tracked handle in this context; detach or drop the existing handle before loading it again",
         E::metadata().rust_name,
@@ -1746,7 +1879,7 @@ impl<T> Drop for Tracked<T> {
             ) {
                 registry.detach_wrapper(registration_id);
             } else {
-                registry.unregister(registration_id);
+                registry.drop_unchanged_wrapper(registration_id);
             }
         }
     }

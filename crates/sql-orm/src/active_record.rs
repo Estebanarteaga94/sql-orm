@@ -2,9 +2,38 @@ use crate::{AuditEntity, DbContextEntitySet, DbSetQuery, SoftDeleteEntity, Tenan
 use core::future::Future;
 use sql_orm_core::{ColumnValue, Entity, FromRow, OrmError, SqlTypeMapping, SqlValue};
 
+/// Validated identity used by the persistence and tracking pipelines.
+#[doc(hidden)]
+#[derive(Clone, PartialEq)]
+pub struct PersistedKey(pub(crate) KeyParts);
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum KeyParts {
+    Simple(SqlValue),
+    Named(std::any::TypeId, Vec<ColumnValue>),
+}
+
+impl From<SqlValue> for PersistedKey {
+    fn from(value: SqlValue) -> Self {
+        Self(KeyParts::Simple(value))
+    }
+}
+
+impl core::fmt::Debug for PersistedKey {
+    fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match &self.0 {
+            KeyParts::Simple(value) => value.fmt(fmt),
+            KeyParts::Named(_, parts) => parts.fmt(fmt),
+        }
+    }
+}
+
 #[doc(hidden)]
 pub trait EntityPrimaryKey: Entity {
     fn primary_key_value(&self) -> Result<SqlValue, OrmError>;
+    fn persisted_key(&self) -> Result<PersistedKey, OrmError> {
+        self.primary_key_value().map(Into::into)
+    }
 }
 
 #[doc(hidden)]
@@ -12,6 +41,8 @@ pub enum EntityPersistMode {
     Insert,
     InsertOrUpdate(SqlValue),
     Update(SqlValue),
+    NamedInsertOrUpdate(PersistedKey),
+    NamedUpdate(PersistedKey),
 }
 
 #[doc(hidden)]
@@ -54,6 +85,18 @@ pub trait ActiveRecord: Entity + Sized {
         db.db_set().find(key)
     }
 
+    /// Finds an entity by its complete named primary key in any order.
+    fn find_by_key<C>(
+        db: &C,
+        key: impl IntoIterator<Item = ColumnValue> + Send,
+    ) -> impl Future<Output = Result<Option<Self>, OrmError>> + Send
+    where
+        C: DbContextEntitySet<Self>,
+        Self: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
+        db.db_set().find_by_key(key)
+    }
+
     /// Deletes this entity through the context's `DbSet<Self>`.
     ///
     /// Entities with `soft_delete` use logical delete. Entities with
@@ -69,12 +112,12 @@ pub trait ActiveRecord: Entity + Sized {
             + SoftDeleteEntity
             + TenantScopedEntity,
     {
-        let key = <Self as EntityPrimaryKey>::primary_key_value(self);
+        let key = <Self as EntityPrimaryKey>::persisted_key(self);
         let concurrency_token = <Self as EntityPersist>::concurrency_token(self);
 
         async move {
             db.db_set()
-                .delete_by_sql_value(key?, concurrency_token?)
+                .delete_matching(db.db_set().key_predicate(key?)?, concurrency_token?)
                 .await
         }
     }
@@ -90,58 +133,24 @@ pub trait ActiveRecord: Entity + Sized {
         Self: AuditEntity + EntityPersist + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
         async move {
-            match <Self as EntityPersist>::persist_mode(self)? {
-                EntityPersistMode::Insert => {
-                    let persisted = db.db_set().insert_entity(self).await?;
-                    <Self as EntityPersist>::sync_persisted(self, persisted);
-                    Ok(())
+            let set = db.db_set();
+            let (key, check_exists) = match self.persist_mode()? {
+                EntityPersistMode::Insert => (None, false),
+                EntityPersistMode::InsertOrUpdate(key) => (Some(key.into()), true),
+                EntityPersistMode::Update(key) => (Some(key.into()), false),
+                EntityPersistMode::NamedInsertOrUpdate(key) => (Some(key), true),
+                EntityPersistMode::NamedUpdate(key) => (Some(key), false),
+            };
+            let predicate = key.map(|key| set.key_predicate(key)).transpose()?;
+            let persisted = match predicate {
+                Some(predicate) if !check_exists || set.exists_matching(predicate.clone()).await? => {
+                    set.update_matching(predicate, self.update_changes(), self.concurrency_token()?).await?
+                        .ok_or_else(|| OrmError::concurrency("ActiveRecord save could not update a row for the current primary key"))?
                 }
-                EntityPersistMode::InsertOrUpdate(key) => {
-                    if db
-                        .db_set()
-                        .exists_by_sql_value_internal(key.clone())
-                        .await?
-                    {
-                        if let Some(persisted) = db
-                            .db_set()
-                            .update_entity_by_sql_value(
-                                key,
-                                self,
-                                <Self as EntityPersist>::concurrency_token(self)?,
-                            )
-                            .await?
-                        {
-                            <Self as EntityPersist>::sync_persisted(self, persisted);
-                        } else {
-                            return Err(OrmError::concurrency(
-                                "ActiveRecord save could not update a row for the current primary key",
-                            ));
-                        }
-                    } else {
-                        let persisted = db.db_set().insert_entity(self).await?;
-                        <Self as EntityPersist>::sync_persisted(self, persisted);
-                    }
-
-                    Ok(())
-                }
-                EntityPersistMode::Update(key) => {
-                    let persisted = db
-                        .db_set()
-                        .update_entity_by_sql_value(
-                            key,
-                            self,
-                            <Self as EntityPersist>::concurrency_token(self)?,
-                        )
-                        .await?
-                        .ok_or_else(|| {
-                            OrmError::concurrency(
-                                "ActiveRecord save could not update a row for the current primary key",
-                            )
-                        })?;
-                    <Self as EntityPersist>::sync_persisted(self, persisted);
-                    Ok(())
-                }
-            }
+                _ => set.insert_entity(self).await?,
+            };
+            self.sync_persisted(persisted);
+            Ok(())
         }
     }
 }

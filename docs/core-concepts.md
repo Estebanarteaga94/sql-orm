@@ -121,7 +121,7 @@ The derived context provides connection helpers such as `connect(...)`, `connect
 - `add_tracked(entity)`
 - `remove_tracked(&mut tracked)`
 
-DbSet supports simple and composite primary keys for CRUD. For composite keys, supply each component by column name. Active Record and tracking currently require a simple key. [Composite key examples](api.md#composite-keys-in-dbset-crud)
+DbSet supports simple and composite primary keys for CRUD. For composite keys, supply each component by column name. Active Record and tracking use the same ordered identity. [Composite key examples](api.md#composite-keys-in-dbset-crud)
 
 The tracking unit of work stores pending `Added`, `Modified` and `Deleted`
 work in the context registry after a `Tracked<T>` wrapper is dropped or
@@ -394,7 +394,7 @@ For the criteria used to stabilize `Tracked<T>` and `save_changes()`, see
 [Tracking stability criteria](tracking-stability.md).
 
 - SQL Server is the only supported database target.
-- Public persistence workflows are centered on simple primary keys.
+- Public persistence supports scalar and named composite keys.
 - `Tracked<T>` and `save_changes()` are stable for explicit tracking with simple primary keys.
 - `db.transaction(...)` supports contexts created from a pool when
   `pool-bb8` is enabled by pinning one physical connection for the whole

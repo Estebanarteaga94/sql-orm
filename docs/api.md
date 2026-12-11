@@ -175,7 +175,7 @@ The main data-access API is:
 
 Relevant limits:
 
-- `find`, `update`, `delete`, Active Record, and public tracking remain oriented around simple primary keys.
+- Scalar lookups accept a single key. Use `find_by_key` or `find_tracked_by_key` for composite keys.
 - `save_changes()` and `Tracked<T>` are stable for explicit tracking with
   simple primary keys.
 - Pending `Added`, `Modified` and `Deleted` tracking work is held by the
@@ -224,7 +224,23 @@ Use `insert(new_line)` with all application-assigned key components. The
 returned entity includes database-generated values. Named lookups reject
 missing, duplicate, unknown, null and type-incompatible components before
 execution. Updates accept the same rowversion changeset as scalar-key updates.
-Active Record and tracking support for composite keys is planned in PK-002.
+Use the same key with Active Record or tracking:
+
+```rust
+let line = Line::find_by_key(&db, key()).await?;
+if let Some(mut tracked) = db.lines.find_tracked_by_key(key()).await? {
+    tracked.current_mut().label = "edited".into();
+    db.save_changes().await?;
+}
+```
+
+A second live handle for the same identity returns a tracking error, even when
+the caller reverses the key components. A tracked update or delete uses the
+original key and rowversion. For a new entity, `add_tracked(line)` holds a
+temporary identity until SQL Server returns the full key. Active Record's
+`save` checks existence for application-assigned keys. A zero integer identity
+component requests an insert and a populated identity requests an update.
+Tracked relationship mutations require simple keys on both ends.
 
 ## When writes occur
 
@@ -498,7 +514,7 @@ These are useful for tests, tooling, snapshots, and advanced diagnostics. Normal
   and `COUNT(DISTINCT expression)`.
 - Query construction still has type, null, pagination, projection and alias
   validation gaps documented in [the query guide](query-builder.md).
-- Active Record and change tracking currently require a simple primary key.
+- Composite-key entities support scalar persistence. Relationship mutations require simple PK/FK pairs.
 - `database downgrade` does not infer reverse SQL from snapshots and does not
   read `migration.rs`; migrations without executable `down.sql` are treated as
   non-reversible.

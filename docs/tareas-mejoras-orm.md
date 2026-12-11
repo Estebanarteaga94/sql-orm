@@ -179,6 +179,8 @@ Implementado en `DbSet` con componentes por nombre y parámetros ordenados por m
 - Entregable: Propagar la identidad completa a Active Record, registro de identidades, reconciliación y `save_changes`. Documentar los límites restantes para FK compuestas en grafos.
 - Aceptación: Dos identidades que comparten un componente conservan snapshots independientes. Una identidad duplicada respeta las reglas existentes. Probar rollback y conflicto de concurrencia; rutas de grafo aún no soportadas fallan antes de E/S.
 
+PK-002 verificada localmente en SQL Server Developer. Los casos cubren claves asignadas y generadas, aislamiento entre snapshots, claves duplicadas, cambios de identidad rechazados y reintento tras rollback de una unidad de trabajo con conflicto de rowversion. Las mutaciones de relaciones con PK o FK compuesta se rechazan antes de abrir la transacción. [Uso y límites](api.md#composite-keys-in-dbset-crud) · [Pruebas SQL Server](../crates/sql-orm/tests/composite_crud.rs)
+
 ## Documentación de adopción
 
 ### DOC-001

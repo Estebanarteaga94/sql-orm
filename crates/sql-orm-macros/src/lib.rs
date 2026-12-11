@@ -485,6 +485,8 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let mut typed_fields = Vec::new();
     let mut field_initializers = Vec::new();
     let mut primary_key_columns = Vec::new();
+    let mut key_parts = Vec::new();
+    let mut identity_field = None;
     let mut primary_key_value_expr = None;
     let mut persist_mode_expr = None;
     let mut insert_values = Vec::new();
@@ -560,6 +562,17 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         if primary_key {
             primary_key_columns.push(column_name.clone());
             let field_ty = &field.ty;
+            key_parts.push(quote! { ::sql_orm::core::ColumnValue::new(#column_name,
+                <#field_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(self.#field_ident.clone())) });
+            if config.identity
+                && matches!(
+                    type_info.kind,
+                    TypeKind::I64 | TypeKind::I32 | TypeKind::I16 | TypeKind::U8
+                )
+            {
+                identity_field = Some(field_ident);
+            }
+
             if primary_key_value_expr.is_none() {
                 primary_key_value_expr = Some(quote! {
                     Ok(<#field_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
@@ -1003,18 +1016,26 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     } else {
         quote! {
             Err(::sql_orm::core::OrmError::compile(
-                "ActiveRecord currently supports delete only for entities with a single primary key column",
+                "scalar primary-key extraction requires exactly one primary key column",
             ))
         }
     };
+    let composite_extractor = (primary_key_columns.len() > 1).then(|| {
+        quote! {
+            fn persisted_key(&self) -> Result<::sql_orm::PersistedKey, ::sql_orm::core::OrmError> {
+                ::sql_orm::PersistedKey::from_named::<Self>([#(#key_parts),*])
+            }
+        }
+    });
     let persist_mode_impl = if primary_key_columns.len() == 1 {
         persist_mode_expr.expect("single primary key must produce save strategy")
-    } else {
+    } else if let Some(field) = identity_field {
         quote! {
-            Err(::sql_orm::core::OrmError::compile(
-                "ActiveRecord currently supports save only for entities with a single primary key column",
-            ))
+            if self.#field == 0 { Ok(::sql_orm::EntityPersistMode::Insert) }
+            else { Ok(::sql_orm::EntityPersistMode::NamedUpdate(::sql_orm::EntityPrimaryKey::persisted_key(self)?)) }
         }
+    } else {
+        quote! { Ok(::sql_orm::EntityPersistMode::NamedInsertOrUpdate(::sql_orm::EntityPrimaryKey::persisted_key(self)?)) }
     };
     let entity_concurrency_token_impl = entity_concurrency_token.unwrap_or_else(|| {
         quote! {
@@ -1447,6 +1468,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             fn primary_key_value(&self) -> Result<::sql_orm::core::SqlValue, ::sql_orm::core::OrmError> {
                 #primary_key_value_impl
             }
+            #composite_extractor
         }
 
         impl ::sql_orm::EntityPersist for #ident {
@@ -1707,6 +1729,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         })
         .collect::<Result<Vec<_>>>()?;
 
+    let set_names = fields.iter().filter_map(|field| field.ident.as_ref());
     let relationship_guard_steps = fields
         .iter()
         .map(|field| {
@@ -2058,14 +2081,14 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
             /// and reuses an outer `db.transaction(...)` when one is already
             /// active.
             ///
-            /// Tracking remains experimental in this release slice: dropping a
-            /// wrapper detaches it, relationship graph mutations are not
-            /// persisted, and composite primary keys are rejected before SQL
-            /// for pending tracked operations.
+            /// Named composite identities participate in all three phases.
+            /// Relationship mutations require simple foreign and primary keys.
             pub async fn save_changes(&self) -> Result<usize, ::sql_orm::core::OrmError>
             where
                 #(#save_changes_bounds,)*
             {
+                let entities = &[#(#save_plan_entity_metadata),*];
+                #(self.#set_names.validate_tracking_keys(entities)?;)*
                 let shared_connection =
                     <Self as ::sql_orm::DbContext>::shared_connection(self);
 

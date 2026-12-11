@@ -1,3 +1,4 @@
+use crate::active_record::{KeyParts, PersistedKey};
 use crate::audit_runtime::apply_audit_values;
 use crate::dbset_query::{DbSetQuery, value_matches_column_type};
 use crate::soft_delete_runtime::{
@@ -48,7 +49,10 @@ pub struct SharedConnection {
     inner: Arc<SharedConnectionInner>,
     runtime: Arc<SharedConnectionRuntime>,
     transaction_scope: Option<usize>,
+    tracking_completion: Option<TrackingCompletion>,
 }
+
+type TrackingCompletion = Arc<std::sync::Mutex<Vec<Box<dyn FnOnce(bool) + Send>>>>;
 
 /// Active tenant value currently attached to a shared connection.
 ///
@@ -156,6 +160,7 @@ impl SharedConnection {
             ))),
             runtime: Arc::new(SharedConnectionRuntime::default()),
             transaction_scope: None,
+            tracking_completion: None,
         }
     }
 
@@ -169,6 +174,7 @@ impl SharedConnection {
             inner: Arc::new(SharedConnectionInner::Pool(Box::new(pool))),
             runtime: Arc::new(SharedConnectionRuntime::default()),
             transaction_scope: None,
+            tracking_completion: None,
         }
     }
 
@@ -193,6 +199,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -216,6 +223,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -245,6 +253,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -268,6 +277,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -292,6 +302,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -322,6 +333,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -346,6 +358,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -366,6 +379,7 @@ impl SharedConnection {
                 pinned_pool_connection: Arc::clone(&self.runtime.pinned_pool_connection),
             }),
             transaction_scope: self.transaction_scope,
+            tracking_completion: self.tracking_completion.clone(),
         }
     }
 
@@ -408,25 +422,49 @@ impl SharedConnection {
         let transaction_scope = self.allocate_transaction_scope();
         let transaction_connection = self.with_transaction_scope(transaction_scope);
 
+        let result = transaction_connection
+            .run_scoped_transaction(operation, transaction_scope)
+            .await;
+        let callbacks = std::mem::take(
+            &mut *transaction_connection
+                .tracking_completion
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap(),
+        );
+        for complete in callbacks.into_iter().rev() {
+            complete(result.is_ok());
+        }
+        result
+    }
+
+    async fn run_scoped_transaction<F, Fut, T>(
+        &self,
+        operation: F,
+        transaction_scope: usize,
+    ) -> Result<T, OrmError>
+    where
+        F: FnOnce(SharedConnection) -> Fut,
+        Fut: Future<Output = Result<T, OrmError>>,
+    {
         #[cfg(feature = "pool-bb8")]
         if let SharedConnectionInner::Pool(pool) = self.inner.as_ref() {
-            return transaction_connection
-                .run_pooled_transaction(pool, operation)
-                .await;
+            return self.run_pooled_transaction(pool, operation).await;
         }
 
-        let mut connection = transaction_connection.lock().await?;
+        let mut connection = self.lock().await?;
         connection.begin_transaction_scope().await?;
         let retry_options = connection.replace_retry_options(MssqlRetryOptions::disabled());
         drop(connection);
 
         self.enter_transaction_scope(transaction_scope);
 
-        let result = operation(transaction_connection.clone()).await;
+        let result = operation(self.clone()).await;
 
         match result {
             Ok(value) => {
-                let mut connection = transaction_connection.lock().await?;
+                let mut connection = self.lock().await?;
                 let commit_result = connection.commit_transaction().await;
                 connection.replace_retry_options(retry_options);
                 self.exit_transaction_scope();
@@ -434,7 +472,7 @@ impl SharedConnection {
                 Ok(value)
             }
             Err(error) => {
-                let mut connection = transaction_connection.lock().await?;
+                let mut connection = self.lock().await?;
                 let rollback_result = connection.rollback_transaction().await;
                 connection.replace_retry_options(retry_options);
                 self.exit_transaction_scope();
@@ -543,6 +581,7 @@ impl SharedConnection {
             inner: Arc::clone(&self.inner),
             runtime: Arc::clone(&self.runtime),
             transaction_scope: Some(scope),
+            tracking_completion: Some(TrackingCompletion::default()),
         }
     }
 
@@ -929,8 +968,8 @@ impl<E: Entity> DbSet<E> {
     /// registry-owned snapshot instead of creating a duplicate. The public
     /// first-stable-cut policy allows only one live `Tracked<E>` handle for the
     /// same persisted identity in one context: loading that identity while
-    /// another wrapper is still attached returns `OrmError`. Composite primary
-    /// keys are rejected with a stable tracking error in the first stable cut.
+    /// another wrapper is still attached returns `OrmError`. For composite keys
+    /// use [`Self::find_tracked_by_key`].
     /// Included navigation graphs are not registered automatically; use
     /// explicit tracking entry points for every entity that should participate
     /// in `save_changes()`.
@@ -941,9 +980,28 @@ impl<E: Entity> DbSet<E> {
     {
         self.ensure_tracking_primary_key_scope()?;
 
-        let key = key.to_sql_value();
+        self.find_tracked_key(key.to_sql_value().into()).await
+    }
+
+    /// Loads a tracked entity by all named primary-key components, in any order.
+    pub async fn find_tracked_by_key(
+        &self,
+        key: impl IntoIterator<Item = ColumnValue>,
+    ) -> Result<Option<Tracked<E>>, OrmError>
+    where
+        E: Clone + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
+        self.find_tracked_key(PersistedKey::from_named::<E>(key)?)
+            .await
+    }
+
+    async fn find_tracked_key(&self, key: PersistedKey) -> Result<Option<Tracked<E>>, OrmError>
+    where
+        E: Clone + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+    {
         let mut tracked = self
-            .query_with(self.find_select_query_sql_value(key.clone())?)
+            .query()
+            .filter(self.key_predicate(key.clone())?)
             .first()
             .await
             .map(|entity| entity.map(Tracked::from_loaded))?;
@@ -958,11 +1016,8 @@ impl<E: Entity> DbSet<E> {
     /// Registers a new in-memory entity as tracked in `Added`
     /// state so a later `save_changes()` can persist it via `insert`.
     ///
-    /// `Added` entries use a temporary identity until persistence. Entities
-    /// with composite primary keys can be held in memory, but `save_changes()`
-    /// rejects them before executing SQL in the first stable cut. A successful
-    /// tracked insert replaces the temporary identity with the persisted
-    /// single-column primary key returned by SQL Server. Dropping the returned
+    /// A successful insert replaces the temporary registry identity with the
+    /// complete primary key returned by SQL Server. Dropping the returned
     /// wrapper keeps the pending insert in the registry; use explicit detach
     /// or clear APIs to discard it.
     pub fn add_tracked(&self, entity: E) -> Tracked<E>
@@ -1003,6 +1058,99 @@ impl<E: Entity> DbSet<E> {
     }
 
     #[doc(hidden)]
+    pub fn validate_tracking_keys(&self, entities: &[&EntityMetadata]) -> Result<(), OrmError>
+    where
+        E: Clone + EntityPrimaryKey + RelationshipMutationSource,
+    {
+        if entities
+            .iter()
+            .all(|entity| entity.primary_key.columns.len() == 1)
+            && E::metadata()
+                .navigations
+                .iter()
+                .all(|nav| nav.local_columns.len() == 1 && nav.target_columns.len() == 1)
+        {
+            return Ok(());
+        }
+        let mut pending_keys = Vec::new();
+        for entry in self.tracking_registry.tracked_for::<E>() {
+            let current = entry.current_clone();
+            if E::metadata().primary_key.columns.len() > 1 {
+                match entry.state() {
+                    crate::EntityState::Modified | crate::EntityState::Deleted => {
+                        entry.validated_key(&current)?;
+                    }
+                    crate::EntityState::Added => {
+                        let key = current.persisted_key()?;
+                        let assigned = E::metadata().primary_key_columns().iter().all(|c| {
+                            c.identity.is_none() && !c.is_computed() && c.default_sql.is_none()
+                        });
+                        if assigned {
+                            if pending_keys.contains(&key)
+                                || self.tracking_registry.has_persisted_key::<E>(&key)
+                            {
+                                return Err(OrmError::compile(format!(
+                                    "duplicate tracked identity for `{}`",
+                                    E::metadata().rust_name
+                                )));
+                            }
+                            pending_keys.push(key);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for batch in current.relationship_change_batches() {
+                let nav = batch.navigation();
+                if nav.local_columns.len() != 1
+                    || nav.target_columns.len() != 1
+                    || E::metadata().primary_key.columns.len() != 1
+                    || entities.iter().any(|e| {
+                        e.table == nav.target_table
+                            && e.schema == nav.target_schema
+                            && e.rust_name == nav.target_rust_name
+                            && e.primary_key.columns.len() != 1
+                    })
+                {
+                    return Err(OrmError::compile(format!(
+                        "tracked relationship `{}::{}` requires simple primary and foreign keys",
+                        E::metadata().rust_name,
+                        nav.rust_field
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Snapshot the entry only after SQL succeeds, before accepting generated values.
+    // A transaction can contain several saves of the same entry, undone in reverse order.
+    fn record_composite_write(
+        &self,
+        entry: &crate::tracking::RegisteredTracked<E>,
+        deleting: bool,
+    ) -> bool
+    where
+        E: Clone,
+    {
+        if E::metadata().primary_key.columns.len() == 1 {
+            return false;
+        }
+        let Some(callbacks) = self
+            .connection
+            .as_ref()
+            .and_then(|c| c.tracking_completion.as_ref())
+        else {
+            return false;
+        };
+        callbacks
+            .lock()
+            .unwrap()
+            .push(entry.on_transaction_completion(deleting));
+        true
+    }
+
+    #[doc(hidden)]
     pub async fn save_tracked_added(&self) -> Result<usize, OrmError>
     where
         E: AuditEntity
@@ -1021,8 +1169,6 @@ impl<E: Entity> DbSet<E> {
             return Ok(0);
         }
 
-        self.ensure_tracking_primary_key_scope()?;
-
         let mut saved = 0;
 
         for tracked in tracked_entities {
@@ -1031,12 +1177,16 @@ impl<E: Entity> DbSet<E> {
             }
 
             let current: E = tracked.current_clone();
+            if E::metadata().primary_key.columns.len() > 1 {
+                current.persisted_key()?;
+            }
             let persisted = self.insert_entity(&current).await?;
-            let persisted_key = persisted.primary_key_value()?;
+            let persisted_key = persisted.persisted_key()?;
 
-            tracked.sync_persisted(persisted);
+            self.record_composite_write(&tracked, false);
             self.tracking_registry
                 .update_persisted_identity::<E>(tracked.registration_id(), persisted_key)?;
+            tracked.sync_persisted(persisted);
             saved += 1;
         }
 
@@ -1062,8 +1212,6 @@ impl<E: Entity> DbSet<E> {
             return Ok(0);
         }
 
-        self.ensure_tracking_primary_key_scope()?;
-
         let mut saved = 0;
 
         for tracked in tracked_entities {
@@ -1072,9 +1220,9 @@ impl<E: Entity> DbSet<E> {
             }
 
             let current: E = tracked.current_clone();
-            let key = current.primary_key_value()?;
+            let key = self.key_predicate(tracked.validated_key(&current)?)?;
             let deleted = self
-                .delete_tracked_by_sql_value(key, current.concurrency_token()?)
+                .delete_matching(key, tracked.original_clone().concurrency_token()?)
                 .await?;
 
             if !deleted {
@@ -1083,7 +1231,11 @@ impl<E: Entity> DbSet<E> {
                 ));
             }
 
-            self.tracking_registry.unregister(tracked.registration_id());
+            if self.record_composite_write(&tracked, true) {
+                tracked.accept_current();
+            } else {
+                self.tracking_registry.unregister(tracked.registration_id());
+            }
             saved += 1;
         }
 
@@ -1110,8 +1262,6 @@ impl<E: Entity> DbSet<E> {
             return Ok(0);
         }
 
-        self.ensure_tracking_primary_key_scope()?;
-
         let mut saved = 0;
 
         for tracked in tracked_entities {
@@ -1119,15 +1269,15 @@ impl<E: Entity> DbSet<E> {
                 continue;
             }
 
+            let current: E = tracked.current_clone();
+            let key = self.key_predicate(tracked.validated_key(&current)?)?;
             if !tracked.has_persisted_changes() {
                 tracked.accept_current();
                 continue;
             }
 
-            let current: E = tracked.current_clone();
-            let key = current.primary_key_value()?;
             let persisted = self
-                .update_entity_by_sql_value(key, &current, current.concurrency_token()?)
+                .update_matching(key, current.update_changes(), tracked.original_clone().concurrency_token()?)
                 .await?
                 .ok_or_else(|| {
                     OrmError::concurrency(
@@ -1135,6 +1285,7 @@ impl<E: Entity> DbSet<E> {
                     )
                 })?;
 
+            self.record_composite_write(&tracked, false);
             tracked.sync_persisted(persisted);
             saved += 1;
         }
@@ -1519,7 +1670,7 @@ impl<E: Entity> DbSet<E> {
             .await
     }
 
-    async fn delete_matching(
+    pub(crate) async fn delete_matching(
         &self,
         key: Predicate,
         concurrency_token: Option<SqlValue>,
@@ -1560,7 +1711,7 @@ impl<E: Entity> DbSet<E> {
         self.delete_by_sql_value(key, concurrency_token).await
     }
 
-    async fn exists_matching(&self, key: Predicate) -> Result<bool, OrmError>
+    pub(crate) async fn exists_matching(&self, key: Predicate) -> Result<bool, OrmError>
     where
         E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
@@ -1569,14 +1720,6 @@ impl<E: Entity> DbSet<E> {
             .first()
             .await?
             .is_some())
-    }
-
-    pub(crate) async fn exists_by_sql_value_internal(&self, key: SqlValue) -> Result<bool, OrmError>
-    where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.exists_matching(self.primary_key_predicate_value(key)?)
-            .await
     }
 
     pub(crate) async fn insert_entity_values(
@@ -1618,7 +1761,7 @@ impl<E: Entity> DbSet<E> {
         .await
     }
 
-    async fn update_matching(
+    pub(crate) async fn update_matching(
         &self,
         key: Predicate,
         changes: Vec<sql_orm_core::ColumnValue>,
@@ -1642,19 +1785,6 @@ impl<E: Entity> DbSet<E> {
         }
 
         Ok(updated)
-    }
-
-    pub(crate) async fn update_entity_by_sql_value(
-        &self,
-        key: SqlValue,
-        entity: &E,
-        concurrency_token: Option<SqlValue>,
-    ) -> Result<Option<E>, OrmError>
-    where
-        E: AuditEntity + EntityPersist + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.update_entity_values_by_sql_value(key, entity.update_changes(), concurrency_token)
-            .await
     }
 
     /// Returns the shared connection handle backing this set.
@@ -2073,6 +2203,47 @@ where
         })
 }
 
+impl PersistedKey {
+    pub fn from_named<E: Entity>(
+        key: impl IntoIterator<Item = ColumnValue>,
+    ) -> Result<Self, OrmError> {
+        let metadata = E::metadata();
+        let mut values = std::collections::BTreeMap::new();
+        for part in key {
+            if !metadata.primary_key.columns.contains(&part.column_name) {
+                return Err(OrmError::compile(format!(
+                    "unknown primary-key column `{}`",
+                    part.column_name
+                )));
+            }
+            if values.insert(part.column_name, part.value).is_some() {
+                return Err(OrmError::compile(format!(
+                    "duplicate primary-key column `{}`",
+                    part.column_name
+                )));
+            }
+        }
+        let mut parts = Vec::new();
+        for &name in metadata.primary_key.columns {
+            let column = metadata.column(name).ok_or_else(|| {
+                OrmError::compile(format!("unmapped primary-key column `{name}`"))
+            })?;
+            let value = values
+                .remove(name)
+                .ok_or_else(|| OrmError::compile(format!("missing primary-key column `{name}`")))?;
+            validate_key_value(&value, column)?;
+            parts.push(ColumnValue::new(name, value));
+        }
+        if parts.is_empty() {
+            return Err(OrmError::compile("entity has no primary key"));
+        }
+        if parts.len() == 1 {
+            return Ok(parts.remove(0).value.into());
+        }
+        Ok(Self(KeyParts::Named(std::any::TypeId::of::<E>(), parts)))
+    }
+}
+
 fn key_equality<E: Entity>(column: &sql_orm_core::ColumnMetadata, value: SqlValue) -> Predicate {
     Predicate::eq(
         Expr::Column(ColumnRef::new(
@@ -2103,10 +2274,6 @@ impl<E: Entity> DbSet<E> {
         K: SqlTypeMapping,
     {
         Ok(SelectQuery::from_entity::<E>().filter(self.primary_key_predicate(key)?))
-    }
-
-    fn find_select_query_sql_value(&self, key: SqlValue) -> Result<SelectQuery, OrmError> {
-        Ok(SelectQuery::from_entity::<E>().filter(self.primary_key_predicate_value(key)?))
     }
 
     fn insert_query<I>(&self, insertable: &I) -> Result<InsertQuery, OrmError>
@@ -2528,37 +2695,29 @@ impl<E: Entity> DbSet<E> {
         &self,
         key: impl IntoIterator<Item = ColumnValue>,
     ) -> Result<Predicate, OrmError> {
-        let metadata = E::metadata();
-        let mut values = std::collections::BTreeMap::new();
-        for part in key {
-            if !metadata.primary_key.columns.contains(&part.column_name) {
-                return Err(OrmError::compile(format!(
-                    "unknown primary-key column `{}`",
-                    part.column_name
-                )));
+        self.key_predicate(PersistedKey::from_named::<E>(key)?)
+    }
+
+    pub(crate) fn key_predicate(&self, key: PersistedKey) -> Result<Predicate, OrmError> {
+        match key.0 {
+            KeyParts::Simple(value) => self.primary_key_predicate_value(value),
+            KeyParts::Named(owner, _) if owner != std::any::TypeId::of::<E>() => {
+                Err(OrmError::compile("primary key belongs to another entity"))
             }
-            if values.insert(part.column_name, part.value).is_some() {
-                return Err(OrmError::compile(format!(
-                    "duplicate primary-key column `{}`",
-                    part.column_name
-                )));
-            }
+            KeyParts::Named(_, parts) => Ok(Predicate::and(
+                parts
+                    .into_iter()
+                    .map(|p| {
+                        E::metadata()
+                            .column(p.column_name)
+                            .map(|c| key_equality::<E>(c, p.value))
+                            .ok_or_else(|| {
+                                OrmError::compile("key column does not belong to entity")
+                            })
+                    })
+                    .collect::<Result<_, _>>()?,
+            )),
         }
-        let mut predicates = Vec::new();
-        for &name in metadata.primary_key.columns {
-            let column = metadata.column(name).ok_or_else(|| {
-                OrmError::compile(format!("unmapped primary-key column `{name}`"))
-            })?;
-            let value = values
-                .remove(name)
-                .ok_or_else(|| OrmError::compile(format!("missing primary-key column `{name}`")))?;
-            validate_key_value(&value, column)?;
-            predicates.push(key_equality::<E>(column, value));
-        }
-        if predicates.is_empty() {
-            return Err(OrmError::compile("entity has no primary key"));
-        }
-        Ok(Predicate::and(predicates))
     }
 
     fn ensure_tracking_primary_key_scope(&self) -> Result<(), OrmError> {
@@ -5723,6 +5882,27 @@ mod tests {
 
         assert!(error.message().contains("without FK values"));
         assert_eq!(error.kind(), OrmErrorKind::Compile);
+    }
+
+    #[test]
+    fn tracking_preflight_rejects_a_composite_graph_target_without_a_connection() {
+        let roots = DbSet::<HasManyRelationshipRoot>::disconnected();
+        let _root = roots.add_tracked(HasManyRelationshipRoot {
+            id: 7,
+            navigation: &EXPLICIT_LOAD_NAVIGATIONS[0],
+            changes: vec![RelationshipMutationIdentityChange::Collection(
+                RelationshipCollectionIdentityChange::Removed(None),
+            )],
+        });
+        let mut target = EXPLICIT_LOAD_CHILD_METADATA;
+        target.primary_key = COMPOSITE_KEY_ENTITY_METADATA.primary_key;
+        let error = roots.validate_tracking_keys(&[&target]).unwrap_err();
+        assert_eq!(error.kind(), OrmErrorKind::Compile);
+        assert!(
+            error
+                .message()
+                .contains("requires simple primary and foreign keys")
+        );
     }
 
     #[test]

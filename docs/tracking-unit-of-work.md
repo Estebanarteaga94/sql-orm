@@ -40,10 +40,7 @@ As of 2026-05-17, the first registry-backed unit-of-work slice is implemented:
   focused coverage proving they continue through the existing insert, update
   and delete pipelines for tenant predicates, rowversion predicates, audit
   provider/request values and soft-delete provider/request values,
-- composite primary keys are an explicit first-stable-cut limit for tracking:
-  `find_tracked(...)` and pending `save_changes()` routes return
-  `OrmError` before SQL execution when the entity primary key is not a single
-  column,
+- named composite identities support tracked inserts, updates and deletes through `find_tracked_by_key`, `add_tracked` and `save_changes`,
 - no-op phase helpers short-circuit before SQL and before unsupported-primary-key
   validation: `save_tracked_added()` returns `0` when there are no `Added`
   entries, `save_tracked_modified()` returns `0` when there are no `Modified`
@@ -697,29 +694,14 @@ struct TrackedIdentity {
 }
 
 enum PrimaryKeyIdentity {
-    Simple(SqlValue),
-}
-```
-
-The first stable cut keeps composite primary keys out of scope. Entities with a
-composite primary key fail with a stable error when loaded through
-`find_tracked(...)` or when pending `Added`, `Modified` or `Deleted` entries
-are persisted through `save_changes()`. `add_tracked(...)` can still create a
-temporary in-memory entry because it is infallible and does not need the
-database key yet; that entry fails before SQL execution if `save_changes()` is
-called. `remove_tracked(...)` remains an infallible state transition and the
-same `save_changes()` guard applies when a composite-key entry is pending
-delete.
-
-For `Added` entities without a database-generated key yet, the registry uses a
-temporary local identity:
-
-```rust
-enum PrimaryKeyIdentity {
-    Simple(SqlValue),
+    Persisted(PersistedKey),
     Temporary(u64),
 }
 ```
+
+For a composite key, the persisted identity stores each column name and SQL
+value in metadata order. A new entry receives a temporary local identity.
+Tracked relationship commands still require simple primary and foreign keys.
 
 After insert, the entry identity is replaced with the materialized persisted
 primary key returned by SQL Server.
@@ -870,10 +852,9 @@ closure.
 
 ## Composite Primary Key Design
 
-Composite primary keys are not implemented in the current tracking runtime, but
-the future implementation must use the following contract. This section is the
-source of truth for replacing the current single-column guard without changing
-crate boundaries.
+PK-001 and PK-002 implement named composite identities in DbSet CRUD,
+Active Record and tracking. The design below records the contract and the
+implementation sequence. [Usage and limits](api.md#composite-keys-in-dbset-crud)
 
 ### Identity Model
 
@@ -1070,4 +1051,4 @@ This design deliberately excludes:
 - SQL generation inside tracking,
 - and Tiberius-specific state in the registry.
 
-Composite-key persistence through DbSet is available. PK-002 tracks the remaining work on tracked identities and Active Record. [DbSet CRUD](api.md#composite-keys-in-dbset-crud)
+Composite-key persistence is available through DbSet, Active Record and tracked entries. [DbSet CRUD](api.md#composite-keys-in-dbset-crud)
