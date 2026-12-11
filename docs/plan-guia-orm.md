@@ -46,6 +46,8 @@ Verified locally. The [relationship guide](relationships.md#choose-the-direction
 
 **Explain writes, tracking and graphs.** Depends on DOC-010 and DOC-013. Compare direct CRUD, insert and update payloads, tracking, `save_changes`, concurrency and graph transactions. Use an order with new lines to demonstrate key propagation, partial edits, unlinking, deletion and rollback. Identify when each operation sends SQL and which mappings and key shapes it supports.
 
+Verified locally. The [write comparison](tracking-unit-of-work.md#choose-when-to-write) covers immediate and deferred writes for derived entities and external maps. The [graph walkthrough](relaciones-y-escritura-de-grafos.md#what-survives-a-rollback) records persisted rows and tracked values after rollback. The order example and graph, composite-key, external CRUD and mapped tracking fixtures ran against SQL Server Developer.
+
 ### DOC-015
 
 **Document policies and auditing.** Depends on DOC-010 and DOC-013. Explain how to declare and activate tenant, soft-delete and audit policies. For reads and writes, identify who supplies predicates and values. Verify a hidden target, a visible root and an audited write. Include joins, eager loading, tracking and raw SQL.

@@ -46,7 +46,7 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 
 ## Persistence
 
-- [Change tracking and unit of work](tracking-unit-of-work.md)
+- [Direct writes, change tracking and unit of work](tracking-unit-of-work.md)
 - [Writing entity graphs](relaciones-y-escritura-de-grafos.md)
 - [Tenancy, soft delete and auditing](entity-policies.md)
 

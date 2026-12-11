@@ -2,6 +2,8 @@
 
 # Save orders and their lines
 
+This walkthrough uses the development API on main. Choose [direct CRUD or a tracked unit of work](tracking-unit-of-work.md#choose-when-to-write) before selecting a graph write path.
+
 <a id="ejemplo-ejecutable"></a>
 
 ## Run the example
@@ -159,6 +161,30 @@ if let Some(mut order) = db.orders.query()
 ```
 
 The context compares persisted identity and original values. Assigning another existing target to an included `belongs_to` reference updates the FK. Assigning `None` unlinks an optional FK and fails for a required FK. A rowversion conflict rolls back the save and preserves pending edits. Reordering the vector or saving twice without further edits adds no writes. Lines excluded by the load filter remain outside the comparison. Removing a line from a vector alone does not authorize deletion. Unlinking, moving and deleting have distinct effects. A required FK needs a valid target or explicit deletion. Multiple paths to a child produce one write, while incompatible assignments produce an error.
+
+## Edit two lines out of ten
+
+The SQL Server fixture starts with ten lines on one order. Its tracked query includes only lines with IDs 1 and 2. Reversing those two elements and saving returns zero. Changing one title and appending a new line produces one update and one insert. After commit there are eleven lines. Every original line except the edited one retains its values and rowversion. A second save returns zero. The eight excluded rows never enter the comparison. [Partial graph fixture](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
+Choose the operation that describes what should happen to an existing line:
+
+| Intent | What to change | Result after saving |
+| --- | --- | --- |
+| Move a line | Assign another existing order to its loaded, tracked `belongs_to` reference | The dependent row's FK changes. |
+| Keep a line without an order | For an optional FK, set the included order reference to `None` | The line remains and its FK becomes SQL NULL. A required FK rejects the change. |
+| Delete the line | Mark the tracked child with `db.lines.remove_tracked(&mut line)` and remove it from the loaded vector | The context applies the entity's delete policy. Removing only the vector element does not schedule a delete. |
+
+If another writer updates a versioned line after it was read, the stale tracked update returns `OrmError::ConcurrencyConflict`. The handle retains the unsaved edit. Read the current database values and reconcile the edit before attempting to save it again. [Concurrency and unlinking tests](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
+## What survives a rollback?
+
+| Operation on main | SQL Server state | What the caller observes |
+| --- | --- | --- |
+| A constraint rejects the second child of an immediate graph insert | The failed graph leaves no parent or child rows. Inside a committable outer transaction, earlier successful writes can still commit. | `insert` returns an error. No partially populated order is returned. |
+| A tracked save inserts one order and two lines, then the outer transaction rolls back | All three inserts are undone. | The tracked order returns to `Added` with its original zero key and two pending lines. Saving again writes three rows and propagates the new order key to both lines. |
+| A filtered tracked edit updates one line and inserts another, then the outer transaction rolls back | Neither change is committed. | The edited title remains pending and the new line's key returns to zero. A subsequent successful save applies both changes once. |
+
+These retry results assume a **confirmed rollback**. Use the transaction context passed to the closure when issuing writes inside `db.transaction(...)`. The integration tests check database row counts as well as in-memory keys. [Graph transaction tests](../crates/sql-orm/tests/stage21_graph_runtime.rs) · [Mapped tracking tests](../crates/sql-orm/tests/mapped_tracking.rs)
 
 <a id="contrato-común-de-escritura"></a>
 

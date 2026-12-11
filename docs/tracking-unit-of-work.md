@@ -1,12 +1,29 @@
 # Tracking Unit Of Work
 
-This document defines the target unit-of-work design for Stage 21. It is the
-implementation guide for replacing wrapper-lifetime persistence with a
-context-owned tracker.
+## Choose when to write
 
-The current implementation now keeps pending `Added`, `Modified` and `Deleted`
-work in registry-owned snapshots after wrapper drop or consume. This document
-does not claim that the runtime has already been stabilized.
+On main, an ordinary read returns a model you can inspect or pass to an explicit write. A tracked read also records original values in the context. Choose the write path according to the data you have and when you want SQL Server to receive it.
+
+| Intent | Derived set | Writable external map | When the write happens |
+| --- | --- | --- | --- |
+| Insert one row | `set.insert(input)` with an `Insertable` payload | `set.insert(&model)` writes insertable scalar columns | When you await `insert`. Use the returned model for generated values. |
+| Update one row | `set.update(key, changeset)` selects the changes to send | `set.update(&model)` sends all updatable columns, using the model's key and configured rowversion | When you await `update`. The return value is an optional updated model. |
+| Delete by a simple key | `set.delete(key)` | `set.delete(key)` | When you await `delete`. The delete policy determines whether the row is physically or logically deleted. |
+| Create a parent and children together | Pass child inputs on a relation-marked `Insertable`, or register the populated entity with `add_tracked` | Register the populated domain model with `add_tracked` | The derived input graph executes at `insert().await`. Registration is synchronous and tracked writes execute at `save_changes().await`. |
+| Edit a loaded graph | Load the intended paths with `include(...).first_tracked()` | Use the same query on the originating mapped set with writable maps registered for the models being edited | The tracked terminal reads. Edits remain pending until `save_changes().await`. |
+
+For example, the published quickstart updates just a user's name. Its `UpdateUser` changeset uses `None` to omit the email field. The awaited call writes the change and returns the updated user if the key matched. [Payload definitions](../examples/quickstart/src/lib.rs) · [Runnable CRUD example](../examples/quickstart/src/main.rs)
+
+```rust
+let updated = db.users.update(saved.id, UpdateUser {
+    email: None,
+    name: Some("Ana Perez".to_owned()),
+}).await?;
+```
+
+**Key shapes.** For a derived entity with a composite key, use the named-key methods such as `update_by_key`, `delete_by_key` or `find_tracked_by_key` and supply every component. Flat derived inserts and tracked scalar changes support composite identities. Parent–child graph writes require single-column keys. An external map's direct update takes its key from the model, while its direct delete accepts a single key. [Composite-key CRUD](api.md#composite-keys-in-dbset-crud) · [External write contract](mapeo-externo-de-entidades.md#write-externally-mapped-models)
+
+**Transaction boundary.** Immediate writes issue SQL inside the current transaction. A result can contain generated keys before the outer transaction commits. For tracked writes, a confirmed rollback restores pending work. See the [order example and rollback results](relaciones-y-escritura-de-grafos.md#what-survives-a-rollback).
 
 ## Editing included entities
 
