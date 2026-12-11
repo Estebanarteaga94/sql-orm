@@ -1,6 +1,6 @@
 # todo-app
 
-Realistic async web example introduced during Stage 14.
+This application demonstrates the ORM in an async HTTP service. For reusable ORM patterns, see the [query builder](../../docs/query-builder.md), [relationship loading](../../docs/navigation.md) and [pool configuration](../../docs/transactions.md#pool-support).
 
 Current state:
 

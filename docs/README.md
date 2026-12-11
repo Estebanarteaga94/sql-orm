@@ -12,7 +12,7 @@ sql-orm maps Rust models to SQL Server. Register entities or external mappings i
 | Save an order and its lines | [Choose immediate insertion or a tracked graph](relaciones-y-escritura-de-grafos.md). |
 | Change the database schema | [Generate a migration, review the SQL and apply it](migrations.md). |
 
-The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the development branch. Check the [unreleased changes](../CHANGELOG.md#unreleased) when choosing an example for your version.
+The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the development branch. Choose an example using the [version matrix](version-compatibility.md). For exact released signatures, consult the [rc.2 rustdoc](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/).
 
 <a id="empezar"></a>
 
@@ -72,6 +72,9 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 
 - [Query builder design](diseno-constructor-consultas.md)
 - [Query extensions](extensiones-consultas.md)
+
+## Audits and planning
+
 - [Repository audit](repository-audit.md)
 - [Stability audit](stability-audit.md)
 - [Historical documentation review](revision-documentacion-orm.md)
@@ -79,3 +82,5 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 - [ORM improvement backlog](tareas-mejoras-orm.md)
 - [Public guide roadmap](plan-guia-orm.md)
 - [Chapter inventory and evidence](inventario-guia.md)
+
+To edit or preview a chapter, see the [contributor instructions](../CONTRIBUTING.md#preview-the-guide).

@@ -25,6 +25,8 @@
 
 A `DbContext` gives your application a typed set for each table. On `main`, you can derive `Entity` on a Rust struct or keep the domain crate independent and declare its table, keys and relationships in an infrastructure crate. Both approaches build parameterized SQL for SQL Server, materialize Rust values and contribute to the same migration snapshot.
 
+Browse the [complete ORM guide](https://github.com/Estebanarteaga94/sql-orm/blob/main/docs/README.md) for the topic menu and examples.
+
 - **Start with a published package.** The quickstart uses `0.2.0-rc.2` and walks through creating a table, inserting a row and reading it back. [Published quickstart](docs/quickstart.md)
 - **Start with the API on main.** The directory example depends on this checkout by path. It applies a migration for a mixed context, inserts a department with its employees and saves an edit to one employee. [Runnable external mapping example](examples/external-mapping/README.md)
 
@@ -631,32 +633,9 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 
 ## Documentation
 
-[ORM guide](docs/README.md) · Browse installation, modeling, queries, writes, operations and API reference by topic.
+Browse the [ORM guide by topic](docs/README.md) for installation, modeling, queries, writes and operations. Check the [version reference](docs/version-compatibility.md) when upgrading from the published package. For type signatures, open the [published API reference](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/).
 
-| Resource | Description |
-|---|---|
-| [Published API docs](https://docs.rs/sql-orm) | Rustdoc for the root public crate |
-| [crates.io package](https://crates.io/crates/sql-orm) | Published package metadata and install snippet |
-| [CLI package](https://crates.io/crates/sql-orm-cli) | Installable migration and database command-line tool |
-| [Core concepts](docs/core-concepts.md) | Repository guide for the mental model and end-to-end flow |
-| [Configuration guide](docs/configuracion.md) | Map an entity, register its set, configure SQL Server timeouts and verify the schema |
-| [Quickstart](docs/quickstart.md) | Repository guide for connection, CRUD, and query builder |
-| [External mapping](examples/external-mapping/README.md) | Domain models, private fields, infrastructure maps and gradual adoption alongside derive |
-| [Code-first guide](docs/code-first.md) | Repository guide for entities, derives, `DbContext`, and metadata |
-| [Public API](docs/api.md) | Repository guide for the public surface exported from the root crate |
-| [Query builder](docs/query-builder.md) | Repository guide for filters, ordering, pagination, joins, includes, and projections |
-| [Query API design](docs/diseno-constructor-consultas.md) and [query macro design](docs/macro-consultas.md) | Current fluent and macro examples on main, followed by the original design and acceptance cases |
-| [Typed aggregations](docs/aggregations.md) | Current scalar/grouped aggregate API, result types and composition limits |
-| [Query correction tasks](docs/query-construction-tasks.md) | Agent-ready fixes and extensions with dependencies and acceptance criteria |
-| [Navigation properties](docs/navigation.md) | Repository guide for `belongs_to`, `has_one`, `has_many`, includes, and limits |
-| [Typed projections](docs/projections.md) | Repository guide for `select(...)`, `all_as::<T>()`, aliases, and DTOs |
-| [Typed raw SQL](docs/raw-sql.md) | Repository guide for `raw<T>()`, `raw_exec()`, parameters, and security |
-| [Relationships](docs/relationships.md) | Repository guide for foreign keys, joins, navigation, and loading |
-| [Transactions](docs/transactions.md) | Repository guide for runtime behavior and pooled transactions |
-| [Migrations](docs/migrations.md) | Repository guide for snapshots, diffs, `migration add`, `database update`, and `database downgrade` |
-| [Entity policies](docs/entity-policies.md) | Repository guide for audit, soft delete, tenant, and limits |
-| [Tracking stability](docs/tracking-stability.md) | Repository guide for stabilization criteria for tracking APIs |
-| [Use from another project](docs/use-without-downloading.md) | Repository guide for using the published crates |
+The workspace crates share this README. The [crate overview](docs/architecture/overview.md#crate-boundaries) identifies the crate responsible for each layer. Contributors can find [design proposals](docs/README.md#design-and-history), [audits](docs/README.md#audits-and-planning) and the [local guide preview](CONTRIBUTING.md#preview-the-guide).
 
 ---
 

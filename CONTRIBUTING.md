@@ -17,7 +17,7 @@ Do not introduce multi-database abstractions in this phase. SQL Server is the on
 
 ## Before Changing Code
 
-Read the operational documentation first:
+Start with the [crate overview](docs/architecture/overview.md) and the [guide inventory](docs/inventario-guia.md) to locate the implementation and its public chapter. Maintainers with a local task board also use these operational notes:
 
 - `docs/instructions.md`
 - `docs/tasks.md`
@@ -29,7 +29,7 @@ If there is a conflict about contracts, metadata shape, or crate responsibilitie
 
 ## Workflow
 
-1. Pick one concrete task from `docs/tasks.md`.
+1. Pick one concrete issue or task. Maintainers using the local board track it in `docs/tasks.md`.
 2. Move it to `En Progreso` before implementation when that file is part of the active tracked workflow.
 3. Inspect the current code before editing.
 4. Make the smallest change that completes the task.

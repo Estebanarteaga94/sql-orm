@@ -1,5 +1,10 @@
 //! Public API surface for the SQL Server code-first ORM.
 //!
+//! The [ORM guide](https://github.com/Estebanarteaga94/sql-orm/blob/main/docs/README.md)
+//! covers installation, mapping, queries and persistence. See the
+//! [version reference](https://github.com/Estebanarteaga94/sql-orm/blob/main/docs/version-compatibility.md)
+//! when choosing between the published package and a development checkout.
+//!
 //! Import [`prelude`] to define a [`DbContext`] and compose typed queries.
 //! Use [`DbSet`] for entities declared with the `Entity` derive. To keep domain
 //! structs in an independent crate, declare an [`entity_mapping`] in infrastructure

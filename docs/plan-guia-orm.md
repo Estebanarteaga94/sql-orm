@@ -76,6 +76,8 @@ Verified locally. The [version reference](version-compatibility.md) identifies p
 
 **Migrate content and preserve historical links.** Depends on DOC-008 through DOC-018. Keep the root README as the entry point. Connect chapters, crate and example READMEs, rustdoc and contributor information. Index design proposals and audits separately. Each old URL or fragment in the inventory should lead to current content or its replacement.
 
+The shared package README, facade rustdoc, examples and contributor guide link to the public chapters. Design proposals and audits have separate menu sections. Local verification covered historical chapter links from the audited revision and the first navigable guide.
+
 ### DOC-020
 
 **Automate documentation checks.** Depends on DOC-008 and expands as chapters land. Build the guide in CI from a clean checkout. Check menu entries, links, fragments and orphan pages. Tie examples to doctests, compile fixtures or SQL Server tests as appropriate. Demonstrate failure on a broken link and on an obsolete signature. Test each walkthrough against its advertised dependency.

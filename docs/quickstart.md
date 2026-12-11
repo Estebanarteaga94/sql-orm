@@ -1,5 +1,7 @@
 <a id="primer-proyecto-con-sql-server"></a>
 
+<a id="quickstart"></a>
+
 # First project with SQL Server
 
 Create a table, insert a row, read it back, update its name and delete it. This walkthrough uses the library and CLI published as `0.2.0-rc.2`. To try an independent domain model on the development branch, follow the [main walkthrough](#first-project-on-main).
