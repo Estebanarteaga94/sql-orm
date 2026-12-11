@@ -100,16 +100,11 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> ComposedQuery<DbSetQuery
     }
 
     /// Enters the graph shape while preserving strict window and filter checks.
-    pub fn include(self, path: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
+    pub fn include<M>(self, path: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
         match self.query {
             Ok(query) => query.include(path),
             Err(error) => DbSetQueryIncludes::failed(error),
         }
-    }
-
-    /// Alias for the typed include.
-    pub fn with(self, path: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
-        self.include(path)
     }
 
     /// Projects one scalar report over all matching rows.

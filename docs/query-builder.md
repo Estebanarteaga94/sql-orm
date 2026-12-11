@@ -21,16 +21,18 @@ inside `query!` uses the same operation.
 
 | Previous call | Current call |
 | --- | --- |
-| `include::<Customer>("customer")?` | `include(o.customer)` for a batched graph, or `include_one(o.customer)?` to preserve the single left join |
-| `include_many::<Item>("items")?` | `include(o.items)` for a batched graph, or `include_many(o.items)?` for explicit join/split strategy controls |
+| `include::<Customer>("customer")?` | `include(o.customer)` for a batched graph, or `include(o.customer.joined())` to preserve the single left join |
+| `include_many::<Item>("items")?` | `include(o.items)` for a batched graph, or `include(o.items.joined())` to request a joined collection |
+| `include_one(o.customer)?` | `include(o.customer.joined())` |
+| `include_many(o.items)?.max_joined_rows(500)` | `include(o.items.joined().max_joined_rows(500))` |
+| `include_many(o.items)?.split_query()` | `include(o.items)` |
 | `where_has::<Item>("items", predicate)?` | `where_has(o.items, predicate)?` |
 | `try_left_join_navigation_as::<Customer>("customer", "buyer")?` | `try_left_join_navigation(o.customer.aliased("buyer"))?` |
 | `load_collection::<Item>(&mut order, "items").await?` | `load_collection(&mut order, o.items).await?` |
 
 Here `o` is `Order::fields()` and `i` is `Item::fields()`. The descriptor
 selects the mapped relationship even when two fields point at the same table.
-Only an explicit SQL alias needs a string. Existing `.with(path)` calls remain
-an alias for `.include(path)`.
+Only an explicit SQL alias needs a string. Migrate `.with(path)` to `.include(path)`.
 
 ## Read guarantees by version
 
@@ -241,7 +243,7 @@ An empty page returns `None`. A root with no children has a loaded empty collect
 ```rust
 let customer = db.customers.query()
     .order_by(Customer::id.asc())
-    .include_many(Customer::fields().orders)?
+    .include(Customer::fields().orders.joined())
     .first().await?;
 ```
 
@@ -249,7 +251,7 @@ Place `take(n)` or `paginate(page)` before or after the include. A window
 orders by root columns and uses the root primary key to break ties. Without
 explicit ordering it uses the root primary key ascending. On an existing
 page, `first()` preserves the offset. Use `where_has` to qualify roots by
-child values and `filter_collection` on the specialized collection loader to restrict the children returned.
+child values and `filter_included` on the include builder to restrict the children returned.
 
 ## Joins And Navigation Loading
 
@@ -291,14 +293,14 @@ aliased public columns such as `Order::total_cents.aliased("orders")`.
 Navigation joins only build SQL joins; they do not materialize related entity
 graphs.
 
-For single navigations, `include_one(relation)` performs eager loading through a
+For single navigations, `include(relation.joined())` performs eager loading through a
 left join and attaches the related row to `Navigation<T>`:
 
 ```rust
 let orders = db
     .orders
     .query()
-    .include_one(Order::fields().customer)?
+    .include(Order::fields().customer.joined())
     .all()
     .await?;
 
@@ -312,7 +314,7 @@ ordering, limits and pagination before `all()` / `first()`:
 let orders = db
     .orders
     .query()
-    .include_one(Order::fields().customer)?
+    .include(Order::fields().customer.joined())
     .filter(Customer::email.aliased("customer").contains("@company.com"))
     .order_by(Customer::email.aliased("customer").asc())
     .take(20)
@@ -333,14 +335,13 @@ entity `tenant` and default `soft_delete` filters are added to the include
 the root row. Tenant-scoped included entities fail closed when the active
 tenant is missing, has a different column, or has an incompatible value.
 
-For explicit joined collection loading and joined-row limits, use `include_many(relation)`:
+For explicit joined collection loading and joined-row limits, use `include(relation.joined())`:
 
 ```rust
 let customers = db
     .customers
     .query()
-    .include_many(Customer::fields().orders)?
-    .max_joined_rows(2_000)
+    .include(Customer::fields().orders.joined().max_joined_rows(2_000))
     .filter(Order::total_cents.aliased("orders").gte(1000_i64))
     .all()
     .await?;
@@ -363,7 +364,7 @@ let order = db.orders.query()
     .first().await?;
 ```
 
-Typed includes use split loading from the first path. The ORM reads the roots once,
+Plain relationship descriptors use batched loading. The ORM reads the roots once,
 then reads each relationship in batches of root keys on the same connection.
 Two items and two payments produce two entries in each collection. A missing
 customer yields an empty navigation. Use `filter_included` on the most recent
@@ -372,20 +373,19 @@ Root ordering, pagination and explicit joins remain available after a chain.
 The same single-column key and transaction isolation rules as split collection
 loading apply.
 
-For an unwindowed `all()`, the default loader groups joined rows by root
+For an unwindowed `all()`, an explicitly joined collection groups joined rows by root
 primary key. For `first()` or a window it selects root identities before
-loading children in batches, even with `join_strategy()`. Explicit joins may
+loading children in batches, even when the descriptor requests a join. Explicit joins may
 qualify a root multiple times but it occupies only one place on the page.
 The joined-row limit applies only when materializing a joined result.
 
-The default join strategy has a safety limit of 10,000 joined rows before
-grouping. Call `max_joined_rows(...)` when the expected cardinality is known,
+Each joined collection defaults to a limit of 10,000. For a standalone joined collection the reader limits physical rows. In a graph with multiple direct relationships each limit counts distinct root–child pairs for its relationship, including a placeholder for each empty root. Call `max_joined_rows(...)` when the expected cardinality is known,
 or `unbounded_join()` only when the caller intentionally accepts the full joined
 result.
 
 ### Split collection loading
 
-In the development version, `split_query().all()` runs the root query, then
+A plain `include(relation).all()` runs the root query, then
 loads children in batches of distinct root keys. A root repeated by an explicit
 join appears once, in first-seen order. Specify a root ordering when order
 matters. An empty root result skips all child reads. Each batch fits the
@@ -394,15 +394,14 @@ statement parameter budget after accounting for policies and child filters.
 ```rust
 let customers = db.customers.query()
     .where_has(Customer::fields().orders, Order::total_cents.gte(1000_i64))?
-    .include_many(Customer::fields().orders)?
-    .split_query()
+    .include(Customer::fields().orders)
     .order_by(Customer::id.asc())
     .all().await?;
 ```
 
 This selects customers with a qualifying order and loads all their visible
 orders. To restrict the collection itself, use
-`.filter_collection(Order::total_cents.aliased("orders").gte(1000_i64))`.
+`.filter_included(Order::total_cents.aliased("orders").gte(1000_i64))`.
 Customers with no qualifying children receive an empty collection. The child
 filter belongs to the include join condition for both strategies. A normal
 `.filter(...)` on a split query addresses the root and its explicit joins.
@@ -439,7 +438,7 @@ Lazy loading remains opt-in only. `LazyNavigation<T>` and `LazyCollection<T>`
 can be used as navigation fields when the model wants loaded/unloaded state,
 but the wrappers do not own a context and never issue queries from accessors,
 `Debug`, `Clone` or comparison. Current loading still happens through explicit
-query APIs: `include(...)`, `include_many(...)` and `load_collection(...)`.
+query APIs: `include(...)` and `load_collection(...)`.
 The default guidance is still to choose includes, explicit loading, joins or
 projections according to the query shape instead of relying on hidden per-row
 queries.
@@ -479,9 +478,7 @@ Scalar aggregates and grouped DTO queries are implemented. See
 | Builder | Filters and joins | Ordering and pagination | Terminals |
 | --- | --- | --- | --- |
 | `DbSetQuery<E>` | Yes | Scalar expression ordering, `take/limit/paginate` | `all`, `first`, `_as` projections, scalar aggregates, existence |
-| `DbSetQueryIncludeOne<E, J>` | Yes | Scalar expression ordering, `take/limit/paginate` | `all`, `first` |
-| `DbSetQueryIncludeMany<E, J>` | Yes | Root ordering, limit, take, paginate | `first/all` |
-| `DbSetQueryIncludes<E>` | Yes | Root ordering, limit, take, paginate | `first/all` |
+| `DbSetQueryIncludes<E>` | Yes | Root ordering, limit, take, paginate | `first/all`, `count/count_distinct`, `exists/any` |
 | `DbSetGroupedQuery<E>` | Row filters and joins before or after `group_by`; `having` filters groups | Aggregate ordering and group pagination | `all_as`, `first_as` |
 
 Entering `group_by` preserves sources, joins and effective filters, but
@@ -503,8 +500,7 @@ column produces a query compilation error before a connection is acquired.
 Use the DTO terminals for these shapes. An include accepts an explicit
 selection of exactly the root columns before adding its navigation columns.
 
-Includes and DTO projections are mutually separate routes. Use `include(...)`
-or `include_many(...)` when the result must be an entity graph with
+Includes and DTO projections are mutually separate routes. Use `include(...)` when the result must be an entity graph with
 `Navigation<T>` / `Collection<T>` populated. Use `select(...).all_as::<T>()`
 when the result must be a flat SQL projection DTO. Raw SQL remains a third
 escape hatch and does not infer navigation metadata or attach navigation
@@ -548,8 +544,7 @@ include joins have the policy behavior described above.
 
 - The public query builder does not accept arbitrary SQL fragments.
 - Navigation joins are explicit and fallible.
-- `include_one(relation)` supports `belongs_to` and `has_one`; `include_many(relation)` supports one `has_many` with root pagination.
-- `include_many(relation)` defaults to join loading with a 10,000 joined-row safety limit. Use `split_query()` for batched collection reads.
+- `include(relation)` batches references and collections. Use `include(relation.joined())` to opt into a join for that relationship.
 - Direct `many_to_many` navigation is rejected; use an explicit join entity until relationship-update semantics are stable.
 - Included `tenant` and `soft_delete` policies use the default visibility only; there is no include-specific visibility override yet.
 - Use `select_aggregate(...)?` for multiple totals in one SELECT. Aggregate arithmetic

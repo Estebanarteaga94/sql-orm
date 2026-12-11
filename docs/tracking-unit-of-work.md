@@ -115,7 +115,7 @@ As of 2026-05-17, the first registry-backed unit-of-work slice is implemented:
   that are already tracked and attaches their registry-owned current snapshots
   to the navigation collection, without registering newly materialized related
   rows automatically.
-- `include(...)`, `include_many(...)` and ordinary `load_collection(...)` now
+- `include(...)` and ordinary `load_collection(...)` now
   use the same registry lookup for related entities that are already tracked in
   the context, without turning navigation materialization into implicit graph
   tracking.
@@ -280,10 +280,9 @@ graphs in the first stable cut.
 
 Current rules:
 
-- `include(...)` and `include_many(...)` materialize ordinary entity values;
+- `include(...)` materializes ordinary entity values;
   they do not automatically register roots or related rows in the tracker.
-- already tracked related rows materialized by `include(...)` and
-  `include_many(...)` are replaced with registry-owned current snapshots when
+- already tracked related rows materialized by `include(...)` are replaced with registry-owned current snapshots when
   the target has a simple primary key present in the registry.
 - `load_collection_tracked(...)` attaches a collection to an already tracked
   root without changing the root state to `Modified`; already tracked related
@@ -303,7 +302,7 @@ Current rules:
 The current identity-map slice is context-owned for tracked entries and shared
 with navigation materialization only as related-entity snapshot replacement.
 Registry-owned pending snapshots remove the immediate wrapper-lifetime blocker,
-and `include(...)`, `include_many(...)`, ordinary `load_collection(...)` and
+and `include(...)`, ordinary `load_collection(...)` and
 `load_collection_tracked(...)` now reuse already tracked related snapshots.
 Root materialization and untracked related rows remain ordinary values.
 
@@ -739,7 +738,7 @@ Rules:
 - `find_tracked(id)` returns an error if another live wrapper is still attached
   to the same persisted identity; callers must detach or drop that wrapper
   before loading the same identity again.
-- navigation materialization through `include(...)`, `include_many(...)`,
+- navigation materialization through `include(...)`,
   `load_collection(...)` and `load_collection_tracked(...)` may clone a
   registry-owned current snapshot for related rows that are already tracked,
   but it does not create a second live tracked handle.

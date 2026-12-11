@@ -327,7 +327,7 @@ combine two aggregate results with an operator.
   added to the query before execution, the local compiler rejects the missing table source before execution.
 - Manual joins do not receive automatic `tenant` or `soft_delete` filters for
   joined entities in this first cut, matching the current query-builder limit.
-- `include(...)` and `include_many(...)` do not expose aggregation methods.
+- An include graph supports `count`, `count_distinct`, `exists` and `any`. Use the grouped builder for aggregate projections.
   Entity graph loading and aggregate DTO materialization remain separate.
 - Projection `select(...)` and grouped aggregate `select_aggregate(...)` are
   separate routes.

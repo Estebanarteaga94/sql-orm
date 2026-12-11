@@ -42,11 +42,11 @@ let filas = db.invoices.query()
 
 ## Includes anidados
 
-En el checkout de desarrollo, `.with(Order::fields().items)` carga una relación directa y permite seguir con `filter`, `order_by`, `paginate` y `first/all`. Para cargar dos relaciones de la misma raíz se encadenan dos llamadas a `with`. El ORM lee primero las raíces y hace una consulta por relación y lote de claves. Repetir un descriptor reutiliza la carga. Una raíz ausente produce `None` y una colección sin coincidencias se materializa vacía. La carga por lotes requiere una clave primaria de raíz de una columna.
+En el checkout de desarrollo, `.include(Order::fields().items)` carga una relación directa y permite seguir con `filter`, `order_by`, `paginate` y `first/all`. Para cargar dos relaciones de la misma raíz se encadenan dos llamadas a `include`. El ORM lee primero las raíces y hace una consulta por relación y lote de claves. Repetir un descriptor reutiliza la carga. Una raíz ausente produce `None` y una colección sin coincidencias se materializa vacía. La carga por lotes requiere una clave primaria de raíz de una columna.
 
 Se puede clonar la consulta con sus filtros para ejecutar `count()` antes de paginar. El total conserva la cardinalidad de los joins explícitos. Si un join produce varias filas por pedido, `count_distinct(Order::fields().id)` cuenta los pedidos únicos. La página usa la clave primaria para resolver empates de orden. [Ejemplo compilado de filtro opcional, total y página](../crates/sql-orm/src/query_contract.md#current-consumer-compile-checked)
 
-**Caso.** Obtener una página de pedidos con todos sus ítems visibles, el producto opcional de cada ítem y los pagos del pedido. El constructor compone descriptores de relación en una ruta con origen, destino y cardinalidad por tramo. La entrada tipada es `.query().with(ruta)`. Los métodos actuales `include` e `include_many` siguen disponibles para relaciones directas.
+**Caso.** Obtener una página de pedidos con todos sus ítems visibles, el producto opcional de cada ítem y los pagos del pedido. El constructor compone descriptores de relación en una ruta con origen, destino y cardinalidad por tramo. La entrada tipada es `.query().include(ruta)`. Una relación directa también admite `.joined()` para cargarla mediante un join.
 
 La ruta indica que `product` parte de un ítem. El filtro de existencia selecciona los pedidos, y la carga de ítems conserva también los ítems visibles que no cumplen ese filtro.
 
@@ -55,8 +55,8 @@ let pedido = Order::fields();
 let item = Item::fields();
 let pedidos = db.orders.query()
     .where_has_relation(pedido.items, item.quantity.gt(5_i64))?
-    .with(pedido.items.then(item.product))
-    .with(pedido.payments)
+    .include(pedido.items.then(item.product))
+    .include(pedido.payments)
     .order_by(Order::id.asc())
     .paginate(page)
     .all().await?;

@@ -222,12 +222,11 @@ Raw SQL remains different: `raw<T>()` does not apply ORM runtime filters automat
 ## Navigation Boundaries
 
 Projection DTOs and navigation loading are intentionally separate. A query that
-uses `include(...)` or `include_many(...)` materializes root entities and
+uses `include(...)` materializes root entities and
 attaches `Navigation<T>` or `Collection<T>` values. It does not expose
 `select(...)`, `all_as::<T>()` or `first_as::<T>()`.
 
-Use `select(...).all_as::<T>()` for flat SQL DTOs. Use `include(...)` /
-`include_many(...)` for entity graphs. If a DTO needs data from related tables,
+Use `select(...).all_as::<T>()` for flat SQL DTOs. Use `include(...)` for entity graphs. If a DTO needs data from related tables,
 build an explicit join and projection with aliases instead of expecting
 navigation wrappers to be populated.
 

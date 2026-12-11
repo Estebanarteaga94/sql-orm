@@ -21,8 +21,8 @@ struct IdRow { id: i64 }
 
 fn invalid(authors: &DbSet<Author>) {
     let f = Author::fields();
-    let _ = authors.query().with(f.books).select_as::<IdRow>(f.id);
-    let _ = authors.query().select_as::<IdRow>(f.id).with(f.books);
+    let _ = authors.query().include(f.books).select_as::<IdRow>(f.id);
+    let _ = authors.query().select_as::<IdRow>(f.id).include(f.books);
     let _ = authors.query().select_as::<IdRow>(f.id).select_as::<IdRow>(f.id);
 }
 

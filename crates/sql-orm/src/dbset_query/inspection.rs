@@ -101,16 +101,3 @@ impl<E: Entity> DbSetGroupedQuery<E> {
         Ok(QueryInspection::single(query.compile_group_rows(terminal)?))
     }
 }
-
-impl<E, J> DbSetQueryIncludeOne<E, J>
-where
-    E: Entity + SoftDeleteEntity + TenantScopedEntity,
-    J: Entity + SoftDeleteEntity + TenantScopedEntity,
-{
-    pub fn inspect(&self, terminal: QueryTerminal) -> Result<QueryInspection, OrmError> {
-        Ok(QueryInspection::single(self.query.compile_rows(
-            &self.effective_select_query()?,
-            terminal.first(),
-        )?))
-    }
-}

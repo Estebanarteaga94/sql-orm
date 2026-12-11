@@ -53,10 +53,10 @@ pub use context::{
     connect_shared_with_config, connect_shared_with_options,
 };
 pub use dbset_query::{
-    AggregateProjections, BatchInspection, CollectionIncludeStrategy, ComposedQuery,
-    DbSetGroupedQuery, DbSetQuery, DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes,
-    Dto, GroupByExpressions, IncludeCardinality, IncludePath, InspectedStatement, QueryInspection,
-    QueryTerminal, Then, Unselected,
+    AggregateProjections, BatchInspection, ComposedQuery, DbSetGroupedQuery, DbSetQuery,
+    DbSetQueryIncludes, Dto, GroupByExpressions, IncludeCardinality, IncludePath, IncludeRequest,
+    InspectedStatement, JoinedRelation, QueryInspection, QueryTerminal, RelationLoadExt, Then,
+    Unselected,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
@@ -150,7 +150,7 @@ pub trait TenantScopedEntity: core::Entity {
 /// Contract generated for entities that can receive an included single
 /// navigation value.
 ///
-/// This is used by `DbSetQuery::include_one(relation)` for `belongs_to` and
+/// This is used by `DbSetQuery::include(relation)` for `belongs_to` and
 /// `has_one` navigations. Collection includes use a different loading strategy
 /// and are intentionally not part of this contract.
 pub trait IncludeNavigation<T>: core::Entity {
@@ -165,7 +165,7 @@ pub trait IncludeNavigation<T>: core::Entity {
 /// Contract generated for entities that can receive an included collection
 /// navigation value.
 ///
-/// This is used by `DbSetQuery::include_many(relation)` for `has_many`
+/// This is used by `DbSetQuery::include(relation)` for `has_many`
 /// navigations. The query layer groups duplicate root rows before assigning
 /// the loaded collection.
 pub trait IncludeCollection<T>: core::Entity {
@@ -970,9 +970,8 @@ pub mod prelude {
     #[cfg(feature = "static-sql")]
     pub use crate::sql;
     pub use crate::{
-        ActiveRecord, ActiveTenant, AggregateProjections, AuditEntity, Collection,
-        CollectionIncludeStrategy, DbContext, DbContextEntitySet, DbSet, DbSetGroupedQuery,
-        DbSetQuery, DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes,
+        ActiveRecord, ActiveTenant, AggregateProjections, AuditEntity, Collection, DbContext,
+        DbContextEntitySet, DbSet, DbSetGroupedQuery, DbSetQuery, DbSetQueryIncludes,
         EntityColumnAliasExt, EntityColumnOrderExt, EntityColumnPredicateExt, EntityState,
         GroupByExpressions, IncludeCollection, IncludeNavigation, IncludePath, LazyCollection,
         LazyNavigation, MigrationModelSource, MssqlConnectionConfig, MssqlHealthCheckOptions,
@@ -980,10 +979,11 @@ pub mod prelude {
         MssqlPoolOptions, MssqlRetryOptions, MssqlSlowQueryOptions, MssqlTimeoutOptions,
         MssqlTracingOptions, Navigation, PageRequest, PredicateCompositionExt, QueryHint,
         QueryInspection, QueryTerminal, RawCommand, RawParam, RawParams, RawQuery, RawSqlExecution,
-        RelationshipCollectionChange, RelationshipNavigationChange, SelectProjections,
-        SharedConnection, SoftDeleteContext, SoftDeleteEntity, SoftDeleteOperation,
-        SoftDeleteProvider, SoftDeleteRequestValues, SoftDeleteValues, TenantContext,
-        TenantScopedEntity, Tracked, model_snapshot_from_source, model_snapshot_json_from_source,
+        RelationLoadExt, RelationshipCollectionChange, RelationshipNavigationChange,
+        SelectProjections, SharedConnection, SoftDeleteContext, SoftDeleteEntity,
+        SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues, SoftDeleteValues,
+        TenantContext, TenantScopedEntity, Tracked, model_snapshot_from_source,
+        model_snapshot_json_from_source,
     };
     pub use crate::{
         AuditContext, AuditOperation, AuditProvider, AuditRequestValues, AuditValues,

@@ -619,7 +619,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | Relationship graph persistence | In rc.2, persist dependents explicitly. The development branch adds tracked dependent inserts, FK moves and optional removal via `SET NULL` for simple foreign keys. See [when writes occur](docs/api.md#when-writes-occur). |
 | Many-to-many navigation | Use an explicit join entity |
 | Lazy loading | No automatic I/O from field access |
-| `include_many(...).split_query()` | The development branch loads children in key batches and preserves root order. [Split collection guide](docs/query-builder.md#split-collection-loading). |
+| `include(relation)` | The development branch loads children in key batches and preserves root order. [Split collection guide](docs/query-builder.md#split-collection-loading). |
 | Query construction | Type/null/projection/alias and pagination validation gaps remain; see [current behavior](docs/query-builder.md) and [Etapa 30 tasks](docs/query-construction-tasks.md) |
 | Raw SQL filters | Tenant and soft-delete filters must be written manually |
 | `database downgrade` | Available through explicit `--target`; requires local checksums and executable `down.sql` |

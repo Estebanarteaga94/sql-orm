@@ -9,8 +9,8 @@ pre-release surfaces.
 ## Unreleased
 
 - **Breaking change.** Navigation APIs take generated relationship descriptors. Use
-  `query.include(User::fields().posts)` for a batched graph. For the previous
-  joined loader, use `include_one(relation)?` or `include_many(relation)?`.
+  `query.include(User::fields().posts)` for a batched graph. For a joined reference or collection,
+  use `include(relation.joined())`. Both return the same graph builder.
   Pass the same descriptors to navigation joins, related subqueries and explicit
   collection loads. [Migration examples](docs/query-builder.md#migrating-relation-names).
 

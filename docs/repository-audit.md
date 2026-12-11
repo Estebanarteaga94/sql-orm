@@ -58,7 +58,7 @@ Verified runtime/query API in the root crate:
 - `DbSetQuery::exists`, `any`, `sum`, `avg`, `min`, `max`, `group_by`
 - `DbSetQuery::inner_join`, `left_join`, `join`
 - `DbSetQuery::try_inner_join_navigation`, `try_left_join_navigation` with typed descriptors and optional aliases
-- `DbSetQuery::include`, `include_one`, `include_many`
+- `DbSetQuery::include` with plain or joined relationship descriptors
 - `DbSetQuery::select`, `all_as::<T>()`, `first_as::<T>()`
 - `DbSetQuery::with_deleted`, `only_deleted`
 - `DbSetGroupedQuery::select_aggregate`, `try_select_aggregate`, `having`, `order_by`, `all_as::<T>()`, `first_as::<T>()`

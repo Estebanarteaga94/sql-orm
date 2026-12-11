@@ -239,7 +239,7 @@ Common query methods:
 - `left_join::<T>(...)`
 - `try_inner_join_navigation(relation)` and `try_left_join_navigation(relation)`
 - `include(path)` for batched graphs
-- `include_one(relation)?` and `include_many(relation)?` for specialized loaders
+- `include(relation.joined())` for a joined reference or collection
 - `select(...)`
 - `all().await`
 - `first().await`
@@ -267,14 +267,12 @@ system does not yet enforce that rule. The
 validation gaps; [Etapa 30](query-construction-tasks.md)
 tracks their correction.
 
-`include_one(relation)` load one `belongs_to` /
-`has_one` navigation. `include_many(relation)`
-load one `has_many` navigation. Unwindowed `all()` defaults to a join with
-a 10,000 joined-row limit. Use `max_joined_rows(...)` or `unbounded_join()`
-to configure it, or `split_query()` for batched child reads. Collection
-`first()`, `take(n)`, `limit(n)` and `paginate(page)` select ordered roots
-before loading children in batches. Use `filter_collection(...)` to restrict
-children while retaining roots. Both include builders accept another independent navigation. A chain uses one root read and batched reads per relationship.
+A direct relationship can request a left join with `include(relation.joined())`.
+For collections, `relation.joined().max_joined_rows(n)` customizes the default
+limit of 10,000. A window over joined collections selects ordered roots first,
+then loads children in batches. Use `filter_included(...)` to restrict the
+most recently included relationship while retaining roots. Chain further
+includes, filters, ordering and terminals on the same builder.
 Root policies are applied to the effective query predicate, while
 included-entity `tenant` and default `soft_delete` policies are applied to the
 include join predicate.
@@ -325,15 +323,13 @@ policy permits only one live `Tracked<T>` handle for the same persisted
 identity in one context; attempting to load another live handle returns an
 `OrmError` and asks the caller to detach or drop the existing handle first.
 `load_collection_tracked(...)`
-also consults those snapshots for already tracked related rows. `include(...)`,
-`include_many(...)` and ordinary `load_collection(...)` now reuse those
+also consults those snapshots for already tracked related rows. `include(...)` and ordinary `load_collection(...)` now reuse those
 registry-owned related snapshots when a related entity with the same simple
 primary key is already tracked in the context. This is snapshot replacement,
 not graph tracking: newly materialized related rows are not registered
 automatically.
 
-Navigation includes are not projection builders. After `include(...)` or
-`include_many(...)`, the returned builder does not expose `select(...)`,
+Navigation includes are not projection builders. After `include(...)`, the returned builder does not expose `select(...)`,
 `all_as::<T>()` or `first_as::<T>()`; use plain `DbSetQuery` with explicit
 joins for DTO projections, or raw SQL for fully manual result shapes.
 

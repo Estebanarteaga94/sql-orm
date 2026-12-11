@@ -87,6 +87,74 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let o = Order::fields();
     let l = Line::fields();
     let p = Product::fields();
+    let joined = tx
+        .orders
+        .query()
+        .include(o.lines.joined().max_joined_rows(13))
+        .include(o.payments.joined().max_joined_rows(3))
+        .order_by(o.id.asc());
+    assert!(joined.inspect(QueryTerminal::All)?.batches.is_empty());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let rows = joined
+        .clone()
+        .all()
+        .with_subscriber(Starts::Count(reads.clone()))
+        .await?;
+    assert_eq!(reads.swap(0, Ordering::Relaxed), 1);
+    assert_eq!(
+        (
+            rows.len(),
+            rows[0].lines.as_slice().len(),
+            rows[0].payments.as_slice().len()
+        ),
+        (2, 12, 2)
+    );
+    assert!(rows[1].lines.as_slice().is_empty());
+    assert_eq!(
+        joined
+            .clone()
+            .filter(l.id.aliased("lines").gt(0))
+            .count()
+            .await?,
+        1
+    );
+    let window = joined
+        .clone()
+        .filter(l.id.aliased("lines").eq(1))
+        .paginate(PageRequest::new(1, 1));
+    assert_eq!(window.inspect(QueryTerminal::All)?.batches.len(), 2);
+    let page = window.all().await?;
+    assert_eq!((page.len(), page[0].lines.as_slice().len()), (1, 12));
+    let overflow = tx
+        .orders
+        .query()
+        .include(o.lines.joined().max_joined_rows(100))
+        .include(o.payments.joined().max_joined_rows(2))
+        .all()
+        .await
+        .unwrap_err();
+    assert!(overflow.message().contains("payments"), "{overflow}");
+    let mixed = tx
+        .orders
+        .query()
+        .include(o.payments)
+        .include(o.lines.joined().max_joined_rows(13))
+        .filter(l.id.aliased("lines").eq(1));
+    assert_eq!(mixed.inspect(QueryTerminal::All)?.batches.len(), 1);
+    let rows = mixed
+        .all()
+        .with_subscriber(Starts::Count(reads.clone()))
+        .await?;
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        (
+            rows.len(),
+            rows[0].lines.as_slice().len(),
+            rows[0].payments.as_slice().len()
+        ),
+        (1, 1, 2)
+    );
+
     let path = o.lines.then(l.product);
     let inspected = tx
         .orders
@@ -233,7 +301,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let deep = tx
         .orders
         .query()
-        .with(path.then(p.children))
+        .include(path.then(p.children))
         .filter(o.id.eq(1))
         .first()
         .await?

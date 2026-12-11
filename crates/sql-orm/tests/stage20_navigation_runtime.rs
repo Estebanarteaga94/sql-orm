@@ -132,7 +132,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let user_with_profile = db
             .users
             .query()
-            .include_one(RuntimeUser::fields().profile)?
+            .include(RuntimeUser::fields().profile.joined())
             .filter(Predicate::eq(
                 Expr::from(RuntimeUser::id),
                 Expr::value(SqlValue::I64(1)),
@@ -152,7 +152,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let user_without_profile = db
             .users
             .query()
-            .include_one(RuntimeUser::fields().profile)?
+            .include(RuntimeUser::fields().profile.joined())
             .filter(Predicate::eq(
                 Expr::from(RuntimeUser::id),
                 Expr::value(SqlValue::I64(2)),
@@ -168,7 +168,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let post_with_user = db
             .posts
             .query()
-            .include_one(RuntimePost::fields().user)?
+            .include(RuntimePost::fields().user.joined())
             .filter(Predicate::eq(
                 Expr::from(RuntimePost::id),
                 Expr::value(SqlValue::I64(100)),
@@ -187,8 +187,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let overflow = db
             .users
             .query()
-            .include_many(RuntimeUser::fields().posts)?
-            .max_joined_rows(2)
+            .include(RuntimeUser::fields().posts.joined().max_joined_rows(2))
             .all()
             .await
             .unwrap_err();
@@ -197,7 +196,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let users_with_posts = db
             .users
             .query()
-            .include_many(RuntimeUser::fields().posts)?
+            .include(RuntimeUser::fields().posts.joined())
             .filter(Predicate::eq(
                 Expr::from(RuntimeUser::id),
                 Expr::value(SqlValue::I64(1)),
@@ -218,8 +217,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let users_with_all_posts = db
             .users
             .query()
-            .include_many(RuntimeUser::fields().posts)?
-            .max_joined_rows(3)
+            .include(RuntimeUser::fields().posts.joined().max_joined_rows(3))
             .order_by(RuntimeUser::id.asc())
             .all()
             .await?;
@@ -272,7 +270,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let bounded_nested_post = db
             .posts
             .query()
-            .include_one(RuntimePost::fields().user)?
+            .include(RuntimePost::fields().user.joined())
             .filter(Predicate::eq(
                 Expr::from(RuntimePost::id),
                 Expr::value(SqlValue::I64(101)),
@@ -293,7 +291,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
         let mut bounded_nested_root = db
             .users
             .query()
-            .include_one(RuntimeUser::fields().profile)?
+            .include(RuntimeUser::fields().profile.joined())
             .filter(Predicate::eq(
                 Expr::from(RuntimeUser::id),
                 Expr::value(SqlValue::I64(1)),
@@ -755,7 +753,7 @@ async fn qry010_check_complete_collection(db: &RuntimeNavigationDb) -> Result<()
     let users = db
         .users
         .query()
-        .include_many(RuntimeUser::fields().posts)?
+        .include(RuntimeUser::fields().posts.joined())
         .where_has(RuntimeUser::fields().posts, matching())?
         .all()
         .await?;
@@ -847,8 +845,7 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
             .users
             .query()
             .try_inner_join_navigation(RuntimeUser::fields().posts.aliased("dup"))?
-            .include_many(RuntimeUser::fields().posts.aliased("loaded"))?
-            .split_query()
+            .include(RuntimeUser::fields().posts.aliased("loaded"))
             .order_by(RuntimeUser::id.desc())
             .all()
             .with_subscriber(subscriber())
@@ -868,9 +865,9 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
         let graph = tx
             .users
             .query()
-            .include_many(RuntimeUser::fields().posts)?
-            .include_one(RuntimeUser::fields().profile)?
-            .include_many(RuntimeUser::fields().payments)?
+            .include(RuntimeUser::fields().posts)
+            .include(RuntimeUser::fields().profile)
+            .include(RuntimeUser::fields().payments)
             .order_by(RuntimeUser::id.asc())
             .first()
             .with_subscriber(subscriber())
@@ -890,9 +887,8 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
         let roots = tx
             .users
             .query()
-            .include_many(RuntimeUser::fields().posts)?
-            .split_query()
-            .filter_collection(RuntimePost::id.aliased("posts").is_in(allowed))
+            .include(RuntimeUser::fields().posts)
+            .filter_included(RuntimePost::id.aliased("posts").is_in(allowed))
             .order_by(RuntimeUser::id.asc())
             .all()
             .with_subscriber(subscriber())
@@ -906,8 +902,7 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
             .users
             .query()
             .filter(RuntimeUser::id.eq(-1_i64))
-            .include_many(RuntimeUser::fields().posts)?
-            .split_query()
+            .include(RuntimeUser::fields().posts)
             .all()
             .with_subscriber(subscriber())
             .await?;
@@ -969,7 +964,7 @@ async fn api003_check_typed_graph(connection: &str) -> Result<(), OrmError> {
         );
     }
 
-    let base = base.with(f.profile).with(f.posts);
+    let base = base.include(f.profile).include(f.posts);
     let optional_filter = |mut graph: DbSetQueryIncludes<RuntimeUser>, name: Option<&str>| {
         if let Some(name) = name {
             graph = graph.filter(f.name.eq(name));
@@ -1007,7 +1002,7 @@ async fn api003_check_typed_graph(connection: &str) -> Result<(), OrmError> {
         .query()
         .filter(f.id.gt(500))
         .try_inner_join_navigation(RuntimeUser::fields().posts.aliased("matched"))?;
-    let graph = joined.clone().with(f.posts);
+    let graph = joined.clone().include(f.posts);
     assert_eq!(joined.count().await?, 31);
     assert_eq!(graph.clone().count().with_subscriber(trace()).await?, 31);
     assert_eq!(
@@ -1018,7 +1013,7 @@ async fn api003_check_typed_graph(connection: &str) -> Result<(), OrmError> {
     let error = db
         .users
         .query()
-        .with(f.posts)
+        .include(f.posts)
         .take(3)
         .paginate(PageRequest::new(1, 2))
         .all()
@@ -1048,7 +1043,7 @@ async fn qry012_check_collection_root_windows(db: &RuntimeNavigationDb) -> Resul
         .users
         .query()
         .filter(RuntimeUser::id.eq(3_i64))
-        .include_many(RuntimeUser::fields().posts)?
+        .include(RuntimeUser::fields().posts.joined())
         .first()
         .await?
         .expect("three-post user");
@@ -1062,7 +1057,7 @@ async fn qry012_check_collection_root_windows(db: &RuntimeNavigationDb) -> Resul
             .query()
             .filter(RuntimeUser::id.gt(2_i64))
             .try_left_join_navigation(RuntimeUser::fields().posts.aliased("matches"))?
-            .include_many(RuntimeUser::fields().posts)?
+            .include(RuntimeUser::fields().posts.joined())
             .order_by(RuntimeUser::name.asc())
             .paginate(PageRequest::new(number, 1)))
     };
@@ -1092,9 +1087,9 @@ async fn qry013_check_independent_paths(db: &RuntimeNavigationDb) -> Result<(), 
         .users
         .query()
         .filter(RuntimeUser::id.is_in([1_i64, 4]))
-        .include_one(RuntimeUser::fields().profile)?
-        .include_many(RuntimeUser::fields().posts)?
-        .include_many(RuntimeUser::fields().payments.aliased("p"))?
+        .include(RuntimeUser::fields().profile)
+        .include(RuntimeUser::fields().posts)
+        .include(RuntimeUser::fields().payments.aliased("p"))
         .filter_included(RuntimePayment::id.aliased("p").lt(22_i64))
         .order_by(RuntimeUser::id.asc())
         .all()

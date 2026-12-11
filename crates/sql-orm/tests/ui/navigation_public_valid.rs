@@ -99,8 +99,7 @@ fn main() {
         let _single_include = db
             .posts
             .query()
-            .include_one(Post::fields().user)
-            .unwrap()
+            .include(Post::fields().user.joined())
             .filter(User::id.aliased("user").gt(0_i64))
             .order_by(User::id.aliased("user").asc())
             .take(10);
@@ -108,16 +107,13 @@ fn main() {
         let _has_one_include = db
             .users
             .query()
-            .include_one(User::fields().profile)
-            .unwrap()
+            .include(User::fields().profile.joined())
             .first();
 
         let _collection_include = db
             .users
             .query()
-            .include_many(User::fields().posts)
-            .unwrap()
-            .max_joined_rows(500)
+            .include(User::fields().posts.joined().max_joined_rows(500))
             .filter(Post::id.aliased("posts").gt(0_i64))
             .all();
 
@@ -155,8 +151,7 @@ fn main() {
             .query()
             .try_left_join_navigation(UserRole::fields().role.aliased("role"))
             .unwrap()
-            .include_one(UserRole::fields().user)
-            .unwrap()
+            .include(UserRole::fields().user.joined())
             .filter(Role::id.aliased("role").gt(0_i64));
     };
 }

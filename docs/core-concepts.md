@@ -199,9 +199,9 @@ The current public loading surface is explicit:
 - navigation joins can be inferred from metadata with
   `try_inner_join_navigation(...)`, `try_left_join_navigation(...)` with typed relationship descriptors;
 - `include(relation)` loads singular, collection and nested paths in batches.
-- `include_one(relation)` eager-loads one `belongs_to` or
+- `include(relation.joined())` eager-loads one `belongs_to` or
   `has_one` navigation through a left join;
-- `include_many(relation)` eager-loads one
+- `include(relation.joined())` eager-loads one
   `has_many` collection through a join grouped by root primary key;
 - `DbSet::load_collection(...)` and `DbSet::load_collection_tracked(...)`
   explicitly load a `has_many` collection from a materialized root.

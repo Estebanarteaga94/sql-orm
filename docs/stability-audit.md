@@ -107,7 +107,7 @@ Public rustdoc already marks the same stability boundaries:
 - `DbContext::transaction(...)` supports direct connections and, with
   `pool-bb8`, contexts created from `from_pool(...)` by pinning one physical
   pooled connection for the closure.
-- `DbSetQueryIncludeMany::split_query()` selects batched reads for simple keys.
+- `include(relation)` selects batched reads for simple keys.
 
 No additional public rustdoc surface was found that presents the deferred
 items above as stable.

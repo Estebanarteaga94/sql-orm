@@ -271,7 +271,7 @@ There must not be two independent persistence routes for the same tracked row.
 The first stable tracking cut includes a narrow relationship-persistence
 boundary:
 
-- `include(...)` and `include_many(...)` may materialize ordinary values
+- `include(...)` may materialize ordinary values
   without registering them automatically,
 - explicit tracked loads may attach values to a root without marking the root
   as modified,

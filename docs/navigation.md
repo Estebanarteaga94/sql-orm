@@ -225,14 +225,14 @@ joined loaders and aliases.
 
 ## Eager Loading Single Navigations
 
-Use `include_one(relation)` for one `belongs_to` or
+Use `include(relation.joined())` for one `belongs_to` or
 `has_one` navigation.
 
 ```rust
 let posts = db
     .posts
     .query()
-    .include_one(Post::fields().user)?
+    .include(Post::fields().user.joined())
     .filter(User::name.aliased("user").contains("Ana"))
     .all()
     .await?;
@@ -240,7 +240,7 @@ let posts = db
 let author = posts[0].user.as_ref();
 ```
 
-`include_one(relation)?` uses a `LEFT JOIN`, projects root columns normally, projects
+`include(relation.joined())` uses a `LEFT JOIN`, projects root columns normally, projects
 included columns with internal aliases, materializes the included row with
 `FromRow`, and attaches it through the generated `IncludeNavigation<T>`
 contract.
@@ -264,15 +264,14 @@ It intentionally does not expose `select(...)`, `all_as::<T>()` or
 
 ## Eager Loading Collections
 
-Use `include_many(relation)` for one `has_many`
+Use `include(relation.joined())` for one `has_many`
 navigation.
 
 ```rust
 let users = db
     .users
     .query()
-    .include_many(User::fields().posts)?
-    .max_joined_rows(2_000)
+    .include(User::fields().posts.joined().max_joined_rows(2_000))
     .filter(Post::title.aliased("posts").contains("release"))
     .all()
     .await?;
@@ -299,8 +298,7 @@ before issuing the next request on that connection. Options include:
 
 - `max_joined_rows(n)` to set a known bound.
 - `unbounded_join()` to explicitly accept an unbounded joined result.
-- `join_strategy()` to select the join strategy.
-- `split_query()` to load roots and then fetch children by key batch.
+- Pass the plain descriptor to `include` to load children in key batches.
 
 See the batching, filtering and transaction rules in the
 [split collection guide](query-builder.md#split-collection-loading).
@@ -363,7 +361,7 @@ Use `.include(u.posts.then(Post::fields().user))` to load a nested path. You can
 let mut user = db
     .users
     .query()
-    .include_one(User::fields().profile)?
+    .include(User::fields().profile.joined())
     .filter(User::id.eq(1_i64))
     .first()
     .await?
@@ -470,7 +468,7 @@ Navigation loading does not make change tracking graph-aware.
 
 Current rules:
 
-- `include(...)` and `include_many(...)` return ordinary entity values.
+- `include(...)` returns ordinary entity values.
 - included roots and related entities are not automatically registered in the
   tracking registry.
 - included related entities reuse registry-owned current snapshots when the
@@ -535,9 +533,9 @@ Without `KEEP_TEST_TABLES=1`, the test drops those tables after it finishes.
 
 ## Limits
 
-- `include_one(relation)` loads one `belongs_to` or `has_one` navigation.
-- `include_many(relation)` loads one `has_many` navigation.
-- Collection includes default to join loading for unwindowed reads and page by root identity.
+- `include(relation.joined())` loads one `belongs_to` or `has_one` navigation.
+- `include(relation.joined())` loads one `has_many` navigation.
+- Collections load in batches by default. Windowed reads page by root identity.
 - Split collection loading supports single-column primary and relationship keys.
 - explicit loading supports `has_many` only.
 - explicit loading currently requires simple root primary keys.

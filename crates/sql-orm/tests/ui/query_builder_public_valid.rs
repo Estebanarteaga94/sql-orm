@@ -100,8 +100,7 @@ fn main() {
         let _include_query = db
             .orders
             .query()
-            .include_one(Order::fields().user)
-            .unwrap()
+            .include(Order::fields().user.joined())
             .filter(User::id.aliased("user").gt(0_i64))
             .order_by(User::id.aliased("user").desc())
             .take(5);
@@ -109,26 +108,19 @@ fn main() {
         let _include_many_query = db
             .users
             .query()
-            .include_many(User::fields().orders)
-            .unwrap()
-            .join_strategy()
-            .max_joined_rows(1_000)
+            .include(User::fields().orders.joined().max_joined_rows(1_000))
             .filter(Order::total_cents.aliased("orders").gte(1000_i64))
             .order_by(Order::total_cents.aliased("orders").desc());
 
         let _include_many_split_query = db
             .users
             .query()
-            .include_many(User::fields().orders)
-            .unwrap()
-            .split_query();
+            .include(User::fields().orders);
 
         let _include_many_unbounded_join = db
             .users
             .query()
-            .include_many(User::fields().orders)
-            .unwrap()
-            .unbounded_join();
+            .include(User::fields().orders.joined().unbounded_join());
 
         let mut user = User {
             id: 1,

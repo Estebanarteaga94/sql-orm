@@ -62,7 +62,7 @@ where
                 let mut query = DbSetQuery::<J>::new(None, SelectQuery::from_entity::<J>());
                 query.active_tenant = graph.query.active_tenant.clone();
                 query.tracking_registry = graph.query.tracking_registry.clone();
-                Box::new(DbSetQueryIncludes::new(query))
+                Box::new(DbSetQueryIncludes::from_query(query))
             });
             let child = nested
                 .as_any_mut()

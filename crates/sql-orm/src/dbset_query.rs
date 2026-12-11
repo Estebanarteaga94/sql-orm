@@ -3,7 +3,10 @@ pub use inspection::{BatchInspection, InspectedStatement, QueryInspection, Query
 mod composed;
 pub use composed::{ComposedQuery, Dto, Unselected};
 mod split_collection;
-pub use split_collection::{DbSetQueryIncludes, IncludeCardinality, IncludePath, Then};
+pub use split_collection::{
+    DbSetQueryIncludes, IncludeCardinality, IncludePath, IncludeRequest, JoinedRelation,
+    RelationLoadExt, Then,
+};
 
 use crate::context::{ActiveTenant, SharedConnection};
 use crate::page_request::PageRequest;
@@ -11,18 +14,15 @@ use crate::query_alias::AliasedEntityColumn;
 use crate::query_projection::{
     SelectProjections, validate_entity_projection, validate_include_projection,
 };
-use crate::{
-    IncludeCollection, IncludeNavigation, SoftDeleteEntity, TenantScopedEntity,
-    TrackingRegistryHandle,
-};
+use crate::{SoftDeleteEntity, TenantScopedEntity, TrackingRegistryHandle};
 use sql_orm_core::{
-    ColumnMetadata, Entity, EntityColumn, EntityMetadata, FromRow, NavigationKind, OrmError, Row,
-    SqlServerType, SqlTypeMapping, SqlValue,
+    ColumnMetadata, Entity, EntityColumn, EntityMetadata, FromRow, OrmError, Row, SqlServerType,
+    SqlTypeMapping, SqlValue,
 };
 use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
-    ColumnRef, ExistsQuery, Expr, Join, JoinType, Pagination, Predicate, SelectProjection,
-    SelectQuery, SortExpr, TableRef,
+    ColumnRef, ExistsQuery, Expr, Join, JoinType, Pagination, Predicate, SelectQuery, SortExpr,
+    TableRef,
 };
 use sql_orm_sqlserver::{ReadOperandTypes, SqlServerCompiler};
 use std::collections::BTreeSet;
@@ -65,16 +65,6 @@ enum SoftDeleteVisibility {
     Default,
     WithDeleted,
     OnlyDeleted,
-}
-
-/// Loading strategy for a `has_many` collection include.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CollectionIncludeStrategy {
-    /// Load roots and related rows through one `LEFT JOIN`, then group joined
-    /// rows by the root primary key.
-    Join,
-    /// Loads roots first, then related rows in batches of keys.
-    SplitQuery,
 }
 
 const DEFAULT_INCLUDE_MANY_JOIN_ROW_LIMIT: usize = 10_000;
@@ -272,86 +262,6 @@ impl<E: Entity> DbSetQuery<E> {
         relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
         self.try_join_navigation::<J>(relation.name(), JoinType::Left, relation.alias())
-    }
-
-    /// Includes a single related entity through a `belongs_to` or `has_one`
-    /// navigation.
-    ///
-    /// This first eager-loading cut uses a left join and materializes the
-    /// related row into `Navigation<J>`. Collection navigations (`has_many`)
-    /// are intentionally rejected because they need grouping or split-query
-    /// semantics.
-    pub fn include_one<J: Entity>(
-        self,
-        relation: crate::Relation<E, J, crate::ToOne>,
-    ) -> Result<DbSetQueryIncludeOne<E, J>, OrmError> {
-        let navigation = relation.name();
-        let alias = relation.alias().unwrap_or(navigation);
-        let metadata = E::metadata();
-        let navigation_metadata = metadata.navigation(navigation).ok_or_else(|| {
-            OrmError::compile(format!(
-                "entity `{}` does not declare navigation `{}`",
-                metadata.rust_name, navigation
-            ))
-        })?;
-
-        if !matches!(
-            navigation_metadata.kind,
-            NavigationKind::BelongsTo | NavigationKind::HasOne
-        ) {
-            return Err(OrmError::compile(format!(
-                "include only supports belongs_to and has_one navigations; `{}` is {:?}",
-                navigation_metadata.rust_field, navigation_metadata.kind
-            )));
-        }
-
-        validate_include_projection::<E>(&self.select_query)?;
-        let include_join_index = self.select_query.joins.len();
-        Ok(DbSetQueryIncludeOne {
-            include_join_index,
-            query: self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))?,
-            navigation,
-            alias,
-            _target: core::marker::PhantomData,
-        })
-    }
-
-    /// Includes a collection navigation through a `has_many` relationship.
-    ///
-    /// Unwindowed reads default to join loading. First-row and paginated reads
-    /// select roots first and load their collections in key batches.
-    pub fn include_many<J: Entity>(
-        self,
-        relation: crate::Relation<E, J, crate::ToMany>,
-    ) -> Result<DbSetQueryIncludeMany<E, J>, OrmError> {
-        let navigation = relation.name();
-        let alias = relation.alias().unwrap_or(navigation);
-        let metadata = E::metadata();
-        let navigation_metadata = metadata.navigation(navigation).ok_or_else(|| {
-            OrmError::compile(format!(
-                "entity `{}` does not declare navigation `{}`",
-                metadata.rust_name, navigation
-            ))
-        })?;
-
-        if !matches!(navigation_metadata.kind, NavigationKind::HasMany) {
-            return Err(OrmError::compile(format!(
-                "include_many only supports has_many navigations; `{}` is {:?}",
-                navigation_metadata.rust_field, navigation_metadata.kind
-            )));
-        }
-
-        validate_include_projection::<E>(&self.select_query)?;
-        let include_join_index = self.select_query.joins.len();
-        Ok(DbSetQueryIncludeMany {
-            include_join_index,
-            query: self.try_join_navigation::<J>(navigation, JoinType::Left, Some(alias))?,
-            navigation,
-            alias,
-            strategy: CollectionIncludeStrategy::Join,
-            join_row_limit: Some(DEFAULT_INCLUDE_MANY_JOIN_ROW_LIMIT),
-            _target: core::marker::PhantomData,
-        })
     }
 
     /// Adds an ordering expression.
@@ -1196,401 +1106,6 @@ impl<E: Entity> core::fmt::Debug for DbSetGroupedQuery<E> {
     }
 }
 
-/// Query builder returned by `DbSetQuery::include_one(relation)` for a single
-/// included navigation.
-pub struct DbSetQueryIncludeOne<E: Entity, J: Entity> {
-    include_join_index: usize,
-    query: DbSetQuery<E>,
-    navigation: &'static str,
-    alias: &'static str,
-    _target: core::marker::PhantomData<fn() -> J>,
-}
-
-impl<E: Entity, J: Entity> DbSetQueryIncludeOne<E, J> {
-    /// Restricts this included relationship while retaining the root.
-    pub fn filter_included(mut self, filter: Predicate) -> Self {
-        let join = &mut self.query.select_query.joins[self.include_join_index];
-        join.on = Predicate::and(vec![join.on.clone(), filter]);
-        self
-    }
-
-    /// Filters by a generated relation, inferring its target from the descriptor.
-    pub fn where_has_relation<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
-        self,
-        relation: crate::Relation<E, K, C>,
-        filter: Predicate,
-    ) -> Result<Self, OrmError> {
-        self.where_has(relation, filter)
-    }
-
-    /// Filters roots by related rows while preserving the include's own join.
-    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
-        mut self,
-        relation: crate::Relation<E, K, C>,
-        filter: Predicate,
-    ) -> Result<Self, OrmError> {
-        self.query = self.query.where_has(relation, filter)?;
-        Ok(self)
-    }
-
-    /// Returns each distinct projected join row once before materialization.
-    pub fn distinct(mut self) -> Self {
-        self.query = self.query.distinct();
-        self
-    }
-
-    /// Adds a predicate after configuring the include.
-    pub fn filter(mut self, predicate: Predicate) -> Self {
-        self.query = self.query.filter(predicate);
-        self
-    }
-
-    /// Adds an explicit join after configuring the include.
-    pub fn join(mut self, join: Join) -> Self {
-        self.query = self.query.join(join);
-        self
-    }
-
-    /// Adds an explicit `INNER JOIN` after configuring the include.
-    pub fn inner_join<K: Entity>(mut self, on: Predicate) -> Self {
-        self.query = self.query.inner_join::<K>(on);
-        self
-    }
-
-    /// Adds an explicit `LEFT JOIN` after configuring the include.
-    pub fn left_join<K: Entity>(mut self, on: Predicate) -> Self {
-        self.query = self.query.left_join::<K>(on);
-        self
-    }
-
-    /// Adds an ordering expression after configuring the include.
-    pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
-        self.query = self.query.order_by(order);
-        self
-    }
-
-    /// Limits the number of returned rows with zero offset.
-    pub fn limit(mut self, limit: u64) -> Self {
-        self.query = self.query.limit(limit);
-        self
-    }
-
-    /// Alias for `limit(...)`.
-    pub fn take(self, limit: u64) -> Self {
-        self.limit(limit)
-    }
-
-    /// Applies page-based pagination after configuring the include.
-    pub fn paginate(mut self, request: PageRequest) -> Self {
-        self.query = self.query.paginate(request);
-        self
-    }
-
-    /// Includes logically deleted root rows for entities with `soft_delete`.
-    ///
-    /// This affects only the root entity `E`; included entities still apply
-    /// their own default `soft_delete` visibility inside the include join.
-    pub fn with_deleted(mut self) -> Self {
-        self.query = self.query.with_deleted();
-        self
-    }
-
-    /// Returns only logically deleted root rows for entities with `soft_delete`.
-    ///
-    /// This affects only the root entity `E`; included entities still apply
-    /// their own default `soft_delete` visibility inside the include join.
-    pub fn only_deleted(mut self) -> Self {
-        self.query = self.query.only_deleted();
-        self
-    }
-
-    /// Executes the query and materializes root entities with one included
-    /// navigation attached.
-    pub async fn all(self) -> Result<Vec<E>, OrmError>
-    where
-        E: FromRow + IncludeNavigation<J> + Send + SoftDeleteEntity + TenantScopedEntity,
-        J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
-    {
-        let navigation = self.navigation;
-        let alias = self.alias;
-        let tracking_registry = self.query.tracking_registry.clone();
-        let compiled = self
-            .query
-            .compile_rows(&self.effective_select_query()?, false)?;
-        let shared_connection = self.query.require_connection()?;
-        let mut connection = shared_connection.lock().await?;
-        connection
-            .fetch_all_with(compiled, move |row| {
-                materialize_include_one::<E, J>(&row, navigation, alias, tracking_registry.as_ref())
-            })
-            .await
-    }
-
-    /// Executes the query and materializes the first root entity with one
-    /// included navigation attached, if any.
-    pub async fn first(self) -> Result<Option<E>, OrmError>
-    where
-        E: FromRow + IncludeNavigation<J> + Send + SoftDeleteEntity + TenantScopedEntity,
-        J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
-    {
-        let navigation = self.navigation;
-        let alias = self.alias;
-        let tracking_registry = self.query.tracking_registry.clone();
-        let compiled = self
-            .query
-            .compile_rows(&self.effective_select_query()?, true)?;
-        let shared_connection = self.query.require_connection()?;
-        let mut connection = shared_connection.lock().await?;
-        connection
-            .fetch_one_with(compiled, move |row| {
-                materialize_include_one::<E, J>(&row, navigation, alias, tracking_registry.as_ref())
-            })
-            .await
-    }
-
-    #[cfg(test)]
-    pub(crate) fn select_query(&self) -> Result<SelectQuery, OrmError>
-    where
-        E: SoftDeleteEntity + TenantScopedEntity,
-        J: SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.effective_select_query()
-    }
-
-    fn effective_select_query(&self) -> Result<SelectQuery, OrmError>
-    where
-        E: SoftDeleteEntity + TenantScopedEntity,
-        J: SoftDeleteEntity + TenantScopedEntity,
-    {
-        let query = self.query.effective_select_query()?;
-        let query = apply_include_policy_filters::<J>(
-            query,
-            self.query.active_tenant.as_ref(),
-            self.alias,
-        )?;
-        apply_include_projection::<E, J>(query, self.alias)
-    }
-}
-
-/// Query builder returned by `DbSetQuery::include_many(relation)` for a
-/// collection navigation.
-pub struct DbSetQueryIncludeMany<E: Entity, J: Entity> {
-    query: DbSetQuery<E>,
-    navigation: &'static str,
-    alias: &'static str,
-    include_join_index: usize,
-    strategy: CollectionIncludeStrategy,
-    join_row_limit: Option<usize>,
-    _target: core::marker::PhantomData<fn() -> J>,
-}
-
-impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
-    fn uses_split_for_all(&self) -> bool {
-        self.strategy == CollectionIncludeStrategy::SplitQuery
-            || self.query.select_query.pagination.is_some()
-    }
-
-    /// Filters by a generated relation, inferring its target from the descriptor.
-    pub fn where_has_relation<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
-        self,
-        relation: crate::Relation<E, K, C>,
-        filter: Predicate,
-    ) -> Result<Self, OrmError> {
-        self.where_has(relation, filter)
-    }
-
-    /// Filters roots by related rows while preserving the include's own join.
-    pub fn where_has<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
-        mut self,
-        relation: crate::Relation<E, K, C>,
-        filter: Predicate,
-    ) -> Result<Self, OrmError> {
-        self.query = self.query.where_has(relation, filter)?;
-        Ok(self)
-    }
-
-    /// Returns each distinct projected join row once before materialization.
-    pub fn distinct(mut self) -> Self {
-        self.query = self.query.distinct();
-        self
-    }
-
-    /// Adds a predicate after configuring the collection include.
-    pub fn filter(mut self, predicate: Predicate) -> Self {
-        self.query = self.query.filter(predicate);
-        self
-    }
-
-    /// Adds an explicit join after configuring the collection include.
-    pub fn join(mut self, join: Join) -> Self {
-        self.query = self.query.join(join);
-        self
-    }
-
-    /// Adds an explicit `INNER JOIN` after configuring the collection include.
-    pub fn inner_join<K: Entity>(mut self, on: Predicate) -> Self {
-        self.query = self.query.inner_join::<K>(on);
-        self
-    }
-
-    /// Adds an explicit `LEFT JOIN` after configuring the collection include.
-    pub fn left_join<K: Entity>(mut self, on: Predicate) -> Self {
-        self.query = self.query.left_join::<K>(on);
-        self
-    }
-
-    /// Adds an ordering expression after configuring the collection include.
-    pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
-        self.query = self.query.order_by(order);
-        self
-    }
-
-    /// Limits the number of root entities, then loads their visible children.
-    pub fn limit(mut self, limit: u64) -> Self {
-        self.query = self.query.limit(limit);
-        self
-    }
-
-    pub fn take(self, limit: u64) -> Self {
-        self.limit(limit)
-    }
-
-    /// Applies the window to roots, before reading the collection.
-    pub fn paginate(mut self, request: PageRequest) -> Self {
-        self.query = self.query.paginate(request);
-        self
-    }
-
-    /// Uses the join-based collection loading strategy.
-    ///
-    /// This is the default strategy. The row limit protects callers from
-    /// accidentally loading an unbounded cartesian result through one join.
-    pub fn join_strategy(mut self) -> Self {
-        self.strategy = CollectionIncludeStrategy::Join;
-        self
-    }
-
-    /// Restricts the loaded children. Roots with no matching child receive an empty collection.
-    /// Refer to the child by the include alias.
-    pub fn filter_collection(mut self, filter: Predicate) -> Self {
-        let join = &mut self.query.select_query.joins[self.include_join_index];
-        join.on = Predicate::and(vec![join.on.clone(), filter]);
-        self
-    }
-
-    /// Restricts this included relationship while retaining the root.
-    pub fn filter_included(self, filter: Predicate) -> Self {
-        self.filter_collection(filter)
-    }
-
-    /// Loads roots first and fetches matching children in parameter-bounded batches.
-    pub fn split_query(mut self) -> Self {
-        self.strategy = CollectionIncludeStrategy::SplitQuery;
-        self
-    }
-
-    /// Overrides the maximum number of joined rows accepted before grouping.
-    ///
-    /// Use this only when the expected root/collection cardinality is known.
-    pub fn max_joined_rows(mut self, limit: usize) -> Self {
-        self.join_row_limit = Some(limit);
-        self
-    }
-
-    /// Removes the join row safety limit.
-    ///
-    /// This keeps the API explicit for callers that intentionally accept a
-    /// large join result.
-    pub fn unbounded_join(mut self) -> Self {
-        self.join_row_limit = None;
-        self
-    }
-
-    /// Includes logically deleted root rows for entities with `soft_delete`.
-    ///
-    /// This affects only the root entity `E`; included collection entities
-    /// still apply their own default `soft_delete` visibility inside the join.
-    pub fn with_deleted(mut self) -> Self {
-        self.query = self.query.with_deleted();
-        self
-    }
-
-    /// Returns only logically deleted root rows for entities with `soft_delete`.
-    ///
-    /// This affects only the root entity `E`; included collection entities
-    /// still apply their own default `soft_delete` visibility inside the join.
-    pub fn only_deleted(mut self) -> Self {
-        self.query = self.query.only_deleted();
-        self
-    }
-
-    /// Loads the first root in the requested window and its complete visible collection.
-    pub async fn first(self) -> Result<Option<E>, OrmError>
-    where
-        E: FromRow + IncludeCollection<J> + Send + SoftDeleteEntity + TenantScopedEntity,
-        J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
-    {
-        Ok(self.load_split(true).await?.into_iter().next())
-    }
-
-    /// Executes the query and materializes root entities with one collection
-    /// navigation attached.
-    pub async fn all(self) -> Result<Vec<E>, OrmError>
-    where
-        E: FromRow + IncludeCollection<J> + Send + SoftDeleteEntity + TenantScopedEntity,
-        J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
-    {
-        if self.uses_split_for_all() {
-            return self.load_split(false).await;
-        }
-
-        let navigation = self.navigation;
-        let alias = self.alias;
-        let tracking_registry = self.query.tracking_registry.clone();
-        let compiled = self
-            .query
-            .compile_rows(&self.effective_select_query()?, false)?;
-        let shared_connection = self.query.require_connection()?;
-        let mut connection = shared_connection.lock().await?;
-        let rows = connection
-            .fetch_all_with_row_limit(compiled, self.join_row_limit, move |row| {
-                materialize_include_many_row::<E, J>(&row, alias)
-            })
-            .await?;
-
-        group_include_many_rows::<E, J>(rows, navigation, tracking_registry.as_ref())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn select_query(&self) -> Result<SelectQuery, OrmError>
-    where
-        E: SoftDeleteEntity + TenantScopedEntity,
-        J: SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.effective_select_query()
-    }
-
-    fn effective_select_query(&self) -> Result<SelectQuery, OrmError>
-    where
-        E: SoftDeleteEntity + TenantScopedEntity,
-        J: SoftDeleteEntity + TenantScopedEntity,
-    {
-        let query = self.query.effective_select_query()?;
-        if query.pagination.is_some() {
-            return Err(OrmError::compile(
-                "include_many does not support pagination in the join-based collection loading cut",
-            ));
-        }
-
-        let query = apply_include_policy_filters::<J>(
-            query,
-            self.query.active_tenant.as_ref(),
-            self.alias,
-        )?;
-        apply_include_projection::<E, J>(query, self.alias)
-    }
-}
-
 fn tenant_predicate_for<E: TenantScopedEntity>(
     active_tenant: Option<&ActiveTenant>,
     table: TableRef,
@@ -1735,58 +1250,6 @@ fn apply_target_policies<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
     Ok(())
 }
 
-fn apply_include_projection<E: Entity, J: Entity>(
-    mut query: SelectQuery,
-    alias: &'static str,
-) -> Result<SelectQuery, OrmError> {
-    let mut projection = Vec::new();
-
-    projection.extend(E::metadata().columns.iter().map(|column| {
-        SelectProjection::expr_as(
-            Expr::Column(ColumnRef::new(
-                query.from,
-                column.rust_field,
-                column.column_name,
-            )),
-            column.column_name,
-        )
-    }));
-
-    let target_table = TableRef::for_entity_as::<J>(alias);
-    for column in J::metadata().columns {
-        projection.push(SelectProjection::expr_as(
-            Expr::Column(ColumnRef::new(
-                target_table,
-                column.rust_field,
-                column.column_name,
-            )),
-            include_column_alias(alias, column.column_name),
-        ));
-    }
-
-    query.projection = projection;
-    Ok(query)
-}
-
-fn materialize_include_one<E, J>(
-    row: &impl Row,
-    navigation: &'static str,
-    alias: &'static str,
-    tracking_registry: Option<&TrackingRegistryHandle>,
-) -> Result<E, OrmError>
-where
-    E: FromRow + IncludeNavigation<J>,
-    J: Clone + Entity + FromRow + Send + Sync + 'static,
-{
-    let mut entity = E::from_row(row)?;
-    let related = materialize_prefixed_entity::<J>(row, alias)?;
-    let related_key = prefixed_primary_key_value::<J>(row, alias)?;
-    let related =
-        identity_mapped_optional_navigation_value(tracking_registry, related_key, related);
-    entity.set_included_navigation(navigation, related)?;
-    Ok(entity)
-}
-
 fn materialize_prefixed_entity<J: Entity + FromRow>(
     row: &impl Row,
     alias: &'static str,
@@ -1811,29 +1274,6 @@ fn materialize_prefixed_entity<J: Entity + FromRow>(
     Ok(Some(J::from_row(&PrefixedRow { row, prefix })?))
 }
 
-struct IncludeManyRow<E, J> {
-    root_key: Vec<SqlValue>,
-    root: E,
-    related_key: Option<SqlValue>,
-    related: Option<J>,
-}
-
-fn materialize_include_many_row<E, J>(
-    row: &impl Row,
-    alias: &'static str,
-) -> Result<IncludeManyRow<E, J>, OrmError>
-where
-    E: Entity + FromRow,
-    J: Entity + FromRow,
-{
-    Ok(IncludeManyRow {
-        root_key: root_primary_key_values::<E>(row)?,
-        root: E::from_row(row)?,
-        related_key: prefixed_primary_key_value::<J>(row, alias)?,
-        related: materialize_prefixed_entity::<J>(row, alias)?,
-    })
-}
-
 fn prefixed_primary_key_value<J: Entity>(
     row: &impl Row,
     alias: &'static str,
@@ -1852,7 +1292,7 @@ fn root_primary_key_values<E: Entity>(row: &impl Row) -> Result<Vec<SqlValue>, O
     let metadata = E::metadata();
     if metadata.primary_key.columns.is_empty() {
         return Err(OrmError::compile(format!(
-            "include_many requires entity `{}` to declare a primary key for row grouping",
+            "joined collection requires entity `{}` to declare a primary key for row grouping",
             metadata.rust_name
         )));
     }
@@ -1863,57 +1303,6 @@ fn root_primary_key_values<E: Entity>(row: &impl Row) -> Result<Vec<SqlValue>, O
         .iter()
         .map(|column_name| row.get_required(column_name))
         .collect()
-}
-
-fn group_include_many_rows<E, J>(
-    rows: Vec<IncludeManyRow<E, J>>,
-    navigation: &'static str,
-    tracking_registry: Option<&TrackingRegistryHandle>,
-) -> Result<Vec<E>, OrmError>
-where
-    E: IncludeCollection<J>,
-    J: Clone + Entity + Send + Sync + 'static,
-{
-    let mut grouped: Vec<(Vec<SqlValue>, E, Vec<J>)> = Vec::new();
-
-    for row in rows {
-        let related = identity_mapped_optional_navigation_value(
-            tracking_registry,
-            row.related_key,
-            row.related,
-        );
-        if let Some((_, _, related_values)) = grouped
-            .iter_mut()
-            .find(|(root_key, _, _)| *root_key == row.root_key)
-        {
-            if let Some(related) = related {
-                related_values.push(related);
-            }
-            continue;
-        }
-
-        let related_values = related.into_iter().collect();
-        grouped.push((row.root_key, row.root, related_values));
-    }
-
-    grouped
-        .into_iter()
-        .map(|(_, mut root, related_values)| {
-            root.set_included_collection(navigation, related_values)?;
-            Ok(root)
-        })
-        .collect()
-}
-
-fn identity_mapped_optional_navigation_value<J>(
-    tracking_registry: Option<&TrackingRegistryHandle>,
-    key: Option<SqlValue>,
-    value: Option<J>,
-) -> Option<J>
-where
-    J: Clone + Entity + Send + Sync + 'static,
-{
-    value.map(|value| identity_mapped_navigation_value(tracking_registry, key, value))
 }
 
 fn identity_mapped_navigation_value<J>(
@@ -2074,6 +1463,7 @@ mod tests {
         DbSetQuery, identity_mapped_navigation_value, tenant_value_matches_column_type,
         validate_aggregate_projection_aliases,
     };
+    use crate::RelationLoadExt;
     use crate::context::{ActiveTenant, DbSet};
     use crate::page_request::PageRequest;
     use crate::{
@@ -2098,13 +1488,14 @@ mod tests {
 
     struct TestEntity;
     struct JoinedEntity;
-    #[derive(Debug)]
+    #[derive(Debug, Clone)]
     struct NavigationRoot;
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct NavigationTarget {
         id: i64,
         owner_id: i64,
     }
+    #[derive(Clone)]
     struct TenantNavigationRoot;
     struct TenantNavigationTarget;
     impl NavigationRoot {
@@ -2297,6 +1688,30 @@ mod tests {
     impl NavigationTarget {
         const id: EntityColumn<NavigationTarget> = EntityColumn::new("id", "id");
         const owner_id: EntityColumn<NavigationTarget> = EntityColumn::new("owner_id", "owner_id");
+    }
+
+    impl crate::IncludeNavigation<TenantNavigationRoot> for TenantNavigationTarget {
+        fn set_included_navigation(
+            &mut self,
+            _: &str,
+            _: Option<TenantNavigationRoot>,
+        ) -> Result<(), OrmError> {
+            Ok(())
+        }
+    }
+    impl crate::IncludeNavigation<NavigationRoot> for NavigationTarget {
+        fn set_included_navigation(
+            &mut self,
+            _: &str,
+            _: Option<NavigationRoot>,
+        ) -> Result<(), OrmError> {
+            Ok(())
+        }
+    }
+    impl FromRow for TenantNavigationRoot {
+        fn from_row<R: Row>(_row: &R) -> Result<Self, OrmError> {
+            Ok(Self)
+        }
     }
 
     impl FromRow for NavigationRoot {
@@ -3280,16 +2695,15 @@ mod tests {
         let error = children
             .query()
             .select(NavigationTarget::id)
-            .include_one(NavigationTarget::OWNER)
-            .err()
-            .expect("partial root");
+            .include(NavigationTarget::OWNER.joined())
+            .inspect(crate::QueryTerminal::All)
+            .expect_err("partial root");
         assert!(error.message().contains("owner_id"));
         let complete = children
             .query()
             .select((NavigationTarget::owner_id, NavigationTarget::id))
-            .include_one(NavigationTarget::OWNER)
-            .unwrap();
-        assert_eq!(complete.select_query().unwrap().projection.len(), 3);
+            .include(NavigationTarget::OWNER.joined());
+        assert_eq!(complete.joined_select().unwrap().projection.len(), 3);
 
         let parents = DbSet::<NavigationRoot>::disconnected();
         const ROOT_ID: EntityColumn<NavigationRoot> = EntityColumn::new("id", "id");
@@ -3297,15 +2711,16 @@ mod tests {
         let error = parents
             .query()
             .select((ROOT_ID, extra))
-            .include_many(NavigationRoot::ORDERS)
-            .err()
-            .expect("extra projection");
+            .include(NavigationRoot::ORDERS.joined())
+            .inspect(crate::QueryTerminal::All)
+            .expect_err("extra projection");
         assert!(error.message().contains("discard extra projected columns"));
         assert!(
             parents
                 .query()
                 .select(ROOT_ID)
-                .include_many(NavigationRoot::ORDERS)
+                .include(NavigationRoot::ORDERS.joined())
+                .inspect(crate::QueryTerminal::All)
                 .is_ok()
         );
     }
@@ -3314,10 +2729,9 @@ mod tests {
     fn dbset_query_include_projects_root_and_prefixed_related_columns() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_one(NavigationTarget::OWNER)
-            .unwrap();
+            .include(NavigationTarget::OWNER.joined());
 
-        let select = include.select_query().unwrap();
+        let select = include.joined_select().unwrap();
 
         assert_eq!(select.joins.len(), 1);
         assert_eq!(select.joins[0].join_type, JoinType::Left);
@@ -3339,8 +2753,7 @@ mod tests {
     fn compiled_include_sql_preserves_projection_aliases_soft_delete_and_params() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_one(NavigationTarget::OWNER)
-            .unwrap()
+            .include(NavigationTarget::OWNER.joined())
             .filter(Predicate::gt(
                 Expr::Column(ColumnRef::new(
                     TableRef::with_alias("dbo", "navigation_roots", "owner"),
@@ -3356,7 +2769,8 @@ mod tests {
             ))
             .paginate(PageRequest::new(2, 10));
 
-        let compiled = SqlServerCompiler::compile_select(&include.select_query().unwrap()).unwrap();
+        let compiled =
+            SqlServerCompiler::compile_select(&include.joined_select().unwrap()).unwrap();
 
         assert_snapshot!(
             "compiled_include_one_with_soft_delete_and_parameters",
@@ -3368,10 +2782,9 @@ mod tests {
     fn dbset_query_include_applies_included_soft_delete_filter_to_join_on() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_one(NavigationTarget::OWNER)
-            .unwrap();
+            .include(NavigationTarget::OWNER.joined());
 
-        let select = include.select_query().unwrap();
+        let select = include.joined_select().unwrap();
 
         assert_eq!(
             select.joins[0].on,
@@ -3445,10 +2858,9 @@ mod tests {
                 column_name: "tenant_id",
                 value: SqlValue::I64(42),
             })
-            .include_one(TenantNavigationTarget::OWNER)
-            .unwrap();
+            .include(TenantNavigationTarget::OWNER.joined());
 
-        let select = include.select_query().unwrap();
+        let select = include.joined_select().unwrap();
 
         assert_eq!(
             select.joins[0].on,
@@ -3493,10 +2905,10 @@ mod tests {
                 column_name: "tenant_id",
                 value: SqlValue::I64(42),
             })
-            .include_one(TenantNavigationTarget::OWNER)
-            .unwrap();
+            .include(TenantNavigationTarget::OWNER.joined());
 
-        let compiled = SqlServerCompiler::compile_select(&include.select_query().unwrap()).unwrap();
+        let compiled =
+            SqlServerCompiler::compile_select(&include.joined_select().unwrap()).unwrap();
 
         assert_snapshot!(
             "compiled_include_one_with_included_tenant_parameter_order",
@@ -3509,10 +2921,9 @@ mod tests {
     fn dbset_query_include_fails_closed_for_included_tenant_without_active_tenant() {
         let include = DbSet::<TenantNavigationTarget>::disconnected()
             .query()
-            .include_one(TenantNavigationTarget::OWNER)
-            .unwrap();
+            .include(TenantNavigationTarget::OWNER.joined());
 
-        let error = include.select_query().unwrap_err();
+        let error = include.joined_select().unwrap_err();
 
         assert!(
             error
@@ -3525,8 +2936,7 @@ mod tests {
     fn dbset_query_include_supports_chained_filter_order_and_pagination() {
         let include = DbSet::<NavigationTarget>::disconnected()
             .query()
-            .include_one(NavigationTarget::OWNER)
-            .unwrap()
+            .include(NavigationTarget::OWNER.joined())
             .filter(Predicate::gt(
                 Expr::Column(ColumnRef::new(
                     TableRef::with_alias("dbo", "navigation_roots", "owner"),
@@ -3542,7 +2952,7 @@ mod tests {
             ))
             .paginate(PageRequest::new(2, 10));
 
-        let select = include.select_query().unwrap();
+        let select = include.joined_select().unwrap();
 
         assert_eq!(
             select.predicate,
@@ -3567,29 +2977,12 @@ mod tests {
     }
 
     #[test]
-    fn dbset_query_include_rejects_collection_navigation() {
-        let result =
-            DbSet::<NavigationRoot>::disconnected()
-                .query()
-                .include_one(crate::Relation::<_, NavigationTarget, crate::ToOne>::new(
-                    "orders",
-                ));
-        let error = match result {
-            Ok(_) => panic!("expected collection include to be rejected"),
-            Err(error) => error,
-        };
-
-        assert!(error.message().contains("belongs_to and has_one"));
-    }
-
-    #[test]
     fn dbset_query_include_many_projects_root_and_prefixed_related_columns() {
         let include = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .include_many(NavigationRoot::ORDERS)
-            .unwrap();
+            .include(NavigationRoot::ORDERS.joined());
 
-        let select = include.select_query().unwrap();
+        let select = include.joined_select().unwrap();
 
         assert_eq!(select.joins.len(), 1);
         assert_eq!(select.joins[0].join_type, JoinType::Left);
@@ -3614,8 +3007,7 @@ mod tests {
     fn compiled_include_many_sql_preserves_grouping_projection_and_root_soft_delete() {
         let include = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .include_many(NavigationRoot::ORDERS)
-            .unwrap()
+            .include(NavigationRoot::ORDERS.joined())
             .filter(Predicate::gte(
                 Expr::Column(ColumnRef::new(
                     TableRef::with_alias("sales", "navigation_targets", "orders"),
@@ -3630,7 +3022,8 @@ mod tests {
                 SortDirection::Asc,
             ));
 
-        let compiled = SqlServerCompiler::compile_select(&include.select_query().unwrap()).unwrap();
+        let compiled =
+            SqlServerCompiler::compile_select(&include.joined_select().unwrap()).unwrap();
 
         assert_snapshot!(
             "compiled_include_many_with_root_soft_delete_and_parameters",
@@ -3640,40 +3033,41 @@ mod tests {
     }
 
     #[test]
-    fn dbset_query_include_many_rejects_non_collection_navigation() {
-        let result = DbSet::<NavigationTarget>::disconnected()
+    fn conflicting_limits_on_the_same_joined_collection_report_the_path() {
+        let query = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .include_many(crate::Relation::<_, NavigationRoot, crate::ToMany>::new(
-                "owner",
-            ));
-        let error = match result {
-            Ok(_) => panic!("expected non-collection include_many to be rejected"),
-            Err(error) => error,
-        };
-
-        assert!(error.message().contains("has_many"));
+            .include(NavigationRoot::ORDERS.joined().max_joined_rows(1))
+            .include(NavigationRoot::ORDERS.joined().max_joined_rows(2));
+        let error = query.inspect(crate::QueryTerminal::All).unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("conflicting joined-row limits for `orders`")
+        );
     }
 
     #[test]
-    fn dbset_query_include_many_rejects_pagination_for_join_grouping() {
+    fn joined_collection_pagination_plans_a_child_batch() {
         let include = DbSet::<NavigationRoot>::disconnected()
             .query()
             .take(10)
-            .include_many(NavigationRoot::ORDERS)
-            .unwrap();
+            .include(NavigationRoot::ORDERS.joined());
 
-        let error = include.select_query().unwrap_err();
-
-        assert!(error.message().contains("does not support pagination"));
+        assert_eq!(
+            include
+                .inspect(crate::QueryTerminal::All)
+                .unwrap()
+                .batches
+                .len(),
+            1
+        );
     }
 
     #[tokio::test]
     async fn qry011_split_query_prepares_reads_before_requiring_a_connection() {
         let error = DbSet::<NavigationRoot>::disconnected()
             .query()
-            .include_many(NavigationRoot::ORDERS)
-            .unwrap()
-            .split_query()
+            .include(NavigationRoot::ORDERS)
             .all()
             .await
             .unwrap_err();

@@ -1,22 +1,21 @@
 mod relation_path;
+mod strategy;
 use super::*;
 use crate::context::SharedConnectionGuard;
-use crate::{
-    DbSetQuery, DbSetQueryIncludeOne, IncludeNavigation, PageRequest, TrackingRegistryHandle,
-};
+use crate::{DbSetQuery, IncludeNavigation, PageRequest, TrackingRegistryHandle};
 pub use relation_path::{IncludePath, Then};
 use sql_orm_query::{Join, SortExpr};
 use sql_orm_tiberius::MssqlRow;
 use std::{any::Any, future::Future, pin::Pin};
+pub use strategy::{IncludeRequest, JoinedRelation, RelationLoadExt};
 
-/// Loads a tree of navigations in key batches, one level at a time.
+/// Loads an entity graph using joined relationships and batched paths.
 /// Returns the graph after every batch and relationship assignment succeeds.
 pub struct DbSetQueryIncludes<E: Entity> {
     pub(super) query: DbSetQuery<E>,
     paths: Vec<Path<E>>,
     active_path: usize,
     active_nested: bool,
-    typed: bool,
     error: Option<OrmError>,
 }
 
@@ -24,9 +23,33 @@ pub(super) struct GraphPlan {
     pub(super) roots: CompiledQuery,
     pub(super) children: Vec<ChildPlan>,
     root_pk: &'static str,
+    materialize_joins: bool,
+    row_limit: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgeLoad {
+    Batch,
+    Join { limit: Option<usize> },
+}
+
+impl EdgeLoad {
+    fn joined(self) -> bool {
+        matches!(self, Self::Join { .. })
+    }
+    fn limit(self) -> Option<usize> {
+        match self {
+            Self::Batch => None,
+            Self::Join { limit } => limit,
+        }
+    }
 }
 
 struct Path<E: Entity> {
+    load: EdgeLoad,
+    target: &'static EntityMetadata,
+    many: bool,
+    apply_policies: fn(&mut Join, Option<&crate::ActiveTenant>) -> Result<(), OrmError>,
     navigation: &'static str,
     alias: &'static str,
     join: Join,
@@ -42,7 +65,6 @@ impl<E: Entity> Clone for DbSetQueryIncludes<E> {
             paths: self.paths.clone(),
             active_path: self.active_path,
             active_nested: self.active_nested,
-            typed: self.typed,
             error: self.error.clone(),
         }
     }
@@ -51,6 +73,10 @@ impl<E: Entity> Clone for DbSetQueryIncludes<E> {
 impl<E: Entity> Clone for Path<E> {
     fn clone(&self) -> Self {
         Self {
+            load: self.load,
+            target: self.target,
+            many: self.many,
+            apply_policies: self.apply_policies,
             navigation: self.navigation,
             alias: self.alias,
             join: self.join.clone(),
@@ -95,7 +121,7 @@ type LevelFuture<'a> = Pin<Box<dyn Future<Output = Result<bool, OrmError>> + Sen
 struct LoadedPath<E> {
     name: &'static str,
     values: Box<dyn RelatedValues<E>>,
-    nested_plans: Vec<ChildPlan>,
+    plan: ChildPlan,
 }
 
 trait RelatedValues<E>: Send + Sync {
@@ -104,6 +130,21 @@ trait RelatedValues<E>: Send + Sync {
         index: usize,
         row: &MssqlRow<'_>,
         pk: &str,
+        tracking: Option<&TrackingRegistryHandle>,
+    ) -> Result<(), OrmError>;
+    fn collect_single(
+        &mut self,
+        index: usize,
+        row: &MssqlRow<'_>,
+        alias: &'static str,
+        tracking: Option<&TrackingRegistryHandle>,
+    ) -> Result<(), OrmError>;
+    fn collect_joined(
+        &mut self,
+        index: usize,
+        row: &MssqlRow<'_>,
+        alias: &'static str,
+        limit: Option<usize>,
         tracking: Option<&TrackingRegistryHandle>,
     ) -> Result<(), OrmError>;
     fn next_level<'a>(
@@ -125,6 +166,8 @@ struct LoadedChildren<J> {
 
 type Attach<E, J> = fn(&mut E, &str, Vec<J>) -> Result<(), OrmError>;
 struct Values<E, J> {
+    single_rows: Vec<(usize, J)>,
+    seen: std::collections::HashSet<(usize, Option<Key>)>,
     rows: Vec<(usize, Key, J)>,
     children: Option<LoadedChildren<J>>,
     assign: Attach<E, J>,
@@ -148,6 +191,56 @@ impl<E: Entity, J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEnt
         let value =
             identity_mapped_navigation_value(tracking, Some(key.0.clone()), J::from_row(&child)?);
         self.rows.push((index, key, value));
+        Ok(())
+    }
+    fn collect_single(
+        &mut self,
+        index: usize,
+        row: &MssqlRow<'_>,
+        alias: &'static str,
+        tracking: Option<&TrackingRegistryHandle>,
+    ) -> Result<(), OrmError> {
+        if let Some(entity) = crate::dbset_query::materialize_prefixed_entity::<J>(row, alias)? {
+            let key = crate::dbset_query::prefixed_primary_key_value::<J>(row, alias)?;
+            self.single_rows.push((
+                index,
+                identity_mapped_navigation_value(tracking, key, entity),
+            ));
+        }
+        Ok(())
+    }
+    fn collect_joined(
+        &mut self,
+        index: usize,
+        row: &MssqlRow<'_>,
+        alias: &'static str,
+        limit: Option<usize>,
+        tracking: Option<&TrackingRegistryHandle>,
+    ) -> Result<(), OrmError> {
+        let child = PrefixedRow {
+            row,
+            prefix: crate::dbset_query::include_prefix(alias),
+        };
+        let pk = J::metadata().primary_key.columns[0]; // validated by prepare_relation
+        let key = child.try_get(pk)?.filter(|v| !v.is_null());
+        let identity = key.clone().map(Key::new).transpose()?;
+        if self.seen.insert((index, identity)) {
+            if let Some(max) = limit
+                && self.seen.len() > max
+            {
+                return Err(OrmError::compile(format!(
+                    "joined relation `{alias}` exceeded the configured limit of {max} rows"
+                )));
+            }
+            if let Some(key) = key {
+                let entity = identity_mapped_navigation_value(
+                    tracking,
+                    Some(key.clone()),
+                    J::from_row(&child)?,
+                );
+                self.rows.push((index, Key::new(key)?, entity));
+            }
+        }
         Ok(())
     }
     fn next_level<'a>(
@@ -199,6 +292,9 @@ impl<E: Entity, J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEnt
                 groups[parent].push(value);
             }
         }
+        for (parent, entity) in self.single_rows {
+            groups[parent].push(entity);
+        }
         for (root, values) in roots.iter_mut().zip(groups) {
             (self.assign)(root, navigation, values)?;
         }
@@ -249,58 +345,36 @@ impl<E: IncludeCollection<J>, J> IncludeCardinality<E, J> for crate::ToMany {
 }
 
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
-    /// Loads a named relation in batches after reading the filtered roots.
-    pub fn include(self, relation: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
-        DbSetQueryIncludes::new(self).include(relation)
-    }
-
-    /// Alias for the typed include.
-    pub fn with<J, C>(
-        self,
-        relation: impl IncludePath<E, Target = J, Cardinality = C>,
-    ) -> DbSetQueryIncludes<E>
-    where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.include(relation)
+    /// Includes a typed relationship or path. Direct relationships can request a left join.
+    pub fn include<M>(self, relation: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
+        DbSetQueryIncludes::from_query(self).include(relation)
     }
 }
 
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
     #[doc(hidden)]
     pub fn failed(error: OrmError) -> Self {
-        let mut graph = Self::new(DbSetQuery::new(None, SelectQuery::from_entity::<E>()));
+        let mut graph = Self::from_query(DbSetQuery::new(None, SelectQuery::from_entity::<E>()));
         graph.error = Some(error);
-        graph.typed = true;
         graph
     }
 
-    fn new(query: DbSetQuery<E>) -> Self {
+    pub(in crate::dbset_query) fn from_query(query: DbSetQuery<E>) -> Self {
         Self {
             query,
             paths: Vec::new(),
             active_path: 0,
             active_nested: false,
-            typed: false,
             error: None,
         }
     }
 
     /// Adds a navigation path. Shared prefixes and repeated paths use one load.
-    pub fn include(mut self, relation: impl IncludePath<E>) -> Self {
-        self.typed = true;
+    pub fn include<M>(mut self, relation: impl IncludeRequest<E, M>) -> Self {
         if self.error.is_none() {
-            self.error = relation.register(&mut self, None).err();
+            self.error = relation.add(&mut self).err();
         }
         self
-    }
-
-    /// Alias for the typed include.
-    pub fn with<J, C>(self, relation: impl IncludePath<E, Target = J, Cardinality = C>) -> Self
-    where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.include(relation)
     }
 
     fn add_typed_path<J, C>(&mut self, relation: crate::Relation<E, J, C>) -> Result<(), OrmError>
@@ -368,6 +442,10 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self.active_nested = false;
         self.active_path = self.paths.len();
         self.paths.push(Path {
+            load: EdgeLoad::Batch,
+            target: J::metadata(),
+            many: C::supports(sql_orm_core::NavigationKind::HasMany),
+            apply_policies: crate::dbset_query::apply_target_policies::<J>,
             navigation,
             alias,
             join,
@@ -377,49 +455,14 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             nested: None,
             new_values: || {
                 Box::new(Values {
+                    single_rows: Vec::new(),
+                    seen: Default::default(),
                     rows: Vec::new(),
                     children: None,
                     assign: C::assign,
                 })
             },
         });
-    }
-
-    pub fn include_one<J>(
-        mut self,
-        relation: crate::Relation<E, J, crate::ToOne>,
-    ) -> Result<Self, OrmError>
-    where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-        E: IncludeNavigation<J>,
-    {
-        let navigation = relation.name();
-        let alias = relation.alias().unwrap_or(navigation);
-        let mut one = self.query.include_one(relation)?;
-        let join = one.query.select_query.joins.remove(one.include_join_index);
-        self.query = one.query;
-        self.add_path::<J, crate::ToOne>(navigation, alias, join)?;
-        Ok(self)
-    }
-    pub fn include_many<J>(
-        mut self,
-        relation: crate::Relation<E, J, crate::ToMany>,
-    ) -> Result<Self, OrmError>
-    where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-        E: IncludeCollection<J>,
-    {
-        let navigation = relation.name();
-        let alias = relation.alias().unwrap_or(navigation);
-        let mut many = self.query.include_many(relation)?;
-        let join = many
-            .query
-            .select_query
-            .joins
-            .remove(many.include_join_index);
-        self.query = many.query;
-        self.add_path::<J, crate::ToMany>(navigation, alias, join)?;
-        Ok(self)
     }
 
     /// Restricts the last edge of the selected path while preserving its parents.
@@ -481,7 +524,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self
     }
     fn check_window(&mut self) {
-        if self.typed && self.error.is_none() && self.query.select_query.pagination.is_some() {
+        if self.error.is_none() && self.query.select_query.pagination.is_some() {
             self.error = Some(OrmError::compile("typed graph already has a root window"));
         }
     }
@@ -526,14 +569,13 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
                 })?;
             }
             if std::iter::once(root)
-                // A typed include reads its edge in a separate statement.
-                // Only its parent table shares that scope.
+                // Joined edges share the root SELECT namespace.
                 .chain(
                     self.query
                         .select_query
                         .joins
                         .iter()
-                        .filter(|_| !self.typed)
+                        .filter(|_| path.load.joined())
                         .map(|j| j.table),
                 )
                 .any(|t| t.alias.unwrap_or(t.table).eq_ignore_ascii_case(path.alias))
@@ -547,20 +589,53 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         Ok(())
     }
 
-    /// Counts matching rows before pagination, retaining explicit joins.
-    pub async fn count(self) -> Result<i64, OrmError> {
+    fn loading_joins(&self) -> Result<Vec<Join>, OrmError> {
+        self.paths
+            .iter()
+            .filter(|path| path.load.joined())
+            .map(|path| {
+                let mut join = path.join.clone();
+                (path.apply_policies)(&mut join, self.query.active_tenant.as_ref())?;
+                Ok(join)
+            })
+            .collect()
+    }
+
+    fn scalar_input(self) -> Result<(DbSetQuery<E>, bool), OrmError> {
         self.validate_paths()?;
-        self.query.count().await
+        let joins = self.loading_joins()?;
+        let joined = !joins.is_empty();
+        let mut query = self.query;
+        query.select_query.joins.splice(..0, joins);
+        Ok((query, joined))
+    }
+
+    /// Counts matching roots when joined eager loads can multiply a root row.
+    pub async fn count(self) -> Result<i64, OrmError> {
+        // Loading-only LEFT JOINs do not affect an unfiltered count.
+        if self.query.select_query.predicate.is_none() && self.query.select_query.joins.is_empty() {
+            self.validate_paths()?;
+            return self.query.count().await;
+        }
+        let (query, joined) = self.scalar_input()?;
+        if joined {
+            let [pk] = E::metadata().primary_key.columns else {
+                return Err(OrmError::compile(
+                    "joined graph count requires a single-column root key",
+                ));
+            };
+            let key = metadata_column_expr(E::metadata(), query.select_query.from, pk)?;
+            return query.count_distinct(key).await;
+        }
+        query.count().await
     }
 
     pub async fn count_distinct(self, expr: impl Into<Expr>) -> Result<i64, OrmError> {
-        self.validate_paths()?;
-        self.query.count_distinct(expr).await
+        self.scalar_input()?.0.count_distinct(expr).await
     }
 
     pub async fn exists(self) -> Result<bool, OrmError> {
-        self.validate_paths()?;
-        self.query.exists().await
+        self.scalar_input()?.0.exists().await
     }
 
     pub async fn any(self) -> Result<bool, OrmError> {
@@ -585,15 +660,102 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         &self,
         terminal: crate::QueryTerminal,
     ) -> Result<crate::QueryInspection, OrmError> {
+        if self.single_join(terminal.first()).is_some() {
+            return Ok(crate::QueryInspection::single(
+                self.query
+                    .compile_rows(&self.joined_select()?, terminal.first())?,
+            ));
+        }
         let plan = self.prepare(terminal.first())?;
+        let mut batches = Vec::new();
+        for (path, child) in self.paths.iter().zip(&plan.children) {
+            if plan.materialize_joins && path.load.joined() {
+                for nested in &child.nested {
+                    batches.push(nested.inspect()?);
+                }
+            } else {
+                batches.push(child.inspect()?);
+            }
+        }
         Ok(crate::QueryInspection {
             root: plan.roots.into(),
-            batches: plan
-                .children
-                .iter()
-                .map(ChildPlan::inspect)
-                .collect::<Result<_, _>>()?,
+            batches,
         })
+    }
+
+    fn single_join(&self, first: bool) -> Option<&Path<E>> {
+        let [path] = self.paths.as_slice() else {
+            return None;
+        };
+        (path.load.joined()
+            && path.nested.is_none()
+            && !(path.many && (first || self.query.select_query.pagination.is_some())))
+        .then_some(path)
+    }
+
+    pub(in crate::dbset_query) fn joined_select(&self) -> Result<SelectQuery, OrmError> {
+        self.validate_paths()?;
+        let mut select = self.query.effective_select_query()?;
+        select.joins.splice(..0, self.loading_joins()?);
+        let table = select.from;
+        select.projection = E::metadata()
+            .columns
+            .iter()
+            .map(|column| {
+                SelectProjection::expr_as(
+                    Expr::Column(ColumnRef::new(table, column.rust_field, column.column_name)),
+                    column.column_name,
+                )
+            })
+            .collect();
+        for path in self.paths.iter().filter(|p| p.load.joined()) {
+            for column in path.target.columns {
+                select.projection.push(SelectProjection::expr_as(
+                    Expr::Column(ColumnRef::new(
+                        path.join.table,
+                        column.rust_field,
+                        column.column_name,
+                    )),
+                    crate::dbset_query::include_column_alias(path.alias, column.column_name),
+                ));
+            }
+        }
+        Ok(select)
+    }
+
+    async fn load_single(&self, path: &Path<E>, first: bool) -> Result<Vec<E>, OrmError>
+    where
+        E: FromRow,
+    {
+        let query = self.query.compile_rows(&self.joined_select()?, first)?;
+        let shared = self.query.require_connection()?;
+        let mut conn = shared.lock().await?;
+        let mut roots = Vec::new();
+        let mut positions = HashMap::new();
+        let mut values = (path.new_values)();
+        conn.fetch_all_with_row_limit(query, path.load.limit(), |row| {
+            let index = if path.many {
+                let key = crate::dbset_query::root_primary_key_values::<E>(&row)?
+                    .into_iter()
+                    .map(Key::new)
+                    .collect::<Result<Vec<_>, _>>()?;
+                *positions.entry(key).or_insert(roots.len())
+            } else {
+                roots.len()
+            };
+            if index == roots.len() {
+                roots.push(E::from_row(&row)?);
+            }
+            values.collect_single(
+                index,
+                &row,
+                path.alias,
+                self.query.tracking_registry.as_ref(),
+            )
+        })
+        .await?;
+        values.attach(path.navigation, &mut roots)?;
+        Ok(roots)
     }
 
     pub(super) fn prepare(&self, first: bool) -> Result<GraphPlan, OrmError> {
@@ -603,14 +765,33 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             ));
         };
         self.validate_paths()?;
-        let roots = self
-            .query
-            .prepare_roots(self.query.select_query.clone(), root_pk, first)?;
+        let window = first || self.query.select_query.pagination.is_some();
+        let joined = self.paths.iter().filter(|path| path.load.joined());
+        let materialize_joins = joined.clone().next().is_some()
+            && !(window
+                && (joined.clone().any(|p| p.many) || !self.query.select_query.joins.is_empty()));
+        let roots = if materialize_joins {
+            self.query.compile_rows(&self.joined_select()?, first)?
+        } else {
+            let mut select = self.query.select_query.clone();
+            select.joins.splice(..0, self.loading_joins()?);
+            self.query.prepare_roots(select, root_pk, first)?
+        };
+        // Each joined collection is bounded independently. The product bounds
+        // the physical join; sibling cross products must not consume each other's limits.
+        let mut limits = joined.filter(|p| p.many).map(|p| p.load.limit()).peekable();
+        let row_limit = if limits.peek().is_some() {
+            limits.try_fold(1usize, |product, limit| product.checked_mul(limit?))
+        } else {
+            None
+        };
         let children = self.child_plans()?;
         Ok(GraphPlan {
             roots,
             children,
             root_pk,
+            materialize_joins,
+            row_limit,
         })
     }
 
@@ -633,19 +814,41 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
     where
         E: FromRow,
     {
+        if let Some(path) = self.single_join(first) {
+            return self.load_single(path, first).await;
+        }
         let plan = self.prepare(first)?;
         let shared = self.query.require_connection()?;
         let mut conn = shared.lock().await?;
-        let rows = conn
-            .fetch_all_with(plan.roots, |row| {
-                Ok((
+        let mut roots = SplitRoots::new(Vec::new());
+        let mut loaded = self.empty_paths(plan.children);
+        conn.fetch_all_with_row_limit(
+            plan.roots,
+            plan.row_limit.filter(|_| plan.materialize_joins),
+            |row| {
+                let index = roots.insert(
                     Key::new(row.get_required(plan.root_pk)?)?,
                     E::from_row(&row)?,
-                ))
-            })
+                );
+                if plan.materialize_joins {
+                    for (path, data) in self.paths.iter().zip(&mut loaded) {
+                        if path.load.joined() {
+                            data.values.collect_joined(
+                                index,
+                                &row,
+                                path.alias,
+                                path.load.limit().filter(|_| path.many),
+                                self.query.tracking_registry.as_ref(),
+                            )?;
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+        .await?;
+        self.fetch_batches(&mut conn, &roots, &mut loaded, plan.materialize_joins)
             .await?;
-        let mut roots = SplitRoots::new(rows);
-        let mut loaded = self.fetch_paths(&mut conn, &roots, plan.children).await?;
         while self.next_level(&mut conn, &mut loaded).await? {}
         for path in loaded {
             path.values.attach(path.name, &mut roots.entities)?;
@@ -663,7 +866,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             if let Some(graph) = path.nested.as_deref() {
                 advanced |= data
                     .values
-                    .next_level(graph, &mut data.nested_plans, conn)
+                    .next_level(graph, &mut data.plan.nested, conn)
                     .await?;
             }
         }
@@ -676,9 +879,35 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         roots: &SplitRoots<E>,
         plans: Vec<ChildPlan>,
     ) -> Result<Vec<LoadedPath<E>>, OrmError> {
-        let mut loaded = Vec::with_capacity(plans.len());
-        for (path, plan) in self.paths.iter().zip(plans) {
-            let mut values = (path.new_values)();
+        let mut loaded = self.empty_paths(plans);
+        self.fetch_batches(conn, roots, &mut loaded, false).await?;
+        Ok(loaded)
+    }
+
+    fn empty_paths(&self, plans: Vec<ChildPlan>) -> Vec<LoadedPath<E>> {
+        self.paths
+            .iter()
+            .zip(plans)
+            .map(|(path, plan)| LoadedPath {
+                name: path.navigation,
+                values: (path.new_values)(),
+                plan,
+            })
+            .collect()
+    }
+
+    async fn fetch_batches(
+        &self,
+        conn: &mut SharedConnectionGuard<'_>,
+        roots: &SplitRoots<E>,
+        loaded: &mut [LoadedPath<E>],
+        materialized_joins: bool,
+    ) -> Result<(), OrmError> {
+        for (path, data) in self.paths.iter().zip(loaded) {
+            if materialized_joins && path.load.joined() {
+                continue;
+            }
+            let plan = &data.plan;
             for keys in roots.keys.chunks(plan.batch_size) {
                 let child = self
                     .query
@@ -690,7 +919,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
                         .positions
                         .get(&key)
                         .ok_or_else(|| OrmError::mapping("unexpected parent key in split batch"))?;
-                    values.collect(
+                    data.values.collect(
                         *index,
                         &row,
                         plan.child_pk,
@@ -699,149 +928,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
                 })
                 .await?;
             }
-            loaded.push(LoadedPath {
-                name: path.navigation,
-                values,
-                nested_plans: plan.nested,
-            });
         }
-        Ok(loaded)
-    }
-}
-
-impl<E, J> DbSetQueryIncludeOne<E, J>
-where
-    E: Entity + IncludeNavigation<J> + SoftDeleteEntity + TenantScopedEntity,
-    J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-{
-    pub(super) fn into_graph(mut self) -> DbSetQueryIncludes<E> {
-        let join = self
-            .query
-            .select_query
-            .joins
-            .remove(self.include_join_index);
-        let mut graph = DbSetQueryIncludes::new(self.query);
-        graph.push_path::<J, crate::ToOne>(self.navigation, self.alias, join);
-        graph
-    }
-
-    /// Adds a typed sibling to an existing include.
-    pub fn include(self, relation: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
-        self.into_graph().include(relation)
-    }
-
-    /// Alias for the typed include.
-    pub fn with<K, C>(
-        self,
-        relation: impl IncludePath<E, Target = K, Cardinality = C>,
-    ) -> DbSetQueryIncludes<E>
-    where
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.include(relation)
-    }
-
-    pub fn include_one<K>(
-        self,
-        relation: crate::Relation<E, K, crate::ToOne>,
-    ) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeNavigation<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include_one(relation)
-    }
-    pub fn include_many<K>(
-        self,
-        relation: crate::Relation<E, K, crate::ToMany>,
-    ) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeCollection<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include_many(relation)
-    }
-}
-
-impl<E, J> DbSetQueryIncludeMany<E, J>
-where
-    E: Entity + IncludeCollection<J> + SoftDeleteEntity + TenantScopedEntity,
-    J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-{
-    fn split_graph(
-        mut query: DbSetQuery<E>,
-        index: usize,
-        navigation: &'static str,
-        alias: &'static str,
-    ) -> DbSetQueryIncludes<E> {
-        let join = query.select_query.joins.remove(index);
-        let mut graph = DbSetQueryIncludes::new(query);
-        graph.push_path::<J, crate::ToMany>(navigation, alias, join);
-        graph
-    }
-
-    pub(super) fn into_graph(self) -> DbSetQueryIncludes<E> {
-        Self::split_graph(
-            self.query,
-            self.include_join_index,
-            self.navigation,
-            self.alias,
-        )
-    }
-
-    pub fn inspect(
-        &self,
-        terminal: crate::QueryTerminal,
-    ) -> Result<crate::QueryInspection, OrmError> {
-        if terminal.first() || self.uses_split_for_all() {
-            return Self::split_graph(
-                self.query.clone(),
-                self.include_join_index,
-                self.navigation,
-                self.alias,
-            )
-            .inspect(terminal);
-        }
-        Ok(crate::QueryInspection::single(
-            self.query
-                .compile_rows(&self.effective_select_query()?, false)?,
-        ))
-    }
-
-    /// Adds a typed sibling to an existing include.
-    pub fn include(self, relation: impl IncludePath<E>) -> DbSetQueryIncludes<E> {
-        self.into_graph().include(relation)
-    }
-
-    /// Alias for the typed include.
-    pub fn with<K, C>(
-        self,
-        relation: impl IncludePath<E, Target = K, Cardinality = C>,
-    ) -> DbSetQueryIncludes<E>
-    where
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.include(relation)
-    }
-
-    pub fn include_one<K>(
-        self,
-        relation: crate::Relation<E, K, crate::ToOne>,
-    ) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeNavigation<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include_one(relation)
-    }
-    pub fn include_many<K>(
-        self,
-        relation: crate::Relation<E, K, crate::ToMany>,
-    ) -> Result<DbSetQueryIncludes<E>, OrmError>
-    where
-        E: IncludeCollection<K>,
-        K: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
-    {
-        self.into_graph().include_many(relation)
+        Ok(())
     }
 }

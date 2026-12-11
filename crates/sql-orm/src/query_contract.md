@@ -3,9 +3,8 @@
 
 Start with `.query()` and pass a generated relationship descriptor to
 `.include(Order::fields().customer)`. The same method accepts collections and
-nested paths and returns a composable graph builder immediately. `.with(path)`
-is an alias. To retain the older joined loader or its explicit strategy controls,
-use `.include_one(relation)?` or `.include_many(relation)?`.
+nested paths and returns a composable graph builder immediately. Use `.include(relation.joined())` for a direct left
+join, or `.include(relation.joined().max_joined_rows(n))` to bound a joined collection.
 Set an SQL alias on the descriptor with `.aliased("manager")`.
 
 With the prelude imported, `Order::fields()` exposes each mapped column with its
@@ -201,8 +200,8 @@ async fn totals(books: &DbSet<Book>) -> Result<Vec<Total>, OrmError> {
 }
 
 async fn legacy(authors: &DbSet<Author>, books: &DbSet<Book>) -> Result<(), OrmError> {
-    let _: Option<Book> = books.query().include_one(Book::fields().author)?.first().await?;
-    let _: Vec<Author> = authors.query().include_many(Author::fields().books)?.all().await?;
+    let _: Option<Book> = books.query().include(Book::fields().author.joined()).first().await?;
+    let _: Vec<Author> = authors.query().include(Author::fields().books.joined()).all().await?;
     let page = PageRequest::new(2, 10);
     let _: Option<AuthorId> = books.query().select(Book::id).select(Book::author_id)
         .order_by(Book::id.asc()).take(1).paginate(page).first_as().await?;
