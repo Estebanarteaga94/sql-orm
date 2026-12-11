@@ -19,10 +19,10 @@ use std::hash::{Hash, Hasher};
 
 /// Database PKs cannot be null or NaN. Normalize signed zero for hash equality.
 #[derive(PartialEq)]
-struct Key(SqlValue);
+pub(crate) struct Key(SqlValue);
 
 impl Key {
-    fn new(value: SqlValue) -> Result<Self, OrmError> {
+    pub(crate) fn new(value: SqlValue) -> Result<Self, OrmError> {
         if value.is_null() || matches!(value, SqlValue::F64(n) if n.is_nan()) {
             return Err(OrmError::mapping(
                 "invalid primary key in split collection read",

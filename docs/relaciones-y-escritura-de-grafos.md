@@ -33,7 +33,7 @@ Un modelo derivado también puede declarar únicamente la FK. Hoy eso ya permite
 
 ## Modelo con tipos nativos de Rust
 
-En la versión de desarrollo, el derive infiere el destino a partir del campo anotado y utiliza la FK indicada para distinguir relaciones entre las mismas entidades. La creación diferida con `add_tracked` está disponible. La creación inmediata del grafo con `insert` y la edición de grafos cargados siguen en el plan.
+En la versión de desarrollo, el derive infiere el destino a partir del campo anotado y utiliza la FK indicada para distinguir relaciones entre las mismas entidades. La creación diferida con `add_tracked` está disponible. La edición de grafos cargados está disponible mediante `first_tracked`. La creación inmediata del grafo con `insert` corresponde a REL-006.
 
 ```rust,ignore
 #[derive(Entity, Debug, Clone)]
@@ -61,7 +61,7 @@ struct Line {
 }
 ```
 
-La nulabilidad de la **columna** la expresa `customer_id`. La **navegación** `customer` empieza como `None` y `lines` como un vector vacío. Al incluirlas, el ORM asigna la referencia visible y las líneas recuperadas. El diseño de seguimiento de grafos prevé que el contexto registre por separado qué rutas y qué identidades cargó, incluso cuando el resultado fue vacío. Esto permite editar grafos parciales sin confundir una relación omitida con una relación eliminada. Los wrappers existentes siguen siendo válidos, incluidas las variantes lazy que distinguen explícitamente el estado de carga.
+La nulabilidad de la **columna** la expresa `customer_id`. La **navegación** `customer` empieza como `None` y `lines` como un vector vacío. Al incluirlas, el ORM asigna la referencia visible y las líneas recuperadas. Con `first_tracked` el contexto registra las rutas incluidas y conserva las entidades originales que se materializaron, incluso cuando el resultado fue vacío. Esto permite editar grafos parciales sin confundir una relación omitida con una relación eliminada. Los wrappers existentes siguen siendo válidos, incluidas las variantes lazy que distinguen explícitamente el estado de carga.
 
 ## Crear una orden con insert
 
@@ -96,11 +96,12 @@ assert_eq!(db.save_changes().await?, 0);
 
 Con el vector vacío se inserta únicamente la orden. Una referencia como `customer: Option<Customer>` sigue apuntando al cliente existente mediante `customer_id`. Las líneas con clave entera autogenerada empiezan con ID cero. Si una ya tiene ID, el guardado devuelve un error. Tras un rollback confirmado, la orden recupera sus líneas pendientes y se puede reintentar con el mismo objeto.
 
-Para editar, se propone un terminal con seguimiento sobre la consulta compuesta. Si la orden tiene una línea, cambiar su cantidad actualiza esa fila. Añadir otra línea crea una fila con la FK de la orden.
+Para editar, usa `first_tracked()` sobre la consulta con sus includes y filtros. Si el filtro carga dos líneas de diez, puedes cambiar una y añadir otra en el mismo guardado. El contexto devuelve las claves y las versiones definitivas en el mismo objeto.
 
 ```rust,ignore
 if let Some(mut orden) = db.orders.query()
     .include(Order::Lines)
+    .filter_included(Line::product_id.aliased("lines").eq(producto_a))
     .filter(Order::id.eq(id))
     .first_tracked().await?
 {
@@ -112,7 +113,7 @@ if let Some(mut orden) = db.orders.query()
 }
 ```
 
-La comparación se hace por identidad persistida y valores originales. Reordenar el vector o guardar dos veces sin cambios adicionales debe producir cero escrituras adicionales. Si un include filtrado devuelve dos de diez líneas, las otras ocho quedan fuera de la comparación. Quitar una línea del vector por sí solo no autoriza un borrado. Desvincular una FK opcional, mover una línea a otra orden y eliminar una fila son intenciones distintas. Una FK obligatoria exige un destino válido o una eliminación explícita. Un mismo hijo encontrado por dos caminos se guarda una vez y dos asignaciones incompatibles deben producir un error.
+La comparación se hace por identidad persistida y valores originales. Para una referencia `belongs_to` incluida, asignar otro destino existente actualiza la FK. Asignar `None` permite desvincular una FK opcional. Una FK obligatoria rechaza esa operación. Ante un conflicto de `rowversion`, el guardado revierte y conserva las ediciones pendientes. Reordenar el vector o guardar dos veces sin cambios adicionales debe producir cero escrituras adicionales. Si un include filtrado devuelve dos de diez líneas, las otras ocho quedan fuera de la comparación. Quitar una línea del vector por sí solo no autoriza un borrado. Desvincular una FK opcional, mover una línea a otra orden y eliminar una fila son intenciones distintas. Una FK obligatoria exige un destino válido o una eliminación explícita. Un mismo hijo encontrado por dos caminos se guarda una vez y dos asignaciones incompatibles deben producir un error.
 
 ## Contrato común de escritura
 

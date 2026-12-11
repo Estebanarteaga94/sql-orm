@@ -62,7 +62,7 @@ relation. Materializing the root initializes the reference to `None` and
 the collection to an empty vector. Scalar fields such as `Option<String>`
 and `Vec<u8>` keep their column mappings. When an Added root contains a native `has_many` vector of new dependents,
 `save_changes()` inserts the root and children together and fills in their
-keys. Tracking edits to previously loaded collections is planned in REL-005.
+keys. Use `first_tracked()` on an include query to edit the loaded rows. Filtered collections retain their original identities. Removing an item from a vector alone leaves its database row intact.
 [Tracked order example](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
 
 Read a native field through the same builder:
@@ -515,13 +515,11 @@ explicitly by the caller.
 
 ## Change Tracking Boundary
 
-Navigation loading does not make change tracking graph-aware.
+Choose the terminal according to how the result will be used.
 
-Current rules:
-
-- `include(...)` returns ordinary entity values.
-- included roots and related entities are not automatically registered in the
-  tracking registry.
+- `include(...).first_tracked()` registers the root and remembers the included paths for editing through `save_changes()`.
+- `include(...).first()` and `include(...).all()` return ordinary entity values.
+- Ordinary reads leave newly materialized values outside the tracking registry.
 - included related entities reuse registry-owned current snapshots when the
   same simple primary key is already tracked in the context.
 - single navigation values assigned through the include contract on a

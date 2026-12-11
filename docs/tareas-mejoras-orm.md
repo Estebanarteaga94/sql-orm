@@ -259,6 +259,8 @@ Implementada en el flujo de registro de la raíz y guardado diferido. SQL Server
 - Ofrecer first_tracked sobre consultas con include. Conservar identidades y valores originales por ruta para detectar altas y modificaciones en Option y Vec y reconciliarlas con las mutaciones explícitas de los wrappers.
 - Criterio de aceptación. Cargar dos de diez líneas, editar una y añadir otra. Verificar un UPDATE, un INSERT y las ocho restantes intactas. Cubrir reordenamiento, navegación omitida, cambio de referencia, desvinculación opcional, FK obligatoria, borrado explícito y conflicto de rowversion.
 
+Implementada y validada con SQL Server Developer 2022. El caso REL-005 compara datos y rowversion de las diez filas iniciales, comprueba el rollback y el reintento, y cubre referencias anidadas, rutas omitidas, claves opcionales y obligatorias, borrado explícito y operaciones de wrappers. [Prueba de integración](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
 ### REL-006
 
 **P2 · Insertar la orden y sus líneas con DbSet::insert.**

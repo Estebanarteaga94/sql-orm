@@ -644,6 +644,10 @@ struct Order {
     customer: Option<Customer>,
     #[orm(has_many(foreign_key = order_id))]
     lines: Vec<OrderLine>,
+    #[orm(has_many(OrderLine, foreign_key = order_id))]
+    explicit_lines: Collection<OrderLine>,
+    #[orm(has_one(foreign_key = order_id))]
+    detail: Option<OrderLine>,
 }
 
 #[derive(Entity, Debug, Clone, PartialEq)]
@@ -654,6 +658,8 @@ struct OrderLine {
     #[orm(column = "user_id", foreign_key(entity = Order, column = id))]
     order_id: i64,
     title: String,
+    #[orm(rowversion)]
+    version: Vec<u8>,
 }
 
 #[derive(DbContext)]
@@ -674,13 +680,19 @@ async fn rel004_add_tracked_inserts_native_lines_and_preserves_customer() -> Res
     result
 }
 
-async fn native_order_roundtrip(connection: &str) -> Result<(), OrmError> {
+async fn order_fixture(connection: &str) -> Result<OrderDb, OrmError> {
     let db = OrderDb::connect(connection).await?;
     db.raw_exec(format!(
         "ALTER TABLE {OPTIONAL_POSTS_TABLE} DROP CONSTRAINT fk_sql_orm_graph_runtime_optional_posts_user;
          ALTER TABLE {OPTIONAL_POSTS_TABLE} ADD FOREIGN KEY (user_id) REFERENCES {POSTS_TABLE}(id);
+         ALTER TABLE {OPTIONAL_POSTS_TABLE} ADD version ROWVERSION;
          INSERT INTO {USERS_TABLE} (name) VALUES ('Customer')"
     )).execute().await?;
+    Ok(db)
+}
+
+async fn native_order_roundtrip(connection: &str) -> Result<(), OrmError> {
+    let db = order_fixture(connection).await?;
     let customer = db.customers.query().first().await?.unwrap();
     let new_order = || Order {
         id: 0,
@@ -688,6 +700,8 @@ async fn native_order_roundtrip(connection: &str) -> Result<(), OrmError> {
         title: "order".into(),
         customer: Some(customer.clone()),
         lines: Vec::new(),
+        explicit_lines: Collection::empty(),
+        detail: None,
     };
     let empty = db.orders.add_tracked(new_order());
     assert_eq!(db.save_changes().await?, 1);
@@ -697,6 +711,7 @@ async fn native_order_roundtrip(connection: &str) -> Result<(), OrmError> {
     let line = |title: &str| OrderLine {
         id: 0,
         order_id: 0,
+        version: vec![],
         title: title.into(),
     };
     let mut order = db.orders.add_tracked(Order {
@@ -758,5 +773,243 @@ async fn native_order_roundtrip(connection: &str) -> Result<(), OrmError> {
     assert_eq!(db.customers.query().all().await?, vec![customer]);
     assert_eq!(db.orders.query().count().await?, 2);
     assert_eq!(db.lines.query().count().await?, 2);
+    Ok(())
+}
+
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "sql_orm_graph_runtime_optional_posts", schema = "dbo")]
+struct OptionalLine {
+    #[orm(primary_key, identity)]
+    id: i64,
+    #[orm(column = "user_id", foreign_key(entity = Order, column = id))]
+    order_id: Option<i64>,
+    title: String,
+    #[orm(belongs_to(foreign_key = order_id))]
+    order: Option<Order>,
+}
+
+#[derive(DbContext)]
+struct OptionalLineDb {
+    lines: DbSet<OptionalLine>,
+    orders: DbSet<Order>,
+    customers: DbSet<Customer>,
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn rel005_edit_filtered_native_graph() -> Result<(), OrmError> {
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = graph_runtime_fixture_lock().await;
+    reset_graph_tables(&connection).await?;
+    let result = edit_filtered_orders(&connection).await;
+    cleanup_graph_tables(&connection, keep_test_tables()).await?;
+    result
+}
+
+async fn edit_filtered_orders(connection: &str) -> Result<(), OrmError> {
+    let db = order_fixture(connection).await?;
+    db.raw_exec(format!("INSERT INTO {USERS_TABLE} (name) VALUES ('other');
+        INSERT INTO {POSTS_TABLE} (user_id, title) VALUES (1, 'order');
+        INSERT INTO {OPTIONAL_POSTS_TABLE} (user_id,title) SELECT 1, CONCAT('line ', n) FROM (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10)) AS lines(n)")).execute().await?;
+    let filtered = || {
+        db.orders
+            .query()
+            .include(Order::Customer)
+            .include(Order::Lines)
+            .filter_included(OrderLine::id.aliased("lines").lte(2_i64))
+    };
+    let mut order = filtered().first_tracked().await?.unwrap();
+    assert_eq!(order.lines.len(), 2);
+    order.lines.reverse();
+    assert_eq!(db.save_changes().await?, 0);
+    let before = db.lines.query().all().await?;
+    let edited = order.lines[0].id;
+    order.lines[0].title = "edited".into();
+    order.lines.push(OrderLine {
+        id: 0,
+        order_id: 0,
+        title: "added".into(),
+        version: vec![],
+    });
+    let aborted = db
+        .transaction(|tx| async move {
+            assert_eq!(tx.save_changes().await?, 2);
+            Err::<(), _>(OrmError::transaction("abort edits"))
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(aborted.message(), "abort edits");
+    assert_eq!(order.lines[2].id, 0);
+    assert_eq!(order.lines[0].title, "edited");
+    assert_eq!(db.save_changes().await?, 2);
+    let fresh = &order.lines[2];
+    assert!(fresh.id > 10);
+    assert_eq!(fresh.order_id, order.id);
+    assert_eq!(order.original(), order.current());
+    let after = db.lines.query().all().await?;
+    assert_eq!(after.len(), 11);
+    for row in before {
+        let stored = after.iter().find(|item| item.id == row.id).unwrap();
+        if row.id == edited {
+            assert_eq!(stored.title, "edited");
+            assert_ne!(stored.version, row.version);
+        } else {
+            assert_eq!(stored, &row);
+        }
+    }
+    assert_eq!(db.save_changes().await?, 0);
+
+    order.customer = db.customers.find(2_i64).await?;
+    assert_eq!(db.save_changes().await?, 1);
+    assert_eq!(order.customer_id, 2);
+    assert_eq!(db.orders.find(order.id).await?.unwrap().customer_id, 2);
+    let customer = order.customer.take();
+    assert!(
+        db.save_changes()
+            .await
+            .unwrap_err()
+            .message()
+            .contains("required foreign key")
+    );
+    order.customer = customer;
+    assert_eq!(db.save_changes().await?, 0);
+
+    let mut removed = db.lines.find_tracked(edited).await?.unwrap();
+    db.lines.remove_tracked(&mut removed);
+    order.lines.retain(|item| item.id != edited);
+    assert_eq!(db.save_changes().await?, 1);
+    assert!(db.lines.find(edited).await?.is_none());
+    order.lines.pop(); // removing from a vector alone does not delete
+    assert_eq!(db.save_changes().await?, 0);
+    assert_eq!(db.lines.query().count().await?, 10);
+    let stale_id = order.lines[0].id;
+    db.raw_exec(format!(
+        "UPDATE {OPTIONAL_POSTS_TABLE} SET title='external' WHERE id={stale_id}"
+    ))
+    .execute()
+    .await?;
+    order.lines[0].title = "stale".into();
+    assert_eq!(
+        db.save_changes().await.unwrap_err(),
+        OrmError::ConcurrencyConflict
+    );
+    assert_eq!(order.lines[0].title, "stale");
+    order.detach();
+    let mut omitted = db
+        .orders
+        .query()
+        .include(Order::Customer)
+        .first_tracked()
+        .await?
+        .unwrap();
+    omitted.lines.push(OrderLine {
+        id: 0,
+        order_id: 0,
+        title: "omitted".into(),
+        version: vec![],
+    });
+    assert_eq!(db.save_changes().await?, 0);
+    assert_eq!(db.lines.query().count().await?, 10);
+    let optional = OptionalLineDb::connect(connection).await?;
+    let mut line = optional
+        .lines
+        .query()
+        .include(OptionalLine::Order.then(Order::Customer))
+        .first_tracked()
+        .await?
+        .unwrap();
+    line.order.as_mut().unwrap().customer.as_mut().unwrap().name = "nested edit".into();
+    assert_eq!(optional.save_changes().await?, 1);
+    assert_eq!(
+        optional.customers.find(2_i64).await?.unwrap().name,
+        "nested edit"
+    );
+    line.order = None;
+    assert_eq!(optional.save_changes().await?, 1);
+    assert!(line.order_id.is_none());
+    assert!(
+        optional
+            .lines
+            .find(line.id)
+            .await?
+            .unwrap()
+            .order_id
+            .is_none()
+    );
+    assert_eq!(optional.save_changes().await?, 0);
+
+    // Two loaded paths point to the same customer. Conflicting edits fail
+    // together; equal edits are written once and both roots see the result.
+    db.clear_tracker();
+    db.raw_exec(format!(
+        "INSERT INTO {POSTS_TABLE} (user_id,title) VALUES (2, 'second')"
+    ))
+    .execute()
+    .await?;
+    let tracked_order = |id: i64| {
+        db.orders
+            .query()
+            .filter(Order::id.eq(id))
+            .include(Order::Customer)
+    };
+    let mut one = tracked_order(1_i64).first_tracked().await?.unwrap();
+    let mut two = tracked_order(2_i64).first_tracked().await?.unwrap();
+    one.customer.as_mut().unwrap().name = "shared".into();
+    two.customer.as_mut().unwrap().name = "conflict".into();
+    assert!(
+        db.save_changes()
+            .await
+            .unwrap_err()
+            .message()
+            .contains("conflicting edits")
+    );
+    two.customer.as_mut().unwrap().name = "shared".into();
+    assert_eq!(db.save_changes().await?, 1);
+    assert_eq!(one.customer, two.customer);
+    assert_eq!(db.customers.find(2_i64).await?.unwrap().name, "shared");
+
+    // A wrapper command and a native navigation edit share the same unit of work.
+    let explicit = db.lines.add_tracked(OrderLine {
+        id: 0,
+        order_id: one.id,
+        title: "wrapper".into(),
+        version: vec![],
+    });
+    one.explicit_lines.push_tracked_related(&explicit)?;
+    one.customer.as_mut().unwrap().name = "both".into();
+    assert_eq!(db.save_changes().await?, 2);
+    assert!(explicit.id > 0);
+    assert_eq!(db.lines.find(explicit.id).await?.unwrap().order_id, one.id);
+    assert_eq!(db.customers.find(2_i64).await?.unwrap().name, "both");
+    assert_eq!(db.save_changes().await?, 0);
+    two.detach();
+    let mut invoice = db
+        .orders
+        .query()
+        .filter(Order::id.eq(2_i64))
+        .include(Order::Detail)
+        .first_tracked()
+        .await?
+        .unwrap();
+    assert!(invoice.detail.is_none());
+    invoice.detail = Some(OrderLine {
+        id: 0,
+        order_id: 0,
+        title: "single".into(),
+        version: vec![],
+    });
+    assert_eq!(db.save_changes().await?, 1);
+    let detail_id = invoice.detail.take().unwrap().id;
+    assert!(
+        db.save_changes()
+            .await
+            .unwrap_err()
+            .message()
+            .contains("required foreign key")
+    );
+    let mut detail = db.lines.find_tracked(detail_id).await?.unwrap();
+    db.lines.remove_tracked(&mut detail);
+    assert_eq!(db.save_changes().await?, 1);
+    assert!(db.lines.find(detail_id).await?.is_none());
     Ok(())
 }

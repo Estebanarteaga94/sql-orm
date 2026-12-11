@@ -3,6 +3,7 @@ pub use inspection::{BatchInspection, InspectedStatement, QueryInspection, Query
 mod composed;
 pub use composed::{ComposedQuery, Dto, Unselected};
 mod split_collection;
+pub(crate) use split_collection::Key as GraphKey;
 pub use split_collection::{
     DbSetQueryIncludes, IncludeCardinality, IncludePath, IncludeRequest, JoinedRelation,
     RelationLoadExt, Then,
@@ -420,6 +421,21 @@ impl<E: Entity> DbSetQuery<E> {
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
+    }
+
+    /// Loads and tracks the first matching entity for this context.
+    pub async fn first_tracked(self) -> Result<Option<crate::Tracked<E>>, OrmError>
+    where
+        E: Clone + FromRow + SoftDeleteEntity + TenantScopedEntity + crate::EntityPrimaryKey,
+    {
+        let registry = self
+            .tracking_registry
+            .clone()
+            .ok_or_else(|| OrmError::compile("tracked queries require a context"))?;
+        self.first()
+            .await?
+            .map(|value| registry.attach_query_result(value, Default::default()))
+            .transpose()
     }
 
     /// Executes the query and materializes projected rows as DTOs.

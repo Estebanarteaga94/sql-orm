@@ -94,9 +94,26 @@ trait NestedGraph: Send + Sync {
     fn filter_selected(&mut self, predicate: Predicate);
     fn validate(&self) -> Result<(), OrmError>;
     fn plans(&self) -> Result<Vec<ChildPlan>, OrmError>;
+    fn loaded_paths(&self) -> crate::LoadedPaths;
 }
 
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> NestedGraph for DbSetQueryIncludes<E> {
+    fn loaded_paths(&self) -> crate::LoadedPaths {
+        crate::LoadedPaths(
+            self.paths
+                .iter()
+                .map(|p| {
+                    (
+                        p.navigation,
+                        p.nested
+                            .as_ref()
+                            .map(|n| n.loaded_paths())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect(),
+        )
+    }
     fn plans(&self) -> Result<Vec<ChildPlan>, OrmError> {
         self.child_plans()
     }
@@ -653,6 +670,24 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         E: FromRow,
     {
         Ok(self.load(true).await?.into_iter().next())
+    }
+
+    /// Tracks the first root and the exact navigation paths materialized by this query.
+    pub async fn first_tracked(self) -> Result<Option<crate::Tracked<E>>, OrmError>
+    where
+        E: Clone + FromRow + crate::EntityPrimaryKey,
+    {
+        self.validate_paths()?;
+        let paths = self.loaded_paths();
+        let registry = self
+            .query
+            .tracking_registry
+            .clone()
+            .ok_or_else(|| OrmError::compile("tracked queries require a context"))?;
+        self.first()
+            .await?
+            .map(|value| registry.attach_query_result(value, paths))
+            .transpose()
     }
 
     /// Compiles the root and dependent batch templates without acquiring a connection.

@@ -491,6 +491,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let mut persist_mode_expr = None;
     let mut insert_values = Vec::new();
     let mut update_changes = Vec::new();
+    let mut merge_fields = Vec::new();
     let mut entity_concurrency_token = None;
     let mut sync_fields = Vec::new();
     let mut from_row_fields = Vec::new();
@@ -703,6 +704,9 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
 
         if updatable {
             let field_ty = &field.ty;
+            merge_fields.push(quote! {
+                ::sql_orm::AddedGraph::merge_field(&mut self.#field_ident, &original.#field_ident, canonical.#field_ident, #column_name)?;
+            });
             update_changes.push(quote! {
                 changes.push(::sql_orm::core::ColumnValue::new(
                     #column_name,
@@ -1362,6 +1366,48 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             Ok(writes)
         }
     });
+    let edit_fields = native.clone().map(|n| {
+        let field = &n.field;
+        let name = &n.rust_field;
+        let fk = &n.foreign_key_field;
+        let stage = if matches!(n.kind, NavigationKindConfig::HasMany) {
+            quote! { writes.push(graph.edited_collection(self, original, id, #name, nested, |e| &mut e.#field)?); }
+        } else {
+            let assign = matches!(n.kind, NavigationKindConfig::BelongsTo).then(|| quote! {
+                ::sql_orm::AddedGraph::reference_fk(&mut self.#fk, &original.#fk, &mut self.#field, &original.#field)?;
+            });
+            quote! { #assign writes.push(graph.edited_reference(self, original, id, #name, nested, |e| &mut e.#field)?); }
+        };
+        quote! { if let Some(nested) = paths.get(#name) { #stage } }
+    }).collect::<Vec<_>>();
+    let stage_edits = (!edit_fields.is_empty()).then(|| quote! {
+        fn stage_loaded_edits(&mut self, original: &mut Self, paths: &::sql_orm::LoadedPaths, graph: &mut ::sql_orm::AddedGraph<'_>, id: usize) -> ::std::result::Result<::std::vec::Vec<::sql_orm::RestoreCollection<Self>>, ::sql_orm::core::OrmError> {
+            let mut writes = ::std::vec::Vec::new();
+            #(#edit_fields)*
+            Ok(writes)
+        }
+    });
+    let nav_fields = navigations.iter().map(|n| &n.field).collect::<Vec<_>>();
+    let retain_loaded = (!nav_fields.is_empty()).then(|| quote! {
+        fn retain_loaded_navigations(&mut self, source: Self) { #(self.#nav_fields = source.#nav_fields;)* }
+    });
+    let fk_arms = fields.iter().filter_map(|f| {
+        let field = f.ident.as_ref()?;
+        let column = &field_foreign_keys.get(&field.to_string())?.local_column;
+        Some(quote! { #column => {
+            use ::sql_orm::core::SqlTypeMapping;
+            let current = SqlTypeMapping::to_sql_value(self.#field.clone());
+            if value.value.is_null() || current.is_null() || matches!(current, ::sql_orm::core::SqlValue::I32(0) | ::sql_orm::core::SqlValue::I64(0)) {
+                self.#field = SqlTypeMapping::from_sql_value(value.value.clone()).map_err(|_| ::sql_orm::core::OrmError::compile("incompatible assignment or required foreign key"))?;
+            }
+        } })
+    }).collect::<Vec<_>>();
+    let bind_fk = (!fk_arms.is_empty()).then(|| quote! {
+        fn bind_collection_fk(&mut self, value: &::sql_orm::core::ColumnValue) -> ::std::result::Result<(), ::sql_orm::core::OrmError> {
+            match value.column_name { #(#fk_arms)* _ => {} }
+            Ok(())
+        }
+    });
     let references = native
         .filter(|n| !matches!(n.kind, NavigationKindConfig::HasMany))
         .map(|n| &n.field)
@@ -1376,6 +1422,18 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     let tracked_navigations = navigations
         .iter()
         .filter(|n| !matches!(n.wrapper, NavigationWrapperConfig::Native));
+    let merge_wrappers = tracked_navigations.clone().map(|n| {
+        let field = &n.field;
+        quote! {
+            if !canonical.#field.relationship_changes().is_empty() {
+                if self.#field.relationship_changes().is_empty() {
+                    self.#field = canonical.#field;
+                } else if self.#field.relationship_identity_changes() != canonical.#field.relationship_identity_changes() {
+                    return Err(::sql_orm::core::OrmError::compile("conflicting edits to the same relationship wrapper"));
+                }
+            }
+        }
+    });
     let relationship_change_counts = tracked_navigations
         .clone()
         .map(|navigation| {
@@ -1549,6 +1607,8 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
 
         impl ::sql_orm::EntityPersist for #ident {
             #retain_references
+            #retain_loaded
+            #bind_fk
             fn persist_mode(&self) -> Result<::sql_orm::EntityPersistMode, ::sql_orm::core::OrmError> {
                 #persist_mode_impl
             }
@@ -1579,6 +1639,12 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         #tenant_contract_impl
         impl ::sql_orm::RelationshipMutationSource for #ident {
             #stage_collections
+            #stage_edits
+            fn merge_graph_edits(&mut self, original: &Self, canonical: Self) -> ::std::result::Result<(), ::sql_orm::core::OrmError> {
+                #(#merge_fields)*
+                #(#merge_wrappers)*
+                Ok(())
+            }
             fn relationship_change_batches(&self) -> ::std::vec::Vec<::sql_orm::RelationshipMutationBatch> {
                 let mut batches = ::std::vec::Vec::new();
                 #(#relationship_change_batches)*
@@ -2105,7 +2171,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                 ];
                 let save_plan = ::sql_orm::save_changes_operation_plan(context_entities)?;
 
-                let mut graph = ::sql_orm::AddedGraph::new(<Self as ::sql_orm::DbContext>::tracking_registry(self), context_entities);
+                let mut graph = ::sql_orm::AddedGraph::new(<Self as ::sql_orm::DbContext>::tracking_registry(self), context_entities, <Self as ::sql_orm::DbContext>::shared_connection(self));
                 #(graph.register(&self.#set_names);)*
                 #(graph.collect_roots(&self.#set_names)?;)*
                 let mut relationship_commands = graph.take_commands();

@@ -8,6 +8,10 @@ The current implementation now keeps pending `Added`, `Modified` and `Deleted`
 work in registry-owned snapshots after wrapper drop or consume. This document
 does not claim that the runtime has already been stabilized.
 
+## Editing included entities
+
+Use `query().include(...).first_tracked().await?` to register a root with the navigation paths actually read. The original values of the loaded rows are the baseline for `save_changes()`. A filtered collection can be edited or extended without loading its remaining rows. Reordering it produces zero writes. To delete a row, mark its tracked entry for deletion. A confirmed rollback restores pending edits for retry. [Usage and SQL Server coverage](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
 ## Implementation Status
 
 As of 2026-05-17, the first registry-backed unit-of-work slice is implemented:
@@ -277,7 +281,7 @@ graphs in the first stable cut.
 
 Current rules:
 
-- `include(...)` materializes ordinary entity values;
+- `include(...).first()` and `include(...).all()` materialize ordinary entity values;
   they do not automatically register roots or related rows in the tracker.
 - already tracked related rows materialized by `include(...)` are replaced with registry-owned current snapshots when
   the target has a simple primary key present in the registry.

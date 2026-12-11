@@ -367,6 +367,8 @@ primary key is already tracked in the context. This is snapshot replacement,
 not graph tracking: newly materialized related rows are not registered
 automatically.
 
+For editing a loaded graph, `include(...).first_tracked()` returns a tracked root. The context records which navigation paths were materialized and uses their original values during `save_changes()`. [Filtered collection example](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
 Navigation includes are not projection builders. After `include(...)`, the returned builder does not expose `select(...)`,
 `all_as::<T>()` or `first_as::<T>()`; use plain `DbSetQuery` with explicit
 joins for DTO projections, or raw SQL for fully manual result shapes.

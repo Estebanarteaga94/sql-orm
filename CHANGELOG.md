@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Include queries support `first_tracked()`. Edits to loaded native navigations participate in `save_changes()`, including filtered collections and optional references. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
 - `add_tracked(order)` now includes new dependents in native `has_many` vectors when saving an Added root. Generated IDs and foreign keys are returned on `order.lines`. [Example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
 
 - A single `save_changes()` inserts explicitly tracked parents and children with generated keys. A confirmed rollback restores pending entries for retry. [Example](docs/relaciones-y-escritura-de-grafos.md#disponible-con-registro-explícito)

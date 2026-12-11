@@ -145,6 +145,12 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> ComposedQuery<DbSetQuery
     {
         self.query?.all().await
     }
+    pub async fn first_tracked(self) -> Result<Option<crate::Tracked<E>>, OrmError>
+    where
+        E: FromRow + Clone + crate::EntityPrimaryKey,
+    {
+        self.query?.first_tracked().await
+    }
     pub async fn first(self) -> Result<Option<E>, OrmError>
     where
         E: FromRow,

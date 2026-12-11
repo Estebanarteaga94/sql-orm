@@ -49,6 +49,12 @@ pub enum EntityPersistMode {
 pub trait EntityPersist: Entity {
     #[doc(hidden)]
     fn retain_insert_references(&mut self, _source: Self) {}
+    #[doc(hidden)]
+    fn retain_loaded_navigations(&mut self, _source: Self) {}
+    #[doc(hidden)]
+    fn bind_collection_fk(&mut self, _field: &ColumnValue) -> Result<(), OrmError> {
+        Ok(())
+    }
     fn persist_mode(&self) -> Result<EntityPersistMode, OrmError>;
     fn insert_values(&self) -> Vec<ColumnValue>;
     fn update_changes(&self) -> Vec<ColumnValue>;

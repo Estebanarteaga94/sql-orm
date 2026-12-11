@@ -151,6 +151,21 @@ pub enum SharedConnectionGuard<'a> {
 }
 
 impl SharedConnection {
+    pub(crate) fn record_entry<E: Clone + Send + Sync + 'static>(
+        &self,
+        entry: &crate::tracking::RegisteredTracked<E>,
+        deleting: bool,
+    ) -> bool {
+        let Some(callbacks) = &self.tracking_completion else {
+            return false;
+        };
+        callbacks
+            .lock()
+            .unwrap()
+            .push(entry.on_transaction_completion(deleting));
+        true
+    }
+
     /// Creates a shared handle from an already-open direct SQL Server
     /// connection.
     pub fn from_connection(connection: MssqlConnection<TokioConnectionStream>) -> Self {
@@ -1133,18 +1148,9 @@ impl<E: Entity> DbSet<E> {
     where
         E: Clone,
     {
-        let Some(callbacks) = self
-            .connection
+        self.connection
             .as_ref()
-            .and_then(|c| c.tracking_completion.as_ref())
-        else {
-            return false;
-        };
-        callbacks
-            .lock()
-            .unwrap()
-            .push(entry.on_transaction_completion(deleting));
-        true
+            .is_some_and(|c| c.record_entry(entry, deleting))
     }
 
     #[doc(hidden)]
@@ -1328,7 +1334,7 @@ impl<E: Entity> DbSet<E> {
                 continue;
             }
 
-            let persisted = self
+            let mut persisted = self
                 .update_matching(key, current.update_changes(), tracked.original_clone().concurrency_token()?)
                 .await?
                 .ok_or_else(|| {
@@ -1337,6 +1343,7 @@ impl<E: Entity> DbSet<E> {
                     )
                 })?;
 
+            persisted.retain_loaded_navigations(current);
             self.record_tracked_write(&tracked, false);
             tracked.sync_persisted(persisted);
             saved += 1;
@@ -1413,11 +1420,11 @@ impl<E: Entity> DbSet<E> {
                         operation,
                         current.update_changes(),
                     )?;
-                    let persisted = self
+                    let mut persisted = self
                         .update_entity_values_by_sql_value(
                             key,
                             changes,
-                            current.concurrency_token()?,
+                            tracked.original_clone().concurrency_token()?,
                         )
                         .await?
                         .ok_or_else(|| {
@@ -1426,6 +1433,7 @@ impl<E: Entity> DbSet<E> {
                             )
                         })?;
 
+                    persisted.retain_loaded_navigations(current);
                     self.record_tracked_write(&tracked, false);
                     tracked.sync_persisted(persisted);
                     saved += 1;
@@ -1481,7 +1489,7 @@ impl<E: Entity> DbSet<E> {
                     continue;
                 }
 
-                let context = has_many_relationship_command_context::<E>(
+                let context = principal_relationship_command_context::<E>(
                     tracked.registration_id(),
                     &current,
                     batch.navigation(),
@@ -2045,7 +2053,7 @@ fn relationship_values_match(left: &SqlValue, right: &SqlValue) -> bool {
     left == right || (left.is_null() && right.is_null())
 }
 
-pub(crate) fn has_many_relationship_command_context<E>(
+pub(crate) fn principal_relationship_command_context<E>(
     principal_registration_id: usize,
     principal: &E,
     navigation: &NavigationMetadata,
@@ -2054,9 +2062,12 @@ pub(crate) fn has_many_relationship_command_context<E>(
 where
     E: EntityPrimaryKey,
 {
-    if navigation.kind != NavigationKind::HasMany {
+    if !matches!(
+        navigation.kind,
+        NavigationKind::HasMany | NavigationKind::HasOne
+    ) {
         return Err(OrmError::compile(
-            "has_many relationship command context requires a has_many navigation",
+            "principal relationship command context requires an inverse navigation",
         ));
     }
 

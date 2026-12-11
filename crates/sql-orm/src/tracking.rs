@@ -542,6 +542,7 @@ struct TrackingRegistryState {
 }
 
 struct TrackingRegistration {
+    loaded_paths: crate::LoadedPaths,
     registration_id: usize,
     identity: TrackedIdentity,
     entity_type_id: TypeId,
@@ -868,7 +869,16 @@ impl<T: Entity + Clone> Tracked<T> {
         registry: TrackingRegistryHandle,
         key: impl Into<crate::PersistedKey>,
     ) -> Result<(), OrmError> {
-        let registration_id = registry.register_or_attach_loaded(self, key)?;
+        self.attach_registry_with_paths(registry, key, Default::default())
+    }
+
+    fn attach_registry_with_paths(
+        &mut self,
+        registry: TrackingRegistryHandle,
+        key: impl Into<crate::PersistedKey>,
+        paths: crate::LoadedPaths,
+    ) -> Result<(), OrmError> {
+        let registration_id = registry.register_or_attach_loaded(self, key, paths)?;
         self.registration_id = Some(registration_id);
         self.tracking_registry = Some(registry);
         Ok(())
@@ -901,10 +911,48 @@ impl<T> DerefMut for Tracked<T> {
 }
 
 impl TrackingRegistry {
+    pub(crate) fn attach_query_result<E: Entity + Clone + crate::EntityPrimaryKey>(
+        self: &Arc<Self>,
+        value: E,
+        paths: crate::LoadedPaths,
+    ) -> Result<Tracked<E>, OrmError> {
+        let key = value.persisted_key()?;
+        let mut tracked = Tracked::from_loaded(value);
+        tracked.attach_registry_with_paths(self.clone(), key, paths)?;
+        Ok(tracked)
+    }
+
+    pub(crate) fn loaded_paths(&self, id: usize) -> crate::LoadedPaths {
+        let state = self.state.lock().unwrap();
+        state
+            .entry_index(id)
+            .map(|i| state.entries[i].loaded_paths.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn registered_key<E: Entity>(
+        self: &Arc<Self>,
+        key: crate::PersistedKey,
+    ) -> Option<RegisteredTracked<E>> {
+        let identity = TrackedIdentity::for_entity::<E>(TrackedPrimaryKeyIdentity::Persisted(key));
+        let state = self.state.lock().unwrap();
+        let entry = state
+            .entries
+            .iter()
+            .find(|entry| entry.identity == identity)?;
+        Some(RegisteredTracked {
+            registration_id: entry.registration_id,
+            inner_address: entry.inner_address,
+            tracking_registry: self.clone(),
+            _entity: PhantomData,
+        })
+    }
+
     pub(crate) fn register_or_attach_loaded<E: Entity + Clone>(
         &self,
         tracked: &mut Tracked<E>,
         key: impl Into<crate::PersistedKey>,
+        paths: crate::LoadedPaths,
     ) -> Result<usize, OrmError> {
         let key = key.into();
         let identity =
@@ -918,6 +966,12 @@ impl TrackingRegistry {
         {
             if entry.wrapper_attached {
                 return Err(duplicate_live_identity_error::<E>(&key));
+            }
+
+            if !paths.is_empty() {
+                return Err(OrmError::compile(
+                    "cannot replace a pending tracked snapshot with another include query",
+                ));
             }
 
             let Some(snapshots) = entry.snapshots.downcast_ref::<TrackingSnapshots<E>>() else {
@@ -936,7 +990,13 @@ impl TrackingRegistry {
             return Ok(entry.registration_id);
         }
 
-        Ok(state.push_registration(tracked, identity))
+        let id = state.push_registration(tracked, identity);
+        state
+            .entries
+            .last_mut()
+            .expect("new registration")
+            .loaded_paths = paths;
+        Ok(id)
     }
 
     pub(crate) fn register_added<E: Entity + Clone>(&self, tracked: &Tracked<E>) -> usize {
@@ -1531,6 +1591,7 @@ impl TrackingRegistryState {
         let registration_id = self.next_registration_id;
         self.next_registration_id += 1;
         self.entries.push(TrackingRegistration {
+            loaded_paths: Default::default(),
             registration_id,
             identity,
             entity_type_id: TypeId::of::<E>(),
