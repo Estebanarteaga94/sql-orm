@@ -13,3 +13,5 @@ site/**
 docs/landing/**
 
 /.idea/
+
+/tools/__pycache__/

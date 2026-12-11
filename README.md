@@ -631,6 +631,8 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 
 ## Documentation
 
+[Guía del ORM en español](docs/README.md) · Browse installation, modeling, queries, writes, operations and API reference by topic.
+
 | Resource | Description |
 |---|---|
 | [Published API docs](https://docs.rs/sql-orm) | Rustdoc for the root public crate |

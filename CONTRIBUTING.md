@@ -92,3 +92,14 @@ A useful PR should include:
 - tests or a reason tests are not applicable;
 - documentation updates when public behavior changes;
 - notes about any remaining limits or risks.
+
+
+## Vista previa de la guía
+
+Desde la raíz del repositorio, usa Python con [uv](https://docs.astral.sh/uv/) para ejecutar:
+
+```sh
+uvx --with mkdocs-material==9.6.21 --from mkdocs==1.6.1 mkdocs serve
+```
+
+Abre la dirección local que muestra el comando. Sustituye `serve` por `build` para generar la guía en `target/guia/`. La [portada en Git](docs/README.md) define también el menú del sitio: cada sección de nivel dos contiene enlaces a sus capítulos. Añade las páginas nuevas al índice de Git y al menú para incluirlas en la vista previa. La compilación estricta comprueba los enlaces internos y sus anclas.

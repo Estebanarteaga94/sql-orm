@@ -15,6 +15,8 @@ Hoy hay guías en español e inglés bajo `docs/`, ejemplos en `examples/` y doc
 
 Empezar por DOC-006 y DOC-007. Con el menú acordado, preparar la estructura y su validación mientras se actualizan los capítulos. El tablero local conserva el estado de ejecución. Las fichas siguientes definen los entregables y su evidencia de cierre.
 
+DOC-006 a DOC-008 verificadas localmente. La [portada](README.md) define el menú en Git y en la vista web. El [inventario](inventario-guia.md) vincula cada capítulo con evidencia y trabajo editorial pendiente. Se eligió MkDocs para renderizar las guías existentes desde Git; Astro sigue dedicado al prototipo local de portada. [Instrucciones de vista previa](../CONTRIBUTING.md#vista-previa-de-la-guía)
+
 ### DOC-006
 
 **Inventariar la API y auditar las páginas.**
