@@ -97,7 +97,7 @@ pub async fn active_employees(db: &Directory) -> Result<Vec<Employee>, OrmError>
 }
 ```
 
-The application reads `DATABASE_URL` and passes it to the context. The five- and thirty-second timeouts are example settings. To use driver defaults, call `Directory::connect(&url).await?`. Enable `pool-bb8` and use `from_pool` to reuse connections. [Connections and transactions](transactions.md#pool-support)
+The application reads `DATABASE_URL` and passes it to the context. The five- and thirty-second timeouts are example settings. To use driver defaults, call `Directory::connect(&url).await?`. To reuse connections with the generated `from_pool` constructor, forward and enable the consumer feature shown in the pool setup. [Connections and transactions](transactions.md#pool-support)
 
 The `employees: MappedDbSet<EmployeeMap>` field registers the map. Importing `EmployeeFields` makes `Employee::id` refer to the mapped `employee_id` column. The query returns domain models.
 

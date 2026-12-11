@@ -58,6 +58,8 @@ Verified locally. The [audited employee example](entity-policies.md#configure-a-
 
 **Document connections, transactions and diagnostics.** Depends on DOC-009. Cover direct and pooled connections, features, context lifetime, timeouts, retries, tracing, slow queries, health and errors. Demonstrate commit and rollback, explain where SQL and parameters can be inspected, and tie common failures to reproducible checks.
 
+Verified locally. An external consumer ran the [transaction example](transactions.md#basic-usage) against SQL Server Developer on direct and pooled connections. The [pool setup](transactions.md#pool-support) shows the consumer feature required by the generated constructor. Adapter tests cover operational settings, health checks, retries and telemetry.
+
 ### DOC-017
 
 **Rebuild the migration and CLI guide.** Depends on DOC-009 and DOC-010. Cover snapshots, migration generation, SQL review, execution, history, destructive changes and downgrade. Reproduce creation, update and rollback on a disposable database. Verify each command against the stated CLI version and resulting schema.

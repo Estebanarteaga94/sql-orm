@@ -172,7 +172,7 @@ The main data-access API is:
 - `health_check().await`
 - `transaction(|tx| async move { ... }).await`
 - `save_changes().await`
-- `from_pool(...)` when `pool-bb8` is enabled
+- `from_pool(...)` when the [consumer forwards and enables the pool feature](transactions.md#pool-support)
 
 `DbSet<T>` exposes CRUD and query operations:
 

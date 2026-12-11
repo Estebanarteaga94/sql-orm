@@ -54,7 +54,7 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 
 ## Operations
 
-- [Connections and transactions](transactions.md)
+- [Connections, transactions and diagnostics](transactions.md)
 - [Migrations and CLI](migrations.md)
 
 <a id="referencia"></a>

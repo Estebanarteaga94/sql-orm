@@ -16,7 +16,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 <a id="notes"></a>
 
-For connection pooling, enable `features = ["pool-bb8"]` on the `sql-orm` dependency. Keep the application's `Cargo.lock`. [Tested manifest](../examples/quickstart/Cargo.toml) · [rc.2 rustdoc](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/)
+For connection pooling with a derived context, configure the [consumer feature and pool](transactions.md#pool-support). Keep the application's `Cargo.lock`. [Tested manifest](../examples/quickstart/Cargo.toml) · [rc.2 rustdoc](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/)
 
 ## CLI
 
