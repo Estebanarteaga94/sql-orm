@@ -283,6 +283,34 @@ Implementada con `#[orm(relation = Order::Lines)]` en la entrada. La prueba de S
 
 Validada localmente en SQL Server Developer 2022. La suite ejecuta el ejemplo de consumidor, los casos de rollback y reintento, cuatro regresiones de navegación explícita y el CRUD plano. [Cómo ejecutar el ejemplo y la suite](relaciones-y-escritura-de-grafos.md#ejemplo-ejecutable)
 
+## Ergonomía de los métodos de relación
+
+Las siguientes fichas están pendientes. El orden recomendado es REL-008, REL-009 y REL-010. La [referencia de relaciones](relationships.md) describe la API disponible hoy.
+
+### REL-008
+
+**P2 · Unificar los joins inferidos bajo `inner_join_relation` y `left_join_relation`.**
+
+- **Punto de partida.** MAP-010 ya implementó los joins por FK estructurada y la API de rutas también acepta navegaciones. Revisar las variantes `try_inner_join_navigation` y `try_left_join_navigation` para consolidar el comportamiento y documentar un único par recomendado.
+- **Entregable.** Usar el mismo mecanismo de resolución de columnas, alias y políticas donde los contratos sean equivalentes. Conservar los joins con predicado manual. Mantener la propagación de errores con `?` en los builders que devuelven `Result` y los errores diferidos hasta el terminal en `ComposedQuery`. Comprobar las diferencias de visibilidad y SQL de las llamadas existentes antes de delegarlas o deprecarlas.
+- **Aceptación.** Un reporte que parte de una FK sin navegación sigue compilando y devuelve las mismas filas al añadir el campo de navegación. Probar el selector público en ambas definiciones, incluidas las colisiones entre el nombre de la FK y el de la navegación. Comparar SQL, parámetros y DTO para `INNER` y `LEFT`, en entidades derivadas y mapas externos. Cubrir dos FK al mismo destino con alias, FK nula, destino oculto por políticas y composición después de `include`. Un `LEFT JOIN` conserva la raíz cuando el destino queda oculto. Reutilizar el [fixture de paridad](../crates/sql-orm/tests/foreign_key_queries.rs).
+
+### REL-009
+
+**P2 · Cargar una colección desde `db.entry(&mut entidad).load(relación)`.**
+
+- **Punto de partida.** `DbSet::load_collection` y `load_collection_tracked` ya resuelven la carga explícita de colecciones con clave simple. La segunda ruta conserva el estado del handle y reutiliza las identidades del contexto. [Implementación actual](../crates/sql-orm/src/context.rs)
+- **Entregable.** Exponer la misma llamada para una entidad derivada ordinaria y para un `Tracked<T>`, conservando la semántica de cada ruta. Resolver el conjunto desde el contexto y reutilizar el cargador existente. Precisar la selección de mapa antes de ampliar la API a modelos externos: dos mapas pueden compartir el mismo tipo de dominio y clave.
+- **Aceptación.** Compilar `db.entry(&mut order).load(Order::Lines).await?` tanto para una orden obtenida con `find` como con `find_tracked`. Crear la entrada no ejecuta SQL. La carga devuelve únicamente hijos visibles y representa la colección vacía. Cargar una orden sin cambios conserva el estado `Unchanged` y un `save_changes()` inmediato produce cero escrituras. Verificar que la carga respeta las ediciones de un hijo ya seguido y la transacción activa. Rechazar en compilación una relación de otra raíz o una FK sin navegación. La primera entrega cubre colecciones con clave simple.
+
+### REL-010
+
+**P2 · Documentar la migración y certificar el uso desde una aplicación.**
+
+- **Dependencias.** REL-008 y REL-009.
+- **Entregable.** Actualizar `relationships.md` y los ejemplos del README con las firmas entregadas. Añadir una tabla de equivalencias para los dos joins de navegación y los dos cargadores explícitos. Registrar la compatibilidad o deprecación acordada en el changelog. Mantener `include`, `then`, `where_has` y `where_missing` como entradas para cargar o filtrar; explicar `joined`, `aliased` y los límites de filas junto al caso que los necesita.
+- **Aceptación.** Compilar los ejemplos a través de la API pública. Un consumidor debe poder filtrar por una relación sin navegación, proyectar un reporte con un join y cargar una colección sobre una entidad ya obtenida. Ejecutar las regresiones de las llamadas previamente soportadas y los escenarios SQL Server de las dos fichas antes de presentar la nueva sintaxis como disponible.
+
 ## Mapeo externo y dominio independiente
 
 [Contrato propuesto y ejemplo de uso](mapeo-externo-de-entidades.md). MAP-001 a MAP-004 forman el primer recorrido de lectura. Las fichas REL conservan la especificación de escritura de grafos.
