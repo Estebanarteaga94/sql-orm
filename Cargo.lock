@@ -1165,6 +1165,7 @@ dependencies = [
  "sql-orm-migrate",
  "sql-orm-query",
  "sql-orm-sqlserver",
+ "sql-orm-test-domain",
  "sql-orm-tiberius",
  "tokio",
  "tracing",
@@ -1231,6 +1232,10 @@ dependencies = [
  "sql-orm-query",
  "sqlparser",
 ]
+
+[[package]]
+name = "sql-orm-test-domain"
+version = "0.0.0"
 
 [[package]]
 name = "sql-orm-tiberius"

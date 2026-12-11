@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Infrastructure can implement `EntityMapping` to materialize an external domain model from a row. `DerivedMapping<E>` adapts existing entities to the same read contract. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-manual-disponible)
+
 - `DbSet::insert` accepts dependent collections declared with `#[orm(relation = Order::Lines)]` on an input field. It returns the inserted parent and children with generated keys and values. [Immediate graph inserts](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
 
 - Include queries support `first_tracked()`. Edits to loaded native navigations participate in `save_changes()`, including filtered collections and optional references. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)

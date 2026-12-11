@@ -1,6 +1,19 @@
 # Mapeo de entidades desde infraestructura
 
-**Estado: propuesta para Rust estable.** El objetivo es que una aplicación pueda consultar y guardar el mismo tipo que utiliza en su dominio, con una configuración de persistencia por entidad en infraestructura. El primer hito será consultar un `Employee` definido en otro crate. Las API de los ejemplos son el contrato que se quiere probar.
+**MAP-001 está implementada.** Infraestructura puede declarar un mapa manual que lee una fila y devuelve un modelo de otro crate. La configuración fluida y las consultas con `MappedDbSet` que se describen más adelante siguen en diseño.
+
+## Mapeo manual disponible
+
+`EntityMapping` asocia el tipo de infraestructura con el modelo que produce. El método `metadata()` devuelve los metadatos estáticos del mapa y `from_row(&row)` construye el modelo. Por ejemplo, una columna SQL `employee_id` puede alimentar el constructor público de un `Employee` con un campo privado:
+
+```rust
+fn from_row<R: Row>(row: &R) -> Result<Employee, OrmError> {
+    Employee::new(row.get_required_typed("employee_id")?)
+        .ok_or_else(|| OrmError::mapping("employee id must be positive"))
+}
+```
+
+El constructor pertenece al dominio y decide qué identidades son válidas. El mapa distingue el fallo de conversión de la columna del rechazo del constructor. Para usar el mismo contrato con un modelo que ya implementa `Entity + FromRow`, `DerivedMapping<EmployeeRecord>` delega en sus metadatos y en su materializador existentes. La prueba ejecuta los dos caminos sobre la misma fila. [Mapa manual y adaptador](../crates/sql-orm/tests/entity_mapping.rs) · [Modelo de dominio](../tests/fixtures/domain/src/lib.rs)
 
 ## Punto de partida
 

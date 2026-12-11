@@ -293,6 +293,8 @@ Validada localmente en SQL Server Developer 2022. La suite ejecuta el ejemplo de
 - Separar tipo de mapa y tipo de resultado, con metadatos estáticos y materialización desde Row. Especificar la adaptación de Entity y FromRow y evitar implementaciones de traits ajenos sobre modelos ajenos.
 - Criterio de aceptación. Un mapa manual local a infraestructura materializa un modelo de otro crate desde una fila de prueba. El camino con derive sigue compilando.
 
+Implementada. Un mapa de infraestructura materializa un empleado de otro crate y conserva los errores de conversión y del constructor de dominio. El adaptador `DerivedMapping<E>` reutiliza los metadatos y la materialización de la entidad existente. [Prueba de aceptación](../crates/sql-orm/tests/entity_mapping.rs)
+
 ### MAP-002
 
 **P1 · Diseñar la configuración fluida y los campos tipados.**

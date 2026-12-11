@@ -378,6 +378,29 @@ pub trait FromRow: Sized {
     fn from_row<R: Row>(row: &R) -> Result<Self, OrmError>;
 }
 
+/// Associates a persistence mapping with the model produced from each row.
+pub trait EntityMapping: Send + Sync + 'static {
+    type Model: Send + Sync + 'static;
+
+    fn metadata() -> &'static EntityMetadata;
+    fn from_row<R: Row>(row: &R) -> Result<Self::Model, OrmError>;
+}
+
+/// Uses an entity's existing metadata and row materializer as a mapping.
+pub struct DerivedMapping<E>(PhantomData<fn() -> E>);
+
+impl<E: Entity + FromRow> EntityMapping for DerivedMapping<E> {
+    type Model = E;
+
+    fn metadata() -> &'static EntityMetadata {
+        E::metadata()
+    }
+
+    fn from_row<R: Row>(row: &R) -> Result<E, OrmError> {
+        E::from_row(row)
+    }
+}
+
 /// Stable contract for extracting persisted values for inserts.
 pub trait Insertable<E: Entity> {
     fn values(&self) -> Vec<ColumnValue>;
