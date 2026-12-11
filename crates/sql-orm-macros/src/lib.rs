@@ -7,6 +7,16 @@ use syn::{
     Token, Type, parse_macro_input, punctuated::Punctuated, spanned::Spanned,
 };
 
+mod query_dsl;
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn __query(input: TokenStream) -> TokenStream {
+    parse_macro_input!(input as query_dsl::Query)
+        .expand()
+        .into()
+}
+
 #[cfg(feature = "static-sql")]
 mod checked_sql;
 

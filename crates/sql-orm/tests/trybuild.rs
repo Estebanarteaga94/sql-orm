@@ -94,3 +94,8 @@ fn entity_derive_ui() {
     tests.compile_fail("tests/ui/query_aggregates_public_invalid.rs");
     tests.compile_fail("tests/ui/tracking_registry_internal_unavailable.rs");
 }
+
+#[test]
+fn query_macro_ui() {
+    trybuild::TestCases::new().compile_fail("tests/ui/query_macro_missing_field.rs");
+}

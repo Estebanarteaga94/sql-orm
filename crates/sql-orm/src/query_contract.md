@@ -47,6 +47,24 @@ The DTO's `FromRow` implementation decodes SQL values during materialization.
 An optional field of a left-joined table maps to `Option<T>`.
 Legacy terminals keep their published replacement semantics.
 
+### Deferred entity queries with `query!`
+
+Start with `from alias: Model in (builder);`. The source can be any Rust expression
+returning a `DbSetQuery<Model>`, including a builder with conditional filters.
+The alias names the mapped fields in this block. Use `where` with comparisons
+(`==`, `!=`, `<`, `<=`, `>`, `>=`), `in`, or nullable-field checks
+(`is null`, `is not null`). Combine predicates with `!`, `&&`, `||` or parentheses.
+Repeating `where` adds an AND condition. Supply values as literals, `@name` or
+`@{ Rust expression }`. Each occurrence is evaluated once when building the query
+and filter values go through the builder's normal parameter binding.
+
+Use `include a.books, a.profile;` for direct relationships and `order by a.name asc,
+a.id desc;` for multiple sort keys. Choose one window per block with `take n;`
+or `page n size m;` (pages start at one). Each clause ends with a semicolon.
+The result is a regular builder. Continue in Rust to add optional filters,
+load deeper paths, or execute a terminal. The example below adds a filter
+before the macro and calls `all` after it.
+
 ### Current consumer (compile-checked)
 
 ```no_run
@@ -75,6 +93,17 @@ struct AuthorId { author_id: i64 }
 
 #[derive(FromRow)]
 struct Total { total: i32 }
+
+async fn macro_page(authors: &DbSet<Author>, minimum: i64, page: u64) -> Result<Vec<Author>, OrmError> {
+    let base = authors.query().filter(Author::fields().id.gt(0));
+    query! {
+        from a: Author in (base);
+        where a.id >= @minimum;
+        include a.books;
+        order by a.id asc;
+        page @page size 20;
+    }.all().await
+}
 
 async fn author_page(authors: &DbSet<Author>, minimum_id: Option<i64>) -> Result<(i64, Vec<Author>), OrmError> {
     let f = Author::fields();

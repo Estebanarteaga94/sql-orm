@@ -48,6 +48,9 @@ jobs:
       - name: Verify checked SQL macro diagnostics
         run: cargo test --locked -p sql-orm --features static-sql --test sql_macro_ui
 
+      - name: Compile query macro with a renamed dependency
+        run: bash .github/scripts/test-query-consumer.sh
+
       - name: Verify offline snapshot rebuilds
         run: bash .github/scripts/test-static-catalog.sh
 

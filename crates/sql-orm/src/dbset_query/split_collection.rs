@@ -317,6 +317,62 @@ mod tests {
     }
 
     #[test]
+    fn macro_matches_fluent_root_and_collection_plans() {
+        let set = DbSet::<Invoice>::disconnected();
+        let f = Invoice::fields();
+        let __sql_orm_fields = 7_i64;
+        let __sql_orm_base = 2;
+        let mut calls = 0;
+        let mut base = || {
+            calls += 1;
+            set.query().filter(f.priority.gt(0))
+        };
+        let key: DbSetQuery<Invoice> = query! {
+            from i: Invoice in (base());
+            where i.id == @__sql_orm_fields;
+        };
+        let fluent = set.query().filter(f.priority.gt(0)).filter(f.id.eq(7));
+        assert_eq!(
+            key.with(f.lines).prepare(true).unwrap().roots,
+            fluent.with(f.lines).prepare(true).unwrap().roots
+        );
+        let mut bound = || {
+            calls += 1;
+            3
+        };
+        let page = query! {
+            from i: Invoice in (set.query());
+            where i.id in @{[7_i64, 8]} && !(i.priority < -1 || i.priority > @{bound()});
+            include i.lines;
+            order by i.priority desc, i.id asc;
+            page @__sql_orm_base size @{bound() as u64};
+        }
+        .filter(f.id.ne(10));
+        assert_eq!(calls, 3);
+        let expected = set
+            .query()
+            .filter(
+                f.id.is_in([7_i64, 8])
+                    .and(f.priority.lt(-1).or(f.priority.gt(3)).not()),
+            )
+            .with(f.lines)
+            .order_by(f.priority.desc())
+            .order_by(f.id.asc())
+            .paginate(PageRequest::new(2, 3))
+            .filter(f.id.ne(10));
+        let child = |graph: DbSetQueryIncludes<Invoice>| {
+            let plan = graph.prepare(false).unwrap();
+            assert_eq!(plan.children.len(), 1);
+            let batch = plan.children[0].child_batch(&[SqlValue::I64(7)]);
+            (
+                plan.roots,
+                graph.query.joined_types.compile_select(&batch).unwrap(),
+            )
+        };
+        assert_eq!(child(page), child(expected));
+    }
+
+    #[test]
     fn typed_nested_exists_binds_each_hop_and_rejects_conflicting_include_aliases() {
         let set = DbSet::<Invoice>::disconnected();
         let invoice = Invoice::fields();

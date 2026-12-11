@@ -26,6 +26,13 @@ mod typed_fields;
 
 pub use sql_orm_core as core;
 pub use sql_orm_macros as macros;
+
+/// Builds a deferred entity query with typed filters, direct includes and ordering.
+/// See the [query builder contract](DbSetQuery) for an example.
+#[macro_export]
+macro_rules! query {
+    ($($input:tt)*) => { $crate::macros::__query!($crate; $($input)*) };
+}
 #[cfg(feature = "static-sql")]
 pub use sql_orm_macros::sql;
 pub use sql_orm_migrate as migrate;
@@ -958,6 +965,7 @@ pub mod prelude {
     pub use crate::AliasedEntityColumn;
     #[cfg(feature = "pool-bb8")]
     pub use crate::connect_shared_from_pool;
+    pub use crate::query;
     #[cfg(feature = "static-sql")]
     pub use crate::sql;
     pub use crate::{

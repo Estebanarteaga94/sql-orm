@@ -904,7 +904,11 @@ async fn api003_check_typed_graph(connection: &str) -> Result<(), OrmError> {
     .await?;
 
     let f = RuntimeUser::fields();
-    let base = db.users.query().filter(f.id.gt(500)).with(f.posts);
+    let base = sql_orm::query! {
+        from u: RuntimeUser in (db.users.query());
+        where u.id > 500;
+        include u.posts;
+    };
     let calls = Arc::new(AtomicUsize::new(0));
     let trace = || Starts(calls.clone());
     for (id, children) in [(500, None), (501, Some(12)), (502, Some(0))] {
