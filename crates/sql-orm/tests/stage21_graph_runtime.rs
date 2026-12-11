@@ -511,3 +511,115 @@ async fn raw_optional_post_row(
         ))
         .await
 }
+
+#[derive(TenantContext)]
+struct GraphTenant {
+    tenant_id: i64,
+}
+
+#[derive(AuditFields)]
+#[allow(dead_code)]
+struct GraphAudit {
+    #[orm(created_by)]
+    #[orm(length = 120)]
+    #[orm(updatable = false)]
+    created_by: String,
+}
+
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "sql_orm_graph_runtime_users", schema = "dbo", tenant = GraphTenant, audit = GraphAudit)]
+struct NewPrincipal {
+    #[orm(primary_key)]
+    #[orm(identity)]
+    id: i64,
+    name: String,
+    #[orm(has_many(NewDependent, foreign_key = user_id))]
+    posts: Collection<NewDependent>,
+}
+
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "sql_orm_graph_runtime_posts", schema = "dbo", tenant = GraphTenant, audit = GraphAudit)]
+struct NewDependent {
+    #[orm(primary_key)]
+    #[orm(identity)]
+    id: i64,
+    #[orm(foreign_key(entity = NewPrincipal, column = id))]
+    user_id: i64,
+    title: String,
+}
+
+#[derive(DbContext)]
+struct NewGraphDb {
+    posts: DbSet<NewDependent>,
+    users: DbSet<NewPrincipal>,
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(), OrmError> {
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = graph_runtime_fixture_lock().await;
+    reset_graph_tables(&connection).await?;
+    let result = async {
+        let db = NewGraphDb::connect(&connection).await?
+            .with_tenant(GraphTenant { tenant_id: 7 })
+            .with_audit_request_values(AuditRequestValues::new(vec![ColumnValue::new(
+                "created_by", SqlValue::String("graph writer".into()),
+            )]));
+        for table in [USERS_TABLE, POSTS_TABLE] {
+            db.raw_exec(format!("ALTER TABLE {table} ADD tenant_id BIGINT NOT NULL CHECK (tenant_id = 7), created_by NVARCHAR(120) NOT NULL CHECK (created_by = 'graph writer')")).execute().await?;
+        }
+        let child = |title: &str, user_id| db.posts.add_tracked(NewDependent { id: 0, user_id, title: title.into() });
+        let first = child("first", 0);
+        let mut second = child("second", -99);
+        let mut owner = db.users.add_tracked(NewPrincipal { id: 0, name: "owner".into(), posts: Collection::empty() });
+        owner.posts.push_tracked_related(&first)?;
+        owner.posts.push_tracked_related(&first)?;
+        owner.posts.push_tracked_related(&second)?;
+
+        let mut other = db.users.add_tracked(NewPrincipal { id: 0, name: "other".into(), posts: Collection::empty() });
+        other.posts.push_tracked_related(&first)?;
+        let error = db.save_changes().await.unwrap_err();
+        assert!(error.message().contains("different new principals"), "{error}");
+        assert_eq!(db.users.query().count().await?, 0);
+        other.detach();
+
+        let error = db.save_changes().await.unwrap_err();
+        assert!(error.message().contains("different value"), "{error}");
+        assert_eq!((owner.id, first.id, first.user_id), (0, 0, 0));
+        assert_eq!(db.users.query().count().await?, 0);
+        assert_eq!(db.posts.query().count().await?, 0);
+
+        second.user_id = 0;
+        db.raw_exec(format!("ALTER TABLE {POSTS_TABLE} ADD CONSTRAINT valid_graph_title CHECK (title <> 'invalid')")).execute().await?;
+        second.title = "invalid".into();
+        let error = db.save_changes().await.unwrap_err();
+        assert!(error.message().contains("valid_graph_title"), "{error}");
+        assert_eq!((owner.id, first.id, second.id), (0, 0, 0));
+        assert_eq!(db.users.query().count().await?, 0);
+        assert_eq!(db.posts.query().count().await?, 0);
+        second.title = "second".into();
+        let aborted = db.transaction(|tx| async move {
+            assert_eq!(tx.save_changes().await?, 3);
+            assert_eq!(tx.save_changes().await?, 0);
+            Err::<(), _>(OrmError::transaction("abort graph"))
+        }).await;
+        assert_eq!(aborted.unwrap_err().message(), "abort graph");
+        assert_eq!((owner.id, first.id, second.id), (0, 0, 0));
+        assert_eq!((first.user_id, second.user_id), (0, 0));
+        assert_eq!(db.users.query().count().await?, 0);
+        assert_eq!(db.posts.query().count().await?, 0);
+        assert_eq!(db.save_changes().await?, 3);
+        assert!(owner.id > 0 && first.id > 0 && second.id > 0);
+        assert_ne!(first.id, second.id);
+        assert_eq!((first.user_id, second.user_id), (owner.id, owner.id));
+        for post in [&first, &second] {
+            assert_eq!(db.posts.find(post.id).await?.unwrap().user_id, owner.id);
+        }
+        assert_eq!(db.posts.query().count().await?, 2);
+        assert_eq!(db.save_changes().await?, 0);
+        Ok(())
+    }.await;
+    cleanup_graph_tables(&connection, keep_test_tables()).await?;
+    result
+}

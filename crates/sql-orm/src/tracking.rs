@@ -196,6 +196,9 @@ pub enum RelationshipCommandKind {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RelationshipReconciliationPlan {
     operations: Vec<ReconciledRelationshipOperation>,
+    // A new principal can share its placeholder key with other new principals.
+    // Bind by tracking identity until INSERT returns the actual key.
+    principals: std::collections::HashMap<usize, std::collections::BTreeMap<&'static str, usize>>,
 }
 
 #[doc(hidden)]
@@ -376,11 +379,85 @@ impl RelationshipReconciliationPlan {
         &self.operations
     }
 
+    #[doc(hidden)]
+    pub fn finish_inserts(&mut self) {
+        self.operations
+            .retain(|op| op.kind != ReconciledRelationshipOperationKind::Insert);
+    }
+
+    pub(crate) fn pending_principals(&self, dependent: usize) -> impl Iterator<Item = &usize> {
+        self.principals
+            .get(&dependent)
+            .into_iter()
+            .flat_map(|columns| columns.values())
+    }
+
+    fn bind_new_principal(
+        &mut self,
+        dependent: usize,
+        principal: usize,
+        values: &[ColumnValue],
+    ) -> Result<(), OrmError> {
+        let columns = self.principals.entry(dependent).or_default();
+        for value in values {
+            if columns
+                .insert(value.column_name, principal)
+                .is_some_and(|other| other != principal)
+            {
+                return Err(relationship_conflict_error(
+                    "different new principals assigned to the same dependent foreign key",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn bind_values(
+        &self,
+        registry: &TrackingRegistry,
+        operation: &ReconciledRelationshipOperation,
+        mut values: Vec<ColumnValue>,
+    ) -> Result<Vec<ColumnValue>, OrmError> {
+        let mut resolved = operation.relationship_values().to_vec();
+        let state = registry.state.lock().unwrap();
+        for assignment in &mut resolved {
+            let Some(&principal) = self
+                .principals
+                .get(&operation.registration_id)
+                .and_then(|columns| columns.get(assignment.column_name))
+            else {
+                continue;
+            };
+            let index = state.entry_index_or_error(principal)?;
+            let TrackedPrimaryKeyIdentity::Persisted(crate::PersistedKey(
+                crate::active_record::KeyParts::Simple(key),
+            )) = &state.entries[index].identity.primary_key
+            else {
+                return Err(relationship_conflict_error(
+                    "principal key is unavailable before dependent write",
+                ));
+            };
+            if let Some(field) = values
+                .iter_mut()
+                .find(|field| field.column_name == assignment.column_name)
+            {
+                if field.value == assignment.value || field.value.is_null() {
+                    field.value = key.clone();
+                }
+            }
+            assignment.value = key.clone();
+        }
+        crate::context::merge_relationship_values(values, &resolved)
+    }
+
     #[cfg(test)]
     pub(crate) fn from_operations_for_test(
         operations: Vec<ReconciledRelationshipOperation>,
     ) -> Self {
-        Self { operations }
+        Self {
+            operations,
+            ..Self::default()
+        }
     }
 
     fn push_or_merge(
@@ -1185,6 +1262,14 @@ impl TrackingRegistry {
                         ));
                     }
 
+                    if principal_state == EntityState::Added {
+                        plan.bind_new_principal(
+                            *dependent_registration_id,
+                            *principal_registration_id,
+                            &command.relationship_values,
+                        )?;
+                    }
+
                     let dependent_state = state.entry_state(*dependent_registration_id)?;
                     match dependent_state {
                         EntityState::Added => {
@@ -1221,6 +1306,14 @@ impl TrackingRegistry {
                         return Err(relationship_conflict_error(
                             "cannot move a dependent to a principal marked Deleted",
                         ));
+                    }
+
+                    if to_principal_state == EntityState::Added {
+                        plan.bind_new_principal(
+                            *dependent_registration_id,
+                            *to_principal_registration_id,
+                            &command.relationship_values,
+                        )?;
                     }
 
                     let dependent_index = state.entry_index_or_error(*dependent_registration_id)?;

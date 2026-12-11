@@ -44,6 +44,8 @@ The macros crate has an optional dependency on the SQL Server compiler for
 
 ## Release Notes
 
+- Explicitly tracked graphs now propagate generated parent keys in a single save. The release suite verifies tenant and audit policies, conflicting assignments and retry after rollback. [SQL Server graph fixture](crates/sql-orm/tests/stage21_graph_runtime.rs)
+
 - Native navigation reads share the wrapper load plans for direct includes, joined reads, paged collections and nested paths. [SQL Server parity fixture](crates/sql-orm/tests/stage20/native_paths.rs)
 
 - Unreleased entity derives map annotated `Option<T>` and `Vec<T>` navigation fields. The compile tests cover inferred targets, repeated foreign keys and invalid declarations. [Mapping example](docs/navigation.md#native-navigation-fields)

@@ -113,4 +113,18 @@ La comparación se hace por identidad persistida y valores originales. Reordenar
 
 Ambas entradas deben reutilizar el planificador de dependencias y la ejecución de CRUD. Este primer alcance cubre claves simples. El mismo recorrido debe aplicar políticas de tenant, auditoría y concurrencia, ordenar inserciones padre–hijo y devolver el error de una escritura fallida. Tras un rollback, los objetos rastreados deben conservar los cambios pendientes y descartar las claves generadas por la transacción fallida. El reintento con rollback confirmado debe generar una sola orden y el número solicitado de líneas.
 
+### Disponible con registro explícito
+
+Con una colección declarada como `Collection<Line>`, el padre y el hijo pueden estar en estado `Added` al mismo tiempo. Para una clave `IDENTITY` entera, el siguiente flujo utiliza cero como valor inicial de los campos pendientes de generación.
+
+```rust
+let mut orden = db.orders.add_tracked(orden_nueva);
+let linea = db.lines.add_tracked(linea_nueva);
+orden.lines.push_tracked_related(&linea)?;
+db.save_changes().await?;
+assert_eq!(linea.order_id, orden.id);
+```
+
+El plan identifica cada padre por su registro en el contexto y obtiene su clave de la fila insertada. Dos referencias al mismo hijo producen una inserción. Una FK contradictoria hace fallar el guardado. Dentro de una transacción externa, las claves son provisionales hasta el commit. Un rollback confirmado restaura los valores y las relaciones pendientes para reintentar. El registro automático de un `Vec<Line>` contenido en la orden corresponde a REL-004.
+
 Las fichas distinguen el trabajo del derive, la materialización, la detección de cambios y las dos entradas de escritura. [Tareas y criterios de aceptación](tareas-mejoras-orm.md#rel-001)

@@ -1125,7 +1125,7 @@ impl<E: Entity> DbSet<E> {
 
     // Snapshot the entry only after SQL succeeds, before accepting generated values.
     // A transaction can contain several saves of the same entry, undone in reverse order.
-    fn record_composite_write(
+    fn record_tracked_write(
         &self,
         entry: &crate::tracking::RegisteredTracked<E>,
         deleting: bool,
@@ -1133,9 +1133,6 @@ impl<E: Entity> DbSet<E> {
     where
         E: Clone,
     {
-        if E::metadata().primary_key.columns.len() == 1 {
-            return false;
-        }
         let Some(callbacks) = self
             .connection
             .as_ref()
@@ -1161,36 +1158,90 @@ impl<E: Entity> DbSet<E> {
             + Send
             + TenantScopedEntity,
     {
-        let tracked_entities = self.tracking_registry.tracked_for::<E>();
-        let has_pending_added = tracked_entities
+        self.save_planned_inserts(&RelationshipReconciliationPlan::default())
+            .await
+    }
+
+    #[doc(hidden)]
+    pub async fn save_planned_inserts(
+        &self,
+        plan: &RelationshipReconciliationPlan,
+    ) -> Result<usize, OrmError>
+    where
+        E: AuditEntity
+            + Clone
+            + EntityPersist
+            + EntityPrimaryKey
+            + FromRow
+            + Send
+            + TenantScopedEntity,
+    {
+        let mut pending: Vec<_> = self
+            .tracking_registry
+            .tracked_for::<E>()
+            .into_iter()
+            .filter(|tracked| tracked.state() == crate::EntityState::Added)
+            .collect();
+        let count = pending.len();
+        // Preserve registration order among ready entries, including self-referencing tables.
+        let mut remaining: std::collections::HashSet<_> = pending
             .iter()
-            .any(|tracked| tracked.state() == crate::EntityState::Added);
-        if !has_pending_added {
-            return Ok(0);
+            .map(|entry| entry.registration_id())
+            .collect();
+        pending.reverse();
+        while !pending.is_empty() {
+            let next = pending
+                .iter()
+                .rposition(|child| {
+                    !plan
+                        .pending_principals(child.registration_id())
+                        .any(|parent| remaining.contains(parent))
+                })
+                .ok_or_else(|| {
+                    OrmError::compile("cycle between new tracked principals and dependents")
+                })?;
+            let tracked = pending.remove(next);
+            remaining.remove(&tracked.registration_id());
+            let operation = plan
+                .operations()
+                .iter()
+                .find(|op| op.registration_id() == tracked.registration_id());
+            self.insert_tracked_entry(&tracked, plan, operation).await?;
         }
+        Ok(count)
+    }
 
-        let mut saved = 0;
-
-        for tracked in tracked_entities {
-            if tracked.state() != crate::EntityState::Added {
-                continue;
-            }
-
-            let current: E = tracked.current_clone();
-            if E::metadata().primary_key.columns.len() > 1 {
-                current.persisted_key()?;
-            }
-            let persisted = self.insert_entity(&current).await?;
-            let persisted_key = persisted.persisted_key()?;
-
-            self.record_composite_write(&tracked, false);
-            self.tracking_registry
-                .update_persisted_identity::<E>(tracked.registration_id(), persisted_key)?;
-            tracked.sync_persisted(persisted);
-            saved += 1;
+    async fn insert_tracked_entry(
+        &self,
+        tracked: &crate::tracking::RegisteredTracked<E>,
+        plan: &RelationshipReconciliationPlan,
+        operation: Option<&crate::tracking::ReconciledRelationshipOperation>,
+    ) -> Result<(), OrmError>
+    where
+        E: AuditEntity
+            + Clone
+            + EntityPersist
+            + EntityPrimaryKey
+            + FromRow
+            + Send
+            + TenantScopedEntity,
+    {
+        let current = tracked.current_clone();
+        if E::metadata().primary_key.columns.len() > 1 {
+            current.persisted_key()?;
         }
-
-        Ok(saved)
+        let mut values = current.insert_values();
+        if let Some(operation) = operation {
+            self.ensure_tracking_primary_key_scope()?;
+            values = plan.bind_values(&self.tracking_registry, operation, values)?;
+        }
+        let persisted = self.insert_entity_values(values).await?;
+        let key = persisted.persisted_key()?;
+        self.record_tracked_write(tracked, false);
+        self.tracking_registry
+            .update_persisted_identity::<E>(tracked.registration_id(), key)?;
+        tracked.sync_persisted(persisted);
+        Ok(())
     }
 
     #[doc(hidden)]
@@ -1231,7 +1282,7 @@ impl<E: Entity> DbSet<E> {
                 ));
             }
 
-            if self.record_composite_write(&tracked, true) {
+            if self.record_tracked_write(&tracked, true) {
                 tracked.accept_current();
             } else {
                 self.tracking_registry.unregister(tracked.registration_id());
@@ -1285,7 +1336,7 @@ impl<E: Entity> DbSet<E> {
                     )
                 })?;
 
-            self.record_composite_write(&tracked, false);
+            self.record_tracked_write(&tracked, false);
             tracked.sync_persisted(persisted);
             saved += 1;
         }
@@ -1342,17 +1393,8 @@ impl<E: Entity> DbSet<E> {
                         )));
                     }
 
-                    let current: E = tracked.current_clone();
-                    let values = merge_relationship_values(
-                        current.insert_values(),
-                        operation.relationship_values(),
-                    )?;
-                    let persisted = self.insert_entity_values(values).await?;
-                    let persisted_key = persisted.primary_key_value()?;
-
-                    tracked.sync_persisted(persisted);
-                    self.tracking_registry
-                        .update_persisted_identity::<E>(tracked.registration_id(), persisted_key)?;
+                    self.insert_tracked_entry(&tracked, plan, Some(operation))
+                        .await?;
                     saved += 1;
                 }
                 ReconciledRelationshipOperationKind::Update => {
@@ -1365,9 +1407,10 @@ impl<E: Entity> DbSet<E> {
 
                     let current: E = tracked.current_clone();
                     let key = current.primary_key_value()?;
-                    let changes = merge_relationship_values(
+                    let changes = plan.bind_values(
+                        &self.tracking_registry,
+                        operation,
                         current.update_changes(),
-                        operation.relationship_values(),
                     )?;
                     let persisted = self
                         .update_entity_values_by_sql_value(
@@ -1382,6 +1425,7 @@ impl<E: Entity> DbSet<E> {
                             )
                         })?;
 
+                    self.record_tracked_write(&tracked, false);
                     tracked.sync_persisted(persisted);
                     saved += 1;
                 }
@@ -1405,7 +1449,11 @@ impl<E: Entity> DbSet<E> {
                         ));
                     }
 
-                    self.tracking_registry.unregister(tracked.registration_id());
+                    if self.record_tracked_write(&tracked, true) {
+                        tracked.accept_current();
+                    } else {
+                        self.tracking_registry.unregister(tracked.registration_id());
+                    }
                     saved += 1;
                 }
             }
@@ -1427,17 +1475,6 @@ impl<E: Entity> DbSet<E> {
         for tracked in self.tracking_registry.tracked_for::<E>() {
             let current = tracked.current_clone();
             let batches = current.relationship_change_batches();
-            if batches
-                .iter()
-                .any(|batch| batch.navigation().kind == NavigationKind::HasMany)
-                && tracked.state() == crate::EntityState::Added
-            {
-                return Err(OrmError::compile(format!(
-                    "save_changes cannot persist has_many relationship mutations for Added principal `{}` before its primary key is persisted",
-                    E::metadata().rust_name
-                )));
-            }
-
             for batch in batches {
                 if batch.navigation().kind != NavigationKind::HasMany {
                     continue;
@@ -1466,7 +1503,7 @@ impl<E: Entity> DbSet<E> {
         P: Clone + EntityPrimaryKey + Send + Sync + 'static,
     {
         let principal_metadata = P::metadata();
-        let mut principal_values = None::<Vec<RelationshipPrincipalValues>>;
+        let mut keys = None;
         let mut commands = Vec::new();
 
         for tracked in self.tracking_registry.tracked_for::<E>() {
@@ -1483,32 +1520,30 @@ impl<E: Entity> DbSet<E> {
                     continue;
                 }
 
-                let principal_values = match &principal_values {
-                    Some(principal_values) => principal_values.clone(),
-                    None => {
-                        let dependent_column = dependent_relationship_column::<E>(
-                            batch.navigation(),
-                            principal_metadata,
-                            context_entities,
-                        )?;
-                        let values = self
-                            .tracking_registry
+                let dependent_column = dependent_relationship_column::<E>(
+                    batch.navigation(),
+                    principal_metadata,
+                    context_entities,
+                )?;
+                if keys.is_none() {
+                    keys = Some(
+                        self.tracking_registry
                             .registered_current_values_for_metadata::<P>(principal_metadata)
                             .into_iter()
-                            .map(|(registration_id, principal)| {
-                                Ok(RelationshipPrincipalValues::new(
-                                    registration_id,
-                                    vec![ColumnValue::new(
-                                        dependent_column,
-                                        principal.primary_key_value()?,
-                                    )],
-                                ))
-                            })
-                            .collect::<Result<Vec<_>, OrmError>>()?;
-                        principal_values = Some(values.clone());
-                        values
-                    }
-                };
+                            .map(|(id, principal)| Ok((id, principal.primary_key_value()?)))
+                            .collect::<Result<Vec<_>, OrmError>>()?,
+                    );
+                }
+                let principal_values = keys
+                    .iter()
+                    .flatten()
+                    .map(|(id, key)| {
+                        RelationshipPrincipalValues::new(
+                            *id,
+                            vec![ColumnValue::new(dependent_column, key.clone())],
+                        )
+                    })
+                    .collect();
                 let context = dependent_relationship_command_context::<E>(
                     tracked.registration_id(),
                     batch.navigation(),
@@ -1574,6 +1609,7 @@ impl<E: Entity> DbSet<E> {
             if current.pending_relationship_change_count() == 0 {
                 continue;
             }
+            self.record_tracked_write(&tracked, false);
             current.clear_relationship_changes();
             tracked.replace_current_snapshot(current);
         }
@@ -1980,7 +2016,7 @@ impl<E: Entity> std::fmt::Debug for DbSet<E> {
 }
 
 #[allow(dead_code)]
-fn merge_relationship_values(
+pub(crate) fn merge_relationship_values(
     mut entity_values: Vec<ColumnValue>,
     relationship_values: &[ColumnValue],
 ) -> Result<Vec<ColumnValue>, OrmError> {

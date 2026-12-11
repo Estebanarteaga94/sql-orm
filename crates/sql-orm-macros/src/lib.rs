@@ -1668,7 +1668,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                 .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
             Ok(quote! {
                 #field_index => {
-                    saved += self.#field_ident.save_tracked_added().await?;
+                    saved += self.#field_ident.save_planned_inserts(&relationship_plan).await?;
                 }
             })
         })
@@ -2072,10 +2072,19 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                 let mut relationship_commands = ::std::vec::Vec::new();
                 #(#collect_relationship_steps)*
                 #(#collect_dependent_relationship_steps)*
-                let relationship_plan =
+                let mut relationship_plan =
                     <Self as ::sql_orm::DbContext>::tracking_registry(self)
                         .reconcile_relationship_commands(&relationship_commands)?;
 
+                self.__sql_orm_reject_pending_relationship_changes()?;
+                for entity_index in save_plan.added_order() {
+                    match *entity_index {
+                        #(#save_added_steps)*
+                        _ => {}
+                    }
+                }
+
+                relationship_plan.finish_inserts();
                 for entity_index in save_plan.added_order() {
                     match *entity_index {
                         #(#save_relationship_steps)*
@@ -2083,15 +2092,6 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                     }
                 }
                 #(#clear_relationship_steps)*
-
-                self.__sql_orm_reject_pending_relationship_changes()?;
-
-                for entity_index in save_plan.added_order() {
-                    match *entity_index {
-                        #(#save_added_steps)*
-                        _ => {}
-                    }
-                }
 
                 for entity_index in save_plan.modified_order() {
                     match *entity_index {

@@ -239,6 +239,8 @@ Verificada localmente contra SQL Server Developer 2022 en el caso de CI `val004_
 - Ampliar el planificador existente para entradas de grafo y reutilizar el CRUD de cada entidad. Propagar claves tras cada inserción y reconciliar identidades solo tras el éxito de la unidad de trabajo.
 - Criterio de aceptación. Validar orden y propagación con clave identity, hijo repetido y FK contradictorias. Comprobar rollback, políticas de tenant y auditoría y transacción ambiente sin commit prematuro.
 
+Implementada y probada sobre SQL Server Developer 2022 con registros explícitos. Se verificaron claves generadas, hijo repetido, dos padres en conflicto, FK contradictoria, tenant, auditoría, rollback externo y reintento. [Prueba de integración](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
 ### REL-004
 
 **P2 · Registrar una orden nueva con sus líneas en add_tracked.**
