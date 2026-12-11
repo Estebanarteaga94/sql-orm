@@ -88,6 +88,8 @@ The ORM guide CI job builds the site in strict mode and compiles both collection
 
 **Validate the complete guide and its distribution.** Depends on DOC-019 and DOC-020. Walk through onboarding, navigation and upgrades on GitHub and the generated site. Document distribution. If GitHub Pages is selected, configure deployment and the repository base URL. Check resources and deep links under the actual preview or publication path and record the tested revision and reader URL.
 
+Verified revision `6e28527` through the [GitHub reader permalink](https://github.com/Estebanarteaga94/sql-orm/blob/6e28527f3c7bac225f89748eb7e77124332e2505/docs/README.md) and the generated site served at `http://127.0.0.1:8422/`. Checked installation, CRUD, navigation, context policy setup, automatic migrations and upgrade links in both formats. The local crawl reached 32 pages and resolved 452 fragment targets. [Distribution and preview](../CONTRIBUTING.md#where-to-read-the-guide)
+
 ### DOC-022
 
 **Integrate maintenance with pull requests and releases.** Depends on DOC-018 and DOC-020. Update contributor and release guidance for changes to signatures, features, CLI commands and behavior. Identify which source determines each versioned fact. Rehearse replacing a method and promoting Unreleased to a tag, checking affected pages, examples and references for users of the previous release.
