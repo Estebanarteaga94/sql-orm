@@ -8,6 +8,7 @@
 extern crate self as sql_orm;
 
 mod active_record;
+mod added_graph;
 mod audit_runtime;
 mod context;
 mod dbset_query;
@@ -22,6 +23,8 @@ mod query_projection;
 mod raw_sql;
 mod soft_delete_runtime;
 mod tracking;
+#[doc(hidden)]
+pub use added_graph::{AddedGraph, RestoreCollection};
 mod typed_fields;
 
 pub use sql_orm_core as core;
@@ -181,6 +184,15 @@ pub trait IncludeCollection<T>: core::Entity {
 
 #[doc(hidden)]
 pub trait RelationshipMutationSource: core::Entity {
+    const HAS_ADDED_COLLECTIONS: bool = false;
+    fn stage_added_collections(
+        &mut self,
+        _graph: &mut AddedGraph<'_>,
+        _id: usize,
+    ) -> Result<Vec<RestoreCollection<Self>>, core::OrmError> {
+        Ok(Vec::new())
+    }
+
     fn relationship_change_batches(&self) -> Vec<RelationshipMutationBatch> {
         Vec::new()
     }

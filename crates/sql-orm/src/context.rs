@@ -1235,7 +1235,8 @@ impl<E: Entity> DbSet<E> {
             self.ensure_tracking_primary_key_scope()?;
             values = plan.bind_values(&self.tracking_registry, operation, values)?;
         }
-        let persisted = self.insert_entity_values(values).await?;
+        let mut persisted = self.insert_entity_values(values).await?;
+        persisted.retain_insert_references(current);
         let key = persisted.persisted_key()?;
         self.record_tracked_write(tracked, false);
         self.tracking_registry
@@ -2044,7 +2045,7 @@ fn relationship_values_match(left: &SqlValue, right: &SqlValue) -> bool {
     left == right || (left.is_null() && right.is_null())
 }
 
-fn has_many_relationship_command_context<E>(
+pub(crate) fn has_many_relationship_command_context<E>(
     principal_registration_id: usize,
     principal: &E,
     navigation: &NavigationMetadata,

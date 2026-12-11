@@ -1062,7 +1062,7 @@ impl TrackingRegistry {
     }
 
     #[allow(dead_code)]
-    fn current_snapshot_of<E: Clone + Send + Sync + 'static>(
+    pub(crate) fn current_snapshot_of<E: Clone + Send + Sync + 'static>(
         &self,
         registration_id: usize,
     ) -> Option<E> {
@@ -1673,22 +1673,27 @@ impl<E: Clone + Send + Sync + 'static> RegisteredTracked<E> {
     }
 
     pub(crate) fn sync_persisted(&self, persisted: E) {
-        let snapshot = persisted.clone();
-        if self
+        let mut state = self
             .tracking_registry
-            .is_wrapper_attached(self.registration_id)
-        {
-            unsafe {
-                let inner = self.inner_address as *mut TrackedInner<E>;
-                (*inner).original = persisted.clone();
-                (*inner).current = persisted;
-                (*inner).state = EntityState::Unchanged;
-            }
+            .state
+            .lock()
+            .expect("tracking registry mutex poisoned");
+        let Some(index) = state.entry_index(self.registration_id) else {
+            return;
+        };
+        let entry = &mut state.entries[index];
+        if entry.wrapper_attached {
+            // Drop and reattachment update the live address under this registry lock.
+            let inner = unsafe { &mut *(entry.inner_address as *mut TrackedInner<E>) };
+            inner.original = persisted.clone();
+            inner.current = persisted.clone();
+            inner.state = EntityState::Unchanged;
         }
-        self.tracking_registry
-            .set_snapshots(self.registration_id, snapshot.clone(), snapshot);
-        self.tracking_registry
-            .set_state(self.registration_id, EntityState::Unchanged);
+        entry.snapshots = Box::new(TrackingSnapshots {
+            original: persisted.clone(),
+            current: persisted,
+        });
+        entry.state = EntityState::Unchanged;
     }
 
     pub(crate) fn replace_current_snapshot(&self, current: E) {
@@ -1778,7 +1783,7 @@ fn principal_registration_id(context: &RelationshipCommandBatchContext) -> Resul
 }
 
 #[allow(dead_code)]
-fn principal_relationship_values(
+pub(crate) fn principal_relationship_values(
     context: &RelationshipCommandBatchContext,
 ) -> Result<(usize, Vec<ColumnValue>), OrmError> {
     match &context.root {

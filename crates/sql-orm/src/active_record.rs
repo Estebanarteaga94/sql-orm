@@ -47,6 +47,8 @@ pub enum EntityPersistMode {
 
 #[doc(hidden)]
 pub trait EntityPersist: Entity {
+    #[doc(hidden)]
+    fn retain_insert_references(&mut self, _source: Self) {}
     fn persist_mode(&self) -> Result<EntityPersistMode, OrmError>;
     fn insert_values(&self) -> Vec<ColumnValue>;
     fn update_changes(&self) -> Vec<ColumnValue>;

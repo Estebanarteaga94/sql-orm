@@ -1342,6 +1342,37 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         },
     );
     let include_setters = include_setters(&ident, &navigations);
+    let native = navigations
+        .iter()
+        .filter(|n| matches!(n.wrapper, NavigationWrapperConfig::Native));
+    let native_collections = native
+        .clone()
+        .filter(|n| matches!(n.kind, NavigationKindConfig::HasMany))
+        .map(|n| {
+            let field = &n.field;
+            let name = &n.rust_field;
+            quote! { graph.collection(self, id, #name, |parent| &mut parent.#field, &mut writes)?; }
+        })
+        .collect::<Vec<_>>();
+    let stage_collections = (!native_collections.is_empty()).then(|| quote! {
+        const HAS_ADDED_COLLECTIONS: bool = true;
+        fn stage_added_collections(&mut self, graph: &mut ::sql_orm::AddedGraph<'_>, id: usize) -> ::std::result::Result<::std::vec::Vec<::sql_orm::RestoreCollection<Self>>, ::sql_orm::core::OrmError> {
+            let mut writes = ::std::vec::Vec::new();
+            #(#native_collections)*
+            Ok(writes)
+        }
+    });
+    let references = native
+        .filter(|n| !matches!(n.kind, NavigationKindConfig::HasMany))
+        .map(|n| &n.field)
+        .collect::<Vec<_>>();
+    let retain_references = (!references.is_empty()).then(|| {
+        quote! {
+            fn retain_insert_references(&mut self, source: Self) {
+                #(self.#references = source.#references;)*
+            }
+        }
+    });
     let tracked_navigations = navigations
         .iter()
         .filter(|n| !matches!(n.wrapper, NavigationWrapperConfig::Native));
@@ -1517,6 +1548,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         }
 
         impl ::sql_orm::EntityPersist for #ident {
+            #retain_references
             fn persist_mode(&self) -> Result<::sql_orm::EntityPersistMode, ::sql_orm::core::OrmError> {
                 #persist_mode_impl
             }
@@ -1546,6 +1578,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         #soft_delete_contract_impl
         #tenant_contract_impl
         impl ::sql_orm::RelationshipMutationSource for #ident {
+            #stage_collections
             fn relationship_change_batches(&self) -> ::std::vec::Vec<::sql_orm::RelationshipMutationBatch> {
                 let mut batches = ::std::vec::Vec::new();
                 #(#relationship_change_batches)*
@@ -1773,7 +1806,10 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let set_names = fields.iter().filter_map(|field| field.ident.as_ref());
+    let set_names = fields
+        .iter()
+        .filter_map(|field| field.ident.as_ref())
+        .collect::<Vec<_>>();
     let relationship_guard_steps = fields
         .iter()
         .map(|field| {
@@ -2069,7 +2105,10 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                 ];
                 let save_plan = ::sql_orm::save_changes_operation_plan(context_entities)?;
 
-                let mut relationship_commands = ::std::vec::Vec::new();
+                let mut graph = ::sql_orm::AddedGraph::new(<Self as ::sql_orm::DbContext>::tracking_registry(self), context_entities);
+                #(graph.register(&self.#set_names);)*
+                #(graph.collect_roots(&self.#set_names)?;)*
+                let mut relationship_commands = graph.take_commands();
                 #(#collect_relationship_steps)*
                 #(#collect_dependent_relationship_steps)*
                 let mut relationship_plan =
@@ -2107,6 +2146,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                     }
                 }
 
+                graph.finish();
                 Ok(saved)
             }
 

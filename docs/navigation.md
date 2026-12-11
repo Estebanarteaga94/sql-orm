@@ -60,8 +60,10 @@ struct Customer {
 Use `Order::Customer` or `Order::fields().customer` to select the same
 relation. Materializing the root initializes the reference to `None` and
 the collection to an empty vector. Scalar fields such as `Option<String>`
-and `Vec<u8>` keep their column mappings. Saving edits to the contents of a
-native navigation is planned in the graph-writing tasks.
+and `Vec<u8>` keep their column mappings. When an Added root contains a native `has_many` vector of new dependents,
+`save_changes()` inserts the root and children together and fills in their
+keys. Tracking edits to previously loaded collections is planned in REL-005.
+[Tracked order example](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
 
 Read a native field through the same builder:
 

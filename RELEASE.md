@@ -44,6 +44,8 @@ The macros crate has an optional dependency on the SQL Server compiler for
 
 ## Release Notes
 
+- Tracked creation of native collections is covered by the SQL Server release suite, including empty collections, existing customer references and rollback followed by retry. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
 - Explicitly tracked graphs now propagate generated parent keys in a single save. The release suite verifies tenant and audit policies, conflicting assignments and retry after rollback. [SQL Server graph fixture](crates/sql-orm/tests/stage21_graph_runtime.rs)
 
 - Native navigation reads share the wrapper load plans for direct includes, joined reads, paged collections and nested paths. [SQL Server parity fixture](crates/sql-orm/tests/stage20/native_paths.rs)
@@ -62,5 +64,5 @@ when the implementation and its acceptance tests land.
 | Capability | Release evidence |
 | --- | --- |
 | External entity maps | A separate domain crate compiles independently of the ORM, and the mapped query materializes its domain type. [External mapping design](docs/mapeo-externo-de-entidades.md) |
-| Writing graphs with native navigation fields | SQL Server tests cover graph insert, tracked edits and transaction rollback. [Relationship write design](docs/relaciones-y-escritura-de-grafos.md) |
+| Immediate graph inserts and tracked edits to loaded native collections | SQL Server tests cover immediate graph insert, tracked edits and transaction rollback. [Relationship write design](docs/relaciones-y-escritura-de-grafos.md) |
 | Queries over a foreign key without a navigation field | For both derive and external maps, verify `where_has`, `where_missing` and inferred joins. Compile tests must reject `include` and `then` in directions without a loadable field. [MAP-010 acceptance criteria](docs/tareas-mejoras-orm.md#map-010) |

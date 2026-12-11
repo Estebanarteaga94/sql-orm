@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- `add_tracked(order)` now includes new dependents in native `has_many` vectors when saving an Added root. Generated IDs and foreign keys are returned on `order.lines`. [Example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+
 - A single `save_changes()` inserts explicitly tracked parents and children with generated keys. A confirmed rollback restores pending entries for retry. [Example](docs/relaciones-y-escritura-de-grafos.md#disponible-con-registro-explícito)
 
 - Native `Option<T>` and `Vec<T>` navigations load through `include`, `joined` and chained `then` with the same SQL and visibility policies as wrappers. [Examples](docs/navigation.md#native-navigation-fields)

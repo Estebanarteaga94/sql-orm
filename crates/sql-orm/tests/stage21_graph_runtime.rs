@@ -623,3 +623,140 @@ async fn rel003_generated_graph_keys_survive_only_committed_writes() -> Result<(
     cleanup_graph_tables(&connection, keep_test_tables()).await?;
     result
 }
+
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "sql_orm_graph_runtime_users", schema = "dbo")]
+struct Customer {
+    #[orm(primary_key, identity)]
+    id: i64,
+    name: String,
+}
+
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "sql_orm_graph_runtime_posts", schema = "dbo")]
+struct Order {
+    #[orm(primary_key, identity)]
+    id: i64,
+    #[orm(column = "user_id", foreign_key(entity = Customer, column = id))]
+    customer_id: i64,
+    title: String,
+    #[orm(belongs_to(foreign_key = customer_id))]
+    customer: Option<Customer>,
+    #[orm(has_many(foreign_key = order_id))]
+    lines: Vec<OrderLine>,
+}
+
+#[derive(Entity, Debug, Clone, PartialEq)]
+#[orm(table = "sql_orm_graph_runtime_optional_posts", schema = "dbo")]
+struct OrderLine {
+    #[orm(primary_key, identity)]
+    id: i64,
+    #[orm(column = "user_id", foreign_key(entity = Order, column = id))]
+    order_id: i64,
+    title: String,
+}
+
+#[derive(DbContext)]
+struct OrderDb {
+    orders: DbSet<Order>,
+    lines: DbSet<OrderLine>,
+    customers: DbSet<Customer>,
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn rel004_add_tracked_inserts_native_lines_and_preserves_customer() -> Result<(), OrmError> {
+    let connection = test_connection_string().expect("SQL Server connection required");
+    let _guard = graph_runtime_fixture_lock().await;
+    reset_graph_tables(&connection).await?;
+    let result = native_order_roundtrip(&connection).await;
+    cleanup_graph_tables(&connection, keep_test_tables()).await?;
+    result
+}
+
+async fn native_order_roundtrip(connection: &str) -> Result<(), OrmError> {
+    let db = OrderDb::connect(connection).await?;
+    db.raw_exec(format!(
+        "ALTER TABLE {OPTIONAL_POSTS_TABLE} DROP CONSTRAINT fk_sql_orm_graph_runtime_optional_posts_user;
+         ALTER TABLE {OPTIONAL_POSTS_TABLE} ADD FOREIGN KEY (user_id) REFERENCES {POSTS_TABLE}(id);
+         INSERT INTO {USERS_TABLE} (name) VALUES ('Customer')"
+    )).execute().await?;
+    let customer = db.customers.query().first().await?.unwrap();
+    let new_order = || Order {
+        id: 0,
+        customer_id: customer.id,
+        title: "order".into(),
+        customer: Some(customer.clone()),
+        lines: Vec::new(),
+    };
+    let empty = db.orders.add_tracked(new_order());
+    assert_eq!(db.save_changes().await?, 1);
+    assert!(empty.id > 0 && empty.lines.is_empty());
+    assert_eq!(empty.customer.as_ref(), Some(&customer));
+
+    let line = |title: &str| OrderLine {
+        id: 0,
+        order_id: 0,
+        title: title.into(),
+    };
+    let mut order = db.orders.add_tracked(Order {
+        lines: vec![line("first"), line("second")],
+        ..new_order()
+    });
+    order.lines[1].order_id = -1;
+    assert!(
+        db.save_changes()
+            .await
+            .unwrap_err()
+            .message()
+            .contains("different value")
+    );
+    assert_eq!(db.orders.query().count().await?, 1);
+    assert_eq!(db.lines.query().count().await?, 0);
+    order.lines[1].order_id = 0;
+    let rollback = db
+        .transaction(|tx| async move {
+            assert_eq!(tx.save_changes().await?, 3);
+            assert_eq!(tx.save_changes().await?, 0);
+            Err::<(), _>(OrmError::transaction("rollback native graph"))
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(rollback.message(), "rollback native graph");
+    assert_eq!(order.state(), EntityState::Added);
+    assert_eq!(order.id, 0);
+    assert_eq!(order.lines, vec![line("first"), line("second")]);
+    assert_eq!(db.lines.query().count().await?, 0);
+    assert_eq!(db.save_changes().await?, 3);
+    assert!(order.id > 0);
+    assert_eq!(order.lines.len(), 2);
+    assert_eq!(order.lines[0].title, "first");
+    assert_eq!(order.lines[1].title, "second");
+    assert_ne!(order.lines[0].id, order.lines[1].id);
+    for saved in &order.lines {
+        assert!(saved.id > 0);
+        assert_eq!(saved.order_id, order.id);
+        assert_eq!(db.lines.find(saved.id).await?.as_ref(), Some(saved));
+    }
+    assert_eq!(order.original(), order.current());
+    assert_eq!(db.save_changes().await?, 0);
+    // A persisted line cannot be reinserted as a child of a new order.
+    // Cancelling this invalid root must also discard its staged first line.
+    let mut invalid = db.orders.add_tracked(Order {
+        lines: vec![line("transient"), order.lines[0].clone()],
+        ..new_order()
+    });
+    assert!(
+        db.save_changes()
+            .await
+            .unwrap_err()
+            .message()
+            .contains("already has a generated key")
+    );
+    invalid.detach();
+    assert_eq!(db.save_changes().await?, 0);
+    assert_eq!(db.customers.query().all().await?, vec![customer]);
+    assert_eq!(db.orders.query().count().await?, 2);
+    assert_eq!(db.lines.query().count().await?, 2);
+    Ok(())
+}

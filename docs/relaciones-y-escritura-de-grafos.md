@@ -33,7 +33,7 @@ Un modelo derivado también puede declarar únicamente la FK. Hoy eso ya permite
 
 ## Modelo con tipos nativos de Rust
 
-En la versión de desarrollo, el derive infiere el destino a partir del campo anotado y utiliza la FK indicada para distinguir relaciones entre las mismas entidades. Los ejemplos de escritura de grafos de las secciones posteriores describen la API propuesta.
+En la versión de desarrollo, el derive infiere el destino a partir del campo anotado y utiliza la FK indicada para distinguir relaciones entre las mismas entidades. La creación diferida con `add_tracked` está disponible. La creación inmediata del grafo con `insert` y la edición de grafos cargados siguen en el plan.
 
 ```rust,ignore
 #[derive(Entity, Debug, Clone)]
@@ -81,15 +81,20 @@ El destino de escritura de `NewOrder.lines` debe estar declarado en el mapeo de 
 
 ## Crear o editar con save_changes
 
-Para combinar la creación con otras operaciones de la unidad de trabajo, la entrada es la entidad. En el ejemplo, los constructores pertenecen a la aplicación. `add_tracked` hoy es síncrono y devuelve un `Tracked<Order>`. La ampliación propuesta registra también las líneas nuevas alcanzables por la relación declarada.
+Para combinar la creación con otras operaciones de la unidad de trabajo, la entrada es la entidad. En el ejemplo, los constructores pertenecen a la aplicación. `add_tracked` hoy es síncrono y devuelve un `Tracked<Order>`. Al ejecutar `save_changes()`, el contexto recoge las líneas nuevas del `Vec<Line>` declarado como `has_many` en la raíz `Added`. Tanto `Order` como `Line` deben tener un `DbSet` en el contexto.
 
 ```rust,ignore
 let mut nueva = Order::nueva(customer_id);
 nueva.lines.push(Line::nueva(producto_a, 2));
 nueva.lines.push(Line::nueva(producto_b, 1));
 let orden = db.orders.add_tracked(nueva);
-db.save_changes().await?;
+assert_eq!(db.save_changes().await?, 3);
+assert_eq!(orden.lines.len(), 2);
+assert!(orden.lines.iter().all(|linea| linea.id > 0 && linea.order_id == orden.id));
+assert_eq!(db.save_changes().await?, 0);
 ```
+
+Con el vector vacío se inserta únicamente la orden. Una referencia como `customer: Option<Customer>` sigue apuntando al cliente existente mediante `customer_id`. Las líneas con clave entera autogenerada empiezan con ID cero. Si una ya tiene ID, el guardado devuelve un error. Tras un rollback confirmado, la orden recupera sus líneas pendientes y se puede reintentar con el mismo objeto.
 
 Para editar, se propone un terminal con seguimiento sobre la consulta compuesta. Si la orden tiene una línea, cambiar su cantidad actualiza esa fila. Añadir otra línea crea una fila con la FK de la orden.
 
@@ -125,6 +130,6 @@ db.save_changes().await?;
 assert_eq!(linea.order_id, orden.id);
 ```
 
-El plan identifica cada padre por su registro en el contexto y obtiene su clave de la fila insertada. Dos referencias al mismo hijo producen una inserción. Una FK contradictoria hace fallar el guardado. Dentro de una transacción externa, las claves son provisionales hasta el commit. Un rollback confirmado restaura los valores y las relaciones pendientes para reintentar. El registro automático de un `Vec<Line>` contenido en la orden corresponde a REL-004.
+El plan identifica cada padre por su registro en el contexto y obtiene su clave de la fila insertada. Dos referencias al mismo hijo producen una inserción. Una FK contradictoria hace fallar el guardado. Dentro de una transacción externa, las claves son provisionales hasta el commit. Un rollback confirmado restaura los valores y las relaciones pendientes para reintentar.
 
 Las fichas distinguen el trabajo del derive, la materialización, la detección de cambios y las dos entradas de escritura. [Tareas y criterios de aceptación](tareas-mejoras-orm.md#rel-001)

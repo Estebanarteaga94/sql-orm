@@ -249,6 +249,8 @@ Implementada y probada sobre SQL Server Developer 2022 con registros explícitos
 - Reconocer líneas nuevas en una raíz Added y enviarlas al plan común durante save_changes. Distinguir referencias existentes de dependientes nuevos.
 - Criterio de aceptación. Registrar solo la orden con cero o dos líneas. Comprobar IDs y FK después del guardado, cliente existente intacto y cero escrituras en un segundo guardado.
 
+Implementada en el flujo de registro de la raíz y guardado diferido. SQL Server Developer 2022 verifica las claves en memoria y en las filas, el cliente existente, el segundo guardado y el reintento tras rollback. [Prueba de integración](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
 ### REL-005
 
 **P2 · Editar grafos cargados con seguimiento.**
