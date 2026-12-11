@@ -60,7 +60,7 @@ def on_config(config):
 def on_files(files, config):
     links = next(ext for ext in config.markdown_extensions if isinstance(ext, RepositoryLinks))
     for file in list(files):
-        if str(PurePosixPath("docs", file.src_uri)) not in links.tracked:
+        if file.src_dir == config.docs_dir and str(PurePosixPath("docs", file.src_uri)) not in links.tracked:
             files.remove(file)
     return files
 
