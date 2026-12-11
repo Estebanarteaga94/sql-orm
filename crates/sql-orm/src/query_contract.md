@@ -22,9 +22,13 @@ The scalar column remains available for filtering by ID.
 
 Chain descriptors with `then` to load descendants. A shared prefix is fetched
 once. The loader visits each depth in batches on the same connection and
-attaches the graph after every batch succeeds. `where_has_path` filters roots
-by a correlated existence check. `filter_included` restricts the last
-selected edge. `inner_join_relation` and `left_join_relation` use the mapped
+attaches the graph after every batch succeeds. `where_has` and `where_missing` accept a direct relation or nested path.
+Absence tests the whole path. `include_filtered(path, predicate)` restricts
+the final edge and keeps its parents. The earlier `where_has_path` and
+`filter_included` remain available. Relationship predicates and inferred joins
+on plain entity, group and graph builders return `Result`. A composed query
+preserves its first error through inspection or execution, including across a
+projection or entry into an include. `inner_join_relation` and `left_join_relation` use the mapped
 keys and apply destination tenant and soft-delete predicates in each join’s
 ON clause. Use `relation.aliased("manager")` for repeated table sources.
 

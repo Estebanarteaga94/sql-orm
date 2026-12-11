@@ -5,8 +5,8 @@ pub use composed::{ComposedQuery, Dto, Unselected};
 mod split_collection;
 pub(crate) use split_collection::Key as GraphKey;
 pub use split_collection::{
-    DbSetQueryIncludes, IncludeCardinality, IncludePath, IncludeRequest, JoinedRelation, QueryPath,
-    RelationLoadExt, Then,
+    DbSetQueryIncludes, ExistencePath, IncludeCardinality, IncludePath, IncludeRequest,
+    JoinedRelation, QueryPath, RelationLoadExt, Then,
 };
 
 use crate::context::{ActiveTenant, SharedConnection};
@@ -163,22 +163,22 @@ impl<E: Entity> DbSetQuery<E> {
     }
 
     /// Keeps roots with a matching related row, independently of any include.
-    pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+    pub fn where_has<J, C>(
         self,
-        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
+        relation: impl ExistencePath<E, J, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let sub = self.related_subquery(relation, filter)?;
+        let sub = relation.subquery(&self, filter)?;
         Ok(self.filter(sub.exists()))
     }
 
     /// Keeps roots for which no related row matches the filter.
-    pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+    pub fn where_missing<J, C>(
         self,
-        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
+        relation: impl ExistencePath<E, J, C>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
-        let sub = self.related_subquery(relation, filter)?;
+        let sub = relation.subquery(&self, filter)?;
         Ok(self.filter(sub.not_exists()))
     }
 

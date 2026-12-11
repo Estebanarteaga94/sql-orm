@@ -99,6 +99,15 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> ComposedQuery<DbSetQuery
         }))
     }
 
+    /// Loads a path and restricts its final edge while preserving parent rows.
+    pub fn include_filtered<M>(
+        self,
+        path: impl IncludeRequest<E, M>,
+        predicate: Predicate,
+    ) -> DbSetQueryIncludes<E> {
+        self.include(path).filter_included(predicate)
+    }
+
     /// Enters the graph shape while preserving strict window and filter checks.
     pub fn include<M>(self, path: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
         match self.query {
@@ -230,6 +239,24 @@ macro_rules! scope_methods {
         }
     };
 }
+impl<E: Entity, S> ComposedQuery<DbSetQuery<E>, S> {
+    pub fn where_has<J, C>(self, path: impl ExistencePath<E, J, C>, filter: Predicate) -> Self {
+        Self::new(self.query.and_then(|q| q.where_has(path, filter)))
+    }
+    pub fn where_missing<J, C>(self, path: impl ExistencePath<E, J, C>, filter: Predicate) -> Self {
+        Self::new(self.query.and_then(|q| q.where_missing(path, filter)))
+    }
+}
+
+impl<E: Entity, S> ComposedQuery<DbSetGroupedQuery<E>, S> {
+    pub fn where_has<M>(self, path: impl QueryPath<E, M>, filter: Predicate) -> Self {
+        Self::new(self.query.and_then(|q| q.where_has(path, filter)))
+    }
+    pub fn where_missing<M>(self, path: impl QueryPath<E, M>, filter: Predicate) -> Self {
+        Self::new(self.query.and_then(|q| q.where_missing(path, filter)))
+    }
+}
+
 scope_methods!(DbSetQuery, select_query, SortExpr);
 scope_methods!(DbSetGroupedQuery, aggregate_query, AggregateOrderBy);
 

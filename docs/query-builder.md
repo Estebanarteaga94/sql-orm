@@ -384,6 +384,21 @@ Each joined collection defaults to a limit of 10,000. For a standalone joined co
 or `unbounded_join()` only when the caller intentionally accepts the full joined
 result.
 
+### Navigation composition on main
+
+Use `where_has(path, predicate)` and `where_missing(path, predicate)` for both a direct relationship and a chain such as `Order::Lines.then(Line::Product)`. They select roots. `include_filtered(path, predicate)` retains parents and restricts the loaded values on the final edge. Existing `where_has_relation`, `where_has_path` and `filter_included` calls remain available. [Examples and expected rows](navigation.md#match-or-exclude-a-whole-path)
+
+Plain entity, graph and group relationship predicates and inferred joins return `Result` at the call. A composed row or group query, including a DTO selected with `select_as`, retains its first error for inspection or execution. Start with `.query().composed()` to chain these operations before projecting or entering an include. For example:
+
+```rust
+let report = db.employees.query().composed()
+    .left_join_relation(Employee::Department.aliased("dept"))
+    .select_as::<EmployeeSummary>((Employee::id, Department::id.aliased("dept").as_("department")));
+let rows = report.all().await?;
+```
+
+Without `.composed()`, write `.left_join_relation(Employee::Department.aliased("dept"))?` before the projection. A duplicate join alias fails immediately on this plain builder. On a composed query, the original error surfaces at inspection or execution before SQL is sent. Crossing into a graph with `include` preserves a previously deferred error. Subsequent graph relationship calls retain their existing `Result` signatures.
+
 ### Split collection loading
 
 A plain `include(relation).all()` runs the root query, then

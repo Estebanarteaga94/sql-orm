@@ -78,9 +78,9 @@ pub use context::{
 };
 pub use dbset_query::{
     AggregateProjections, BatchInspection, ComposedQuery, DbSetGroupedQuery, DbSetQuery,
-    DbSetQueryIncludes, Dto, GroupByExpressions, IncludeCardinality, IncludePath, IncludeRequest,
-    InspectedStatement, JoinedRelation, QueryInspection, QueryPath, QueryTerminal, RelationLoadExt,
-    Then, Unselected,
+    DbSetQueryIncludes, Dto, ExistencePath, GroupByExpressions, IncludeCardinality, IncludePath,
+    IncludeRequest, InspectedStatement, JoinedRelation, QueryInspection, QueryPath, QueryTerminal,
+    RelationLoadExt, Then, Unselected,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;

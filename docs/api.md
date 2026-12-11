@@ -321,7 +321,7 @@ tracks their correction.
 A direct relationship can request a left join with `include(relation.joined())`.
 For collections, `relation.joined().max_joined_rows(n)` customizes the default
 limit of 10,000. A window over joined collections selects ordered roots first,
-then loads children in batches. Use `filter_included(...)` to restrict the
+then loads children in batches. On main, `include_filtered(path, predicate)` binds the predicate to the final edge. `where_has(path, predicate)` and `where_missing(path, predicate)` instead filter roots by the complete route. See the [error contract by builder](query-builder.md#navigation-composition-on-main). Use `filter_included(...)` to restrict the
 most recently included relationship while retaining roots. Chain further
 includes, filters, ordering and terminals on the same builder.
 Root policies are applied to the effective query predicate, while

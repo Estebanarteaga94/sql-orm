@@ -1,0 +1,29 @@
+error[E0277]: the trait bound `Relation<Parent, Child, ToMany>: IncludeRequest<Child, ()>` is not satisfied
+  --> tests/ui/filtered_path_wrong_root.rs:18:39
+   |
+18 |     children.query().include_filtered(Parent::Children, Child::id.eq(1_i64));
+   |                      ---------------- ^^^^^^^^^^^^^^^^ the trait `IncludePath<Child>` is not implemented for `Relation<Parent, Child, ToMany>`
+   |                      |
+   |                      required by a bound introduced by this call
+   |
+help: the trait `IncludePath<Child>` is not implemented for `Relation<Parent, Child, ToMany>`
+      but trait `IncludePath<Parent>` is implemented for it
+  --> src/dbset_query/split_collection/graph/relation_path.rs
+   |
+   | / impl<E, J, C> IncludePath<E> for Relation<E, J, C>
+   | | where
+   | |     E: Entity + SoftDeleteEntity + TenantScopedEntity,
+   | |     J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
+   | |     C: IncludeCardinality<E, J>,
+   | |________________________________^
+   = help: for that trait implementation, expected `Parent`, found `Child`
+   = note: required for `Relation<Parent, Child, ToMany>` to implement `IncludeRequest<Child, ()>`
+note: required by a bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include_filtered`
+  --> src/dbset_query/split_collection/graph.rs
+   |
+   | impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
+...
+   |     pub fn include_filtered<M>(
+   |         self,
+   |         path: impl IncludeRequest<E, M>,
+   |                    ^^^^^^^^^^^^^^^^^^^^ required by this bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include_filtered`

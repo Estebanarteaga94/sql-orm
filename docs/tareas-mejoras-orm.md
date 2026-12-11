@@ -319,7 +319,9 @@ Completada. El consumidor externo compila el [ejemplo público](../crates/sql-or
 
 ## Reajuste de navegación y documentación
 
-Las siguientes fichas describen trabajo propuesto para el ORM. La [guía de navegación](navigation.md) recoge el uso actual. REL-008 a REL-010 ya cubren los joins inferidos y la carga explícita mediante `entry`.
+Estas fichas cubren el reajuste de la API de navegación del ORM. La [guía de navegación](navigation.md) recoge el uso actual. REL-008 a REL-010 ya cubren los joins inferidos y la carga explícita mediante `entry`.
+
+REL-011–014 y DOC-004–005 verificadas localmente. Los [escenarios de órdenes](../crates/sql-orm/tests/stage20/nested_paths.rs) cubren existencia, ausencia, filtros reordenados, grupos y errores antes de SQL. El [fixture de mapas externos](../crates/sql-orm/tests/external_relationships.rs) compara el plan y los valores de parámetros con la ruta de compatibilidad. Los métodos y ejemplos corresponden a Unreleased.
 
 ### REL-011
 
@@ -344,6 +346,8 @@ Las siguientes fichas describen trabajo propuesto para el ORM. La [guía de nave
 - **Dependencias.** REL-011 y REL-012.
 - **Entregable.** Comparar las firmas sobre entidad, grafo, grupo y DTO. Diseñar una transición para encadenar joins y predicados de ruta manteniendo un punto predecible de validación. Registrar qué llamadas públicas usan `?` hoy y el coste de cambiar su retorno. Esta ficha entrega la decisión de compatibilidad antes de modificar firmas.
 - **Aceptación.** Incluir ejemplos antes/después para un join seguido de proyección y para una ruta inválida. Especificar qué devuelven inspección y ejecución ante un alias en conflicto, cómo se conserva el primer error y cómo se migra un consumidor existente.
+
+Decisión de compatibilidad. Los constructores de entidad, grafo y grupo conservan los métodos de relación con `Result` y las llamadas existentes con `?`. Para diferir errores se reutiliza `.composed()` antes de aplicar los predicados o joins. Al proyectar un DTO o pasar a un include se conserva el primer error. La [guía del constructor](query-builder.md#navigation-composition-on-main) compara ambas cadenas para un mismo reporte.
 
 ### REL-014
 

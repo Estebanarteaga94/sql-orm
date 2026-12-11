@@ -92,7 +92,7 @@ let departments = db.departments.query()
 
 Each `then` starts at the preceding destination. Chain another `include` on the query for an independent root path. The default loader batches keys. Paging counts departments and loads the visible employees for those roots. To request joined loading for an edge, use `.include(Employee::Department.joined())`. To load a collection on an existing department, use `db.departments.load_collection(&mut department, Department::Employees).await?`. [Nested graph tests](../crates/sql-orm/tests/stage20/nested_paths.rs) · [Loading strategies](query-builder.md#split-collection-loading)
 
-Choose `where_has` to qualify roots by the existence of a child. Choose `filter_included` to restrict the children placed in a loaded collection. For a flat report, choose a join and `select_as::<Dto>(...)`. Inferred relationship joins and navigation loads apply the destination's configured tenant and soft-delete rules. With a manual join, supply the destination predicates explicitly. [Policies by query path](entity-policies.md#read-policies-by-query-path)
+Choose `where_has` to qualify roots by the existence of a child. Use `where_missing(path, predicate)` for the complementary roots, including parents with an empty collection. Pass a direct descriptor or a nested `then` path. Choose `include_filtered(path, predicate)` to restrict children on that edge while keeping parents. The existing `filter_included` method targets the most recently selected edge. For a flat report, choose a join and `select_as::<Dto>(...)`. Inferred relationship joins and navigation loads apply the destination's configured tenant and soft-delete rules. With a manual join, supply the destination predicates explicitly. [Policies by query path](entity-policies.md#read-policies-by-query-path)
 
 ## Relationship methods on main
 
@@ -147,6 +147,8 @@ Use the originating context (or the transaction context inside `transaction`). T
 
 | Existing call | Preferred call on main | Behavior to check |
 | --- | --- | --- |
+| `q.where_has_relation(nav, p)?` or `q.where_has_path(nested, p)?` | `q.where_has(nav, p)?` or `q.where_has(nested, p)?` | For absence, use `where_missing` with the same descriptor. |
+| `q.include(path).filter_included(p)` | `q.include_filtered(path, p)` | The predicate applies to the final edge. |
 | `q.try_inner_join_navigation(nav)?` | `q.inner_join_relation(nav)?` | The recommended join applies the destination tenant and soft-delete predicates. |
 | `q.try_left_join_navigation(nav)?` | `q.left_join_relation(nav)?` | Destination policies go in the join condition, preserving unmatched roots. |
 | `db.departments.load_collection(&mut department, rel).await?` | `db.entry(&mut department).load(rel).await?` | Loads the collection on the ordinary entity. |

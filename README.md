@@ -260,7 +260,7 @@ let orders = query! {
 .all().await?;
 ```
 
-The page counts orders. Each matching order carries all its visible lines, including lines for other products. The fluent builder expresses the same operations with `where_has_path`, `include`, `order_by` and `paginate`. [Fluent and macro versions tested together](crates/sql-orm/tests/stage20/nested_paths.rs)
+The page counts orders. Each matching order carries all its visible lines, including lines for other products. The fluent builder expresses the same operations with `where_has(Order::Lines.then(Line::Product), Product::fields().name.eq("shared"))?`, `include`, `order_by` and `paginate`. The fluent API also supports `where_missing` for absence and `include_filtered` to restrict a specific loaded edge. The macro supports the positive `where exists` clause shown above. Use the fluent API for nested absence and a path-specific load filter. [Navigation methods on main](docs/query-builder.md#navigation-composition-on-main) · [Fluent and macro versions tested together](crates/sql-orm/tests/stage20/nested_paths.rs)
 
 The query builder produces a neutral AST. SQL Server SQL is generated only by `sql-orm-sqlserver`.
 

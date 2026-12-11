@@ -232,6 +232,14 @@ async fn map011_loads_external_navigations() -> Result<(), OrmError> {
             assert_eq!(employee.department.as_ref().unwrap().id, 1);
         }
         assert!(departments[1].employees.is_empty());
+        let path = Department::Employees.then(Employee::Department.aliased("home"));
+        let active_home = || Department::id.aliased("home").eq(1_i64);
+        let matched = tx.departments.query().where_has(path, active_home())?;
+        assert_eq!(matched.inspect(QueryTerminal::All)?,
+            tx.departments.query().where_has_path(path, active_home())?.inspect(QueryTerminal::All)?);
+        assert_eq!(matched.count().await?, 1);
+        let missing = tx.departments.query().where_missing(path, active_home())?.all().await?;
+        assert_eq!(missing.iter().map(|d| d.id).collect::<Vec<_>>(), [2]);
         let hidden: Employee = tx.employees.query().filter(Employee::id.eq(12_i64))
             .include(Employee::Department.joined()).first().await?.unwrap();
         assert!(hidden.department.is_none());

@@ -3,7 +3,7 @@ mod strategy;
 use super::*;
 use crate::context::SharedConnectionGuard;
 use crate::{DbSetQuery, IncludeNavigation, PageRequest, TrackingRegistryHandle};
-pub use relation_path::{IncludePath, QueryPath, Then};
+pub use relation_path::{ExistencePath, IncludePath, QueryPath, Then};
 use sql_orm_query::{Join, SortExpr};
 use sql_orm_tiberius::MssqlRow;
 use std::{any::Any, future::Future, pin::Pin};
@@ -376,6 +376,15 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
     pub fn include<M>(self, relation: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
         DbSetQueryIncludes::from_query(self).include(relation)
     }
+
+    /// Loads a path and restricts its final edge while preserving parent rows.
+    pub fn include_filtered<M>(
+        self,
+        path: impl IncludeRequest<E, M>,
+        predicate: Predicate,
+    ) -> DbSetQueryIncludes<E> {
+        self.include(path).filter_included(predicate)
+    }
 }
 
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
@@ -502,6 +511,15 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         });
     }
 
+    /// Loads a path and restricts its final edge while preserving parent rows.
+    pub fn include_filtered<M>(
+        self,
+        path: impl IncludeRequest<E, M>,
+        predicate: Predicate,
+    ) -> Self {
+        self.include(path).filter_included(predicate)
+    }
+
     /// Restricts the last edge of the selected path while preserving its parents.
     pub fn filter_included(mut self, predicate: Predicate) -> Self {
         self.filter_selected_path(predicate);
@@ -534,12 +552,14 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self.query = self.query.left_join::<J>(on);
         self
     }
-    pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+    pub fn where_missing<J, C>(
         mut self,
-        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
+        relation: impl ExistencePath<E, J, C>,
         predicate: Predicate,
     ) -> Result<Self, OrmError> {
-        self.query = self.query.where_missing(relation, predicate)?;
+        if self.error.is_none() {
+            self.query = self.query.where_missing(relation, predicate)?;
+        }
         Ok(self)
     }
     pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
@@ -585,12 +605,14 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self.where_has(relation, filter)
     }
 
-    pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
+    pub fn where_has<J, C>(
         mut self,
-        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
+        relation: impl ExistencePath<E, J, C>,
         predicate: Predicate,
     ) -> Result<Self, OrmError> {
-        self.query = self.query.where_has(relation, predicate)?;
+        if self.error.is_none() {
+            self.query = self.query.where_has(relation, predicate)?;
+        }
         Ok(self)
     }
 

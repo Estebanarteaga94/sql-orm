@@ -37,6 +37,13 @@ async fn report(db: &Directory) -> Result<Vec<EmployeeSummary>, OrmError> {
         .await
 }
 
+async fn composed_report(db: &Directory) -> Result<Vec<EmployeeSummary>, OrmError> {
+    db.employees.query().composed()
+        .left_join_relation(Employee::Department.aliased("dept"))
+        .select_as::<EmployeeSummary>((Employee::id, Department::id.aliased("dept").as_("department")))
+        .all().await
+}
+
 async fn load(
     db: &Directory,
     plain: &mut Department,

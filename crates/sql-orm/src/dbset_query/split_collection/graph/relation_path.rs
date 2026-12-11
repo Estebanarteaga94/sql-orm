@@ -220,6 +220,62 @@ fn relation_steps<E: Entity, Mode>(
     Ok(steps)
 }
 
+fn path_subquery<E: Entity, Mode>(
+    from: TableRef,
+    joins: &[Join],
+    tenant: Option<&ActiveTenant>,
+    path: impl QueryPath<E, Mode>,
+    filter: Predicate,
+) -> Result<Subquery, OrmError> {
+    let steps = relation_steps(from, joins, tenant, path, JoinType::Inner, None)?;
+    let mut steps = steps.into_iter().rev();
+    let last = steps.next().ok_or_else(|| {
+        OrmError::compile("an existence path must have at least one relationship")
+    })?;
+    let correlated = |(join, entity): (Join, &'static EntityMetadata), predicate| Subquery {
+        body: ExistsQuery {
+            from: join.table,
+            joins: Vec::new(),
+            predicate: Some(Predicate::and(vec![join.on, predicate])),
+        },
+        entity,
+    };
+    Ok(steps.fold(correlated(last, filter), |child, parent| {
+        correlated(parent, child.exists())
+    }))
+}
+
+/// A direct descriptor or nested path usable in an existence predicate.
+pub trait ExistencePath<E: Entity, J, C> {
+    #[doc(hidden)]
+    fn subquery(self, query: &DbSetQuery<E>, filter: Predicate) -> Result<Subquery, OrmError>;
+}
+
+impl<E, J, C, R> ExistencePath<E, J, C> for R
+where
+    E: Entity,
+    J: Entity + SoftDeleteEntity + TenantScopedEntity,
+    R: Into<sql_orm_core::QueryRelation<E, J, C>>,
+{
+    fn subquery(self, query: &DbSetQuery<E>, filter: Predicate) -> Result<Subquery, OrmError> {
+        query.related_subquery(self, filter)
+    }
+}
+
+impl<E: Entity, A: IncludePath<E>, B: IncludePath<A::Target>> ExistencePath<E, (), ()>
+    for Then<A, B>
+{
+    fn subquery(self, query: &DbSetQuery<E>, filter: Predicate) -> Result<Subquery, OrmError> {
+        path_subquery(
+            query.select_query.from,
+            &query.select_query.joins,
+            query.active_tenant.as_ref(),
+            self,
+            filter,
+        )
+    }
+}
+
 macro_rules! relation_scope {
     ($builder:ident, $ast:ident) => {
         impl<E: Entity> $builder<E> {
@@ -227,28 +283,16 @@ macro_rules! relation_scope {
             pub fn where_has_path<Mode>(
                 self,
                 path: impl QueryPath<E, Mode>,
-                mut filter: Predicate,
+                filter: Predicate,
             ) -> Result<Self, OrmError> {
-                let steps = relation_steps(
+                let sub = path_subquery(
                     self.$ast.from,
                     &self.$ast.joins,
                     self.active_tenant.as_ref(),
                     path,
-                    JoinType::Inner,
-                    None,
+                    filter,
                 )?;
-                for (join, entity) in steps.into_iter().rev() {
-                    filter = Subquery {
-                        body: ExistsQuery {
-                            from: join.table,
-                            joins: Vec::new(),
-                            predicate: Some(Predicate::and(vec![join.on, filter])),
-                        },
-                        entity,
-                    }
-                    .exists();
-                }
-                Ok(self.filter(filter))
+                Ok(self.filter(sub.exists()))
             }
 
             fn join_relation<Mode>(
@@ -317,6 +361,33 @@ macro_rules! relation_scope {
 }
 relation_scope!(DbSetQuery, select_query);
 relation_scope!(DbSetGroupedQuery, aggregate_query);
+
+impl<E: Entity> DbSetGroupedQuery<E> {
+    /// Restricts the input rows before grouping.
+    pub fn where_has<M>(
+        self,
+        path: impl QueryPath<E, M>,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        self.where_has_path(path, filter)
+    }
+
+    /// Keeps input rows with no visible match along the complete path.
+    pub fn where_missing<M>(
+        self,
+        path: impl QueryPath<E, M>,
+        filter: Predicate,
+    ) -> Result<Self, OrmError> {
+        let sub = path_subquery(
+            self.aggregate_query.from,
+            &self.aggregate_query.joins,
+            self.active_tenant.as_ref(),
+            path,
+            filter,
+        )?;
+        Ok(self.filter(sub.not_exists()))
+    }
+}
 
 impl<E: Entity> DbSetQueryIncludes<E> {
     pub fn where_has_path<Mode>(

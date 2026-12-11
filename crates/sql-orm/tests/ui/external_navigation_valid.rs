@@ -23,6 +23,7 @@ async fn inverse(set: MappedDbSet<matrix::inverse::DepartmentMap>) -> Result<(),
 async fn both(set: MappedDbSet<matrix::bidirectional::DepartmentMap>) -> Result<(), OrmError> {
     use matrix::bidirectional::*;
     let _: Vec<Department> = set.query()
+        .where_missing(Department::Employees.then(Employee::Department), Department::id.eq(2_i64))?
         .include(Department::Employees.then(Employee::Department).then(Department::Employees))
         .all().await?;
     Ok(())

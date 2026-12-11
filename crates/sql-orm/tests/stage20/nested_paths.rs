@@ -187,6 +187,59 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     );
 
     let path = Order::Lines.then(Line::Product);
+    let matching = || p.name.eq("shared");
+    assert_eq!(
+        tx.orders
+            .query()
+            .where_has(path, matching())?
+            .inspect(QueryTerminal::All)?,
+        tx.orders
+            .query()
+            .where_has_path(path, matching())?
+            .inspect(QueryTerminal::All)?
+    );
+    let absent = tx
+        .orders
+        .query()
+        .include(Order::Lines)
+        .where_missing(path, matching())?
+        .all()
+        .await?;
+    assert_eq!(absent.iter().map(|o| o.id).collect::<Vec<_>>(), [2]);
+    for hidden in ["hidden", "other"] {
+        assert_eq!(
+            tx.orders
+                .query()
+                .composed()
+                .where_missing(path, p.name.eq(hidden))
+                .count()
+                .await?,
+            2
+        );
+    }
+
+    let duplicate = Order::Lines.aliased("dup");
+    let deferred = tx
+        .orders
+        .query()
+        .composed()
+        .left_join_relation(duplicate)
+        .inner_join_relation(duplicate)
+        .where_missing(path, matching());
+    let first_error = deferred.inspect(QueryTerminal::All).unwrap_err();
+    assert!(first_error.message().contains("conflicting relation alias"));
+    let failed_graph = deferred
+        .include(Order::Lines)
+        .where_has(path, matching())?
+        .where_missing(path, matching())?;
+    let starts = Arc::new(AtomicUsize::new(0));
+    let execution_error = failed_graph
+        .all()
+        .with_subscriber(Starts::Count(starts.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(execution_error.message(), first_error.message());
+    assert_eq!(starts.load(Ordering::Relaxed), 0);
     let inspected = tx
         .orders
         .query_with(sql_orm::query::SelectQuery::from_entity_as::<Order>("r"))
@@ -236,7 +289,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         .include(o.payments);
     let orders = base
         .clone()
-        .where_has_path(path, p.name.eq("shared"))?
+        .where_has(path, p.name.eq("shared"))?
         .order_by(o.id.asc())
         .paginate(PageRequest::new(1, 1))
         .all()
@@ -301,6 +354,53 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
             _ => panic!("unexpected visible line"),
         }
     }
+    let filter_product = || p.id.aliased("product").eq(2);
+    let filter_payment = || Payment::id.aliased("payments").eq(1);
+    let joined_filtered = tx
+        .orders
+        .query()
+        .composed()
+        .include_filtered(o.payments.joined(), filter_payment())
+        .order_by(o.id.asc())
+        .all()
+        .await?;
+    assert_eq!(
+        joined_filtered
+            .iter()
+            .map(|o| (o.id, o.payments.as_slice().len()))
+            .collect::<Vec<_>>(),
+        [(1, 1), (2, 0)]
+    );
+    let filtered_query = tx
+        .orders
+        .query()
+        .include_filtered(path, filter_product())
+        .include_filtered(o.payments.joined(), filter_payment());
+    let reordered = tx
+        .orders
+        .query()
+        .include_filtered(o.payments.joined(), filter_payment())
+        .include_filtered(path, filter_product());
+    for query in [filtered_query, reordered] {
+        let page = query
+            .order_by(o.id.asc())
+            .paginate(PageRequest::new(1, 2))
+            .all()
+            .await?;
+        assert_eq!(page.iter().map(|o| o.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(page[0].payments.as_slice().len(), 1);
+        assert_eq!(page[0].lines.as_slice().len(), 12);
+        assert_eq!(
+            page[0]
+                .lines
+                .as_slice()
+                .iter()
+                .filter(|l| l.product.as_ref().is_some())
+                .count(),
+            1
+        );
+        assert!(page[1].lines.as_slice().is_empty());
+    }
     let filtered = tx
         .orders
         .query()
@@ -354,6 +454,22 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         total: Option<i64>,
     }
     let sum = p.id.aliased("product").sum_expr();
+    let groups = tx
+        .orders
+        .query()
+        .composed()
+        .group_by(o.id)
+        .select_as::<ProductTotal>(o.id.sum_expr().as_("total"));
+    let missing = groups.clone().where_missing(path, matching()).all().await?;
+    assert_eq!(
+        missing.iter().map(|g| g.total).collect::<Vec<_>>(),
+        [Some(2)]
+    );
+    let present = groups.where_has(path, matching()).all().await?;
+    assert_eq!(
+        present.iter().map(|g| g.total).collect::<Vec<_>>(),
+        [Some(1)]
+    );
     let totals = tx
         .orders
         .query()
