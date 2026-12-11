@@ -272,7 +272,7 @@ La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contrac
 **P1 · Diseñar la configuración fluida y los campos tipados.**
 
 - Requiere MAP-001.
-- Definir EntityConfiguration, EntityBuilder y field! para tabla, esquema, clave, identity y propiedades. Reutilizar la representación de columnas y sus tipos.
+- Definir EntityConfiguration y EntityBuilder con selectores como `Employee::id` para clave y propiedades. Probar cómo conservar el tipo de un campo externo y validar los operandos de consulta. Reutilizar la representación de columnas y sus tipos.
 - Criterio de aceptación. Compilar ejemplos con campos renombrados, alias Rust y Option. trybuild detecta un campo inexistente, un acceso privado y una opción incompatible con el tipo.
 
 ### MAP-003
@@ -280,7 +280,7 @@ La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contrac
 **P1 · Generar el mapeo a partir de la configuración externa.**
 
 - Requiere MAP-002.
-- Implementar el atributo sobre el bloque de configuración. Generar metadatos, símbolos y materializador a partir de un único registro de cada campo. Incluir una vía explícita para getters y fábrica de dominio.
+- Implementar el atributo sobre el bloque de configuración. Generar metadatos, el trait local de extensión y el materializador a partir de un único registro de cada campo. Verificar desde otro crate el uso de `Employee::id` con el trait importado y la desambiguación entre mapas. Incluir una vía explícita para getters y fábrica de dominio.
 - Criterio de aceptación. Una sola declaración produce el símbolo de consulta y la columna correcta. Probar un modelo público, otro con invariantes y error de fábrica, registro duplicado y diagnóstico para sintaxis no admitida.
 
 ### MAP-004

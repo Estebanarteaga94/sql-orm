@@ -39,25 +39,26 @@ pub struct EmployeeMap;
 impl EntityConfiguration<Employee> for EmployeeMap {
     fn configure(builder: &mut EntityBuilder<Employee>) {
         builder.to_table("employees").has_schema("dbo");
-        builder.has_key(field!(Employee, id)).is_identity();
-        builder.property(field!(Employee, name)).has_max_length(180);
-        builder.property(field!(Employee, active)).has_default(true);
+        builder.has_key(Employee::id).is_identity();
+        builder.property(Employee::name).has_max_length(180);
+        builder.property(Employee::active).has_default(true);
     }
 }
 ```
 
-`field!(Employee, name)` aporta el identificador y genera un acceso tipado que Rust puede comprobar. El nombre SQL puede configurarse independientemente para una columna renombrada. La macro de configuración reconoce los registros declarados en ese bloque y genera, entre otros, `EmployeeMap::Name` y `EmployeeMap::Active`. La lista de columnas se escribe una vez. La primera versión debe definir qué expresiones admite el bloque y señalar en compilación los registros que no pueda interpretar.
+La macro lee los selectores escritos en el bloque y genera un trait de extensión local a infraestructura, por ejemplo `EmployeeFields`, que implementa para `Employee`. Las constantes de ese trait permiten usar `Employee::id`, `Employee::name` y `Employee::active` tanto al configurar como al consultar. El consumidor importa el trait en el módulo de consultas. El acceso al dato sigue siendo `empleado.id`. La expansión debe comprobar el campo con un acceso Rust y validar los operandos de consulta contra su tipo. Leer el token `name` no revela por sí solo el tipo de un campo externo. MAP-002 debe probar la estrategia de tipado y documentar si algún caso requiere una anotación explícita. Dos traits con un símbolo homónimo se pueden desambiguar con `<Employee as EmployeeFields>::id`.
 
 ```rust,ignore
 // infraestructura/src/db.rs
+use crate::employee_map::EmployeeFields;
 #[derive(DbContext)]
 pub struct AppDb {
     pub employees: MappedDbSet<EmployeeMap>,
 }
 
 let empleados: Vec<Employee> = db.employees.query()
-    .filter(EmployeeMap::Active.eq(true))
-    .order_by(EmployeeMap::Name.asc())
+    .filter(Employee::active.eq(true))
+    .order_by(Employee::name.asc())
     .all().await?;
 ```
 
@@ -66,7 +67,7 @@ La consulta conserva `.query()`, los operadores tipados y `.all()`. El repositor
 ## Contrato y límites de implementación
 
 - **Configuración y ejecución.** `EntityConfiguration<Model>` expresa las decisiones del usuario. La macro debe traducirlas a un contrato `EntityMapping` con un tipo asociado `Model`, acceso a `&'static EntityMetadata` y materialización desde `Row`. Los enlaces de escritura aportarán los valores de las columnas y la identidad para las rutas existentes de CRUD. Los metadatos se construyen una vez por mapa. La configuración no se vuelve a interpretar por fila.
-- **Privacidad y coherencia.** Infraestructura implementa el contrato sobre su tipo local `EmployeeMap`. Los símbolos de consulta pertenecen al mapa. Para un campo privado, el dominio puede exponer un getter y un constructor o fábrica de reconstitución que valide sus invariantes. La configuración debe poder propagar ese error de materialización. La reflexión nativa no es una dependencia del diseño.
+- **Privacidad y coherencia.** Infraestructura implementa el contrato sobre su tipo local `EmployeeMap`. Infraestructura declara los símbolos de consulta en el trait de extensión de cada mapa. Para un campo privado, el dominio puede exponer un getter y un constructor o fábrica de reconstitución que valide sus invariantes. La configuración debe poder propagar ese error de materialización. La reflexión nativa no es una dependencia del diseño.
 - **Alcance de la macro.** La macro conoce lo que declara el bloque y Rust comprueba los accesos generados. Un closure cualquiera no proporciona un árbol de expresión inspeccionable. Los campos públicos permiten una construcción directa si la inicialización está completa. Un modelo que exige inicializar estado adicional necesita su fábrica. Un alias de tipo debe aprovechar las conversiones ya presentes en el sistema de tipos.
 - **Compatibilidad.** El derive actual conserva sus firmas y símbolos. Los dos modos comparten AST, parametrización, validación de tipos SQL, políticas, migraciones y ejecución. Una futura fuente de metadatos basada en reflexión podría satisfacer el mismo contrato. La primera entrega tampoco necesita una macro adicional de predicados al estilo LINQ.
 - **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. La constante generada en infraestructura debe funcionar con `include` y `then`. La carga establece relaciones mediante los mecanismos declarados por el modelo. Para `Option`, `Vec` y escritura de grafos se reutilizan las capacidades REL conforme estén disponibles. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
