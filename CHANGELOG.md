@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- A derived context can combine `MappedDbSet<M>` and `DbSet<E>`. Mapped queries return the domain model from `first()` and `all()`. [Mapped reads](docs/mapeo-externo-de-entidades.md#consultas-desde-dbcontext)
+
 - `#[entity_mapping(Model)]` generates typed column selectors, metadata and row materialization from an infrastructure configuration. Domain factories can validate private state. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-generado-disponible)
 
 - External configurations can declare keys and column options with typed selectors such as `Employee::id`. The selectors reuse query predicates and preserve renamed SQL columns. [Fluent configuration](docs/mapeo-externo-de-entidades.md#configuración-fluida-disponible)

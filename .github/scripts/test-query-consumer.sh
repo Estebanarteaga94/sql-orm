@@ -13,6 +13,9 @@ name = "query-consumer"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+pool-bb8 = ["storage/pool-bb8"]
+
 [dependencies]
 storage = { package = "sql-orm", path = "$root/crates/sql-orm" }
 models = { path = "models" }
@@ -43,6 +46,19 @@ cat > src/lib.rs <<'RUST'
 extern crate storage as sql_orm;
 use models::employee_config::{Employee, EmployeeFields};
 use storage::FieldPredicateExt;
+
+use models::employee_config::EmployeeMap;
+use storage::prelude::*;
+
+#[derive(DbContext)]
+pub struct MixedDb {
+    pub employees: MappedDbSet<EmployeeMap>,
+    pub items: DbSet<models::Item>,
+}
+
+pub async fn employees(db: &MixedDb, id: i64) -> Result<Vec<Employee>, OrmError> {
+    db.employees.query().filter(Employee::id.gte(id)).order_by(Employee::name.asc()).all().await
+}
 
 pub fn employee_filter(id: i64) -> storage::query::Predicate {
     Employee::id.eq(id)

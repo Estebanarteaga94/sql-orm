@@ -303,6 +303,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         #[allow(non_upper_case_globals)]
         pub trait #fields_trait { #(#symbols)* }
         impl #fields_trait for #model {}
+        impl ::sql_orm::MappingReadPolicies for #map {}
         impl ::sql_orm::EntityMapping for #map {
             type Model = #model;
             fn metadata() -> &'static ::sql_orm::EntityMetadata {

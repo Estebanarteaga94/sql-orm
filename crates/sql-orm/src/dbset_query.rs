@@ -17,8 +17,8 @@ use crate::query_projection::{
 };
 use crate::{SoftDeleteEntity, TenantScopedEntity, TrackingRegistryHandle};
 use sql_orm_core::{
-    ColumnMetadata, Entity, EntityColumn, EntityMetadata, FromRow, OrmError, Row, SqlServerType,
-    SqlTypeMapping, SqlValue,
+    ColumnMetadata, Entity, EntityColumn, EntityMapping, EntityMetadata, FromRow, OrmError,
+    QueryModel, QuerySource, Row, SqlServerType, SqlTypeMapping, SqlValue,
 };
 use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, AggregateQuery,
@@ -400,27 +400,31 @@ impl<E: Entity> DbSetQuery<E> {
     }
 
     /// Executes the query and materializes full entities.
-    pub async fn all(self) -> Result<Vec<E>, OrmError>
+    pub async fn all(self) -> Result<Vec<QueryModel<E>>, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: QuerySource + SoftDeleteEntity + TenantScopedEntity,
     {
         validate_entity_projection::<E>(&self.select_query)?;
         let compiled = self.compile_rows(&self.effective_select_query()?, false)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
-        connection.fetch_all(compiled).await
+        connection
+            .fetch_all_with(compiled, |row| E::Mapping::from_row(&row))
+            .await
     }
 
     /// Executes the query and materializes the first full entity, if any.
-    pub async fn first(self) -> Result<Option<E>, OrmError>
+    pub async fn first(self) -> Result<Option<QueryModel<E>>, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: QuerySource + SoftDeleteEntity + TenantScopedEntity,
     {
         validate_entity_projection::<E>(&self.select_query)?;
         let compiled = self.compile_rows(&self.effective_select_query()?, true)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
-        connection.fetch_one(compiled).await
+        connection
+            .fetch_one_with(compiled, |row| E::Mapping::from_row(&row))
+            .await
     }
 
     /// Loads and tracks the first matching entity for this context.

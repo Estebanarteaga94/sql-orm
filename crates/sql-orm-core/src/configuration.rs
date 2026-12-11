@@ -18,6 +18,21 @@ impl<M: EntityMapping> Entity for MappingSource<M> {
     }
 }
 
+/// Connects a query's SQL source with the mapping used by full-row terminals.
+pub trait QuerySource: Entity {
+    type Mapping: EntityMapping;
+}
+
+impl<E: Entity + super::FromRow> QuerySource for E {
+    type Mapping = super::DerivedMapping<E>;
+}
+
+impl<M: EntityMapping> QuerySource for MappingSource<M> {
+    type Mapping = M;
+}
+
+pub type QueryModel<E> = <<E as QuerySource>::Mapping as EntityMapping>::Model;
+
 pub type MappedField<M, T> = Field<MappingSource<M>, T>;
 
 impl<M: EntityMapping, T> Field<MappingSource<M>, T> {

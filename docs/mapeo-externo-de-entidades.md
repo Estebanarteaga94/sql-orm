@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-003 están implementadas.** Infraestructura puede declarar cada columna una vez y obtener sus metadatos, su selector de consulta y la lectura de la fila como modelo de dominio. La integración con `DbContext` y `MappedDbSet` corresponde a MAP-004.
+**MAP-001 a MAP-004 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 ## Mapeo manual disponible
 
@@ -48,8 +48,8 @@ Hoy se puede aislar el dominio con un `EmployeeRow` local que derive `Entity` y 
 | Componente actual | Qué se aprovecha y qué debe cambiar |
 | --- | --- |
 | [Contratos de core](../crates/sql-orm-core/src/lib.rs) | Ya existen `EntityMetadata`, `Row`, `Field<E, T>` y `Relation<E, J, C>`. El mapeo debe poder identificar la tabla, las columnas y el tipo devuelto aunque el modelo de dominio carezca de traits del ORM. |
-| [Contexto](../crates/sql-orm/src/context.rs) y [derive](../crates/sql-orm-macros/src/lib.rs) | El contexto reconoce `DbSet<E>` con `E: Entity`. Debe poder registrar además un conjunto por configuración, compartir conexión, transacción y políticas, e incluirlo en el modelo del contexto. |
-| [Constructor y materialización](../crates/sql-orm/src/dbset_query.rs) | Hoy `all()` devuelve `Vec<E>`. En la ruta externa el origen SQL lo describe el mapeo y la fila se materializa como `M::Model`. |
+| [Contexto](../crates/sql-orm/src/context.rs) y [derive](../crates/sql-orm-macros/src/lib.rs) | El contexto registra `DbSet<E>` y `MappedDbSet<M>`, comparte conexión y transacción e incluye los metadatos de ambos conjuntos. |
+| [Constructor y materialización](../crates/sql-orm/src/dbset_query.rs) | En la ruta derivada `all()` devuelve `Vec<E>`. En la ruta externa el mapa describe el origen SQL y el resultado es `Vec<M::Model>`. |
 | [Migraciones](../crates/sql-orm-migrate/src/snapshot.rs) y [tracking](../crates/sql-orm/src/tracking.rs) | El snapshot ya consume metadatos. El registro de seguimiento identifica tipos con `TypeId`; al admitir mapas externos también debe distinguir el mapeo y la clave persistida. |
 
 ## Mapeo generado disponible
@@ -79,11 +79,13 @@ Por defecto el materializador inicializa el struct con sus campos públicos. Par
 
 El bloque admite llamadas directas al builder. Cada campo y cada nombre SQL se registra una sola vez. Las opciones de columna disponibles son `column_name`, `getter`, `is_identity`, `has_max_length` y `has_default`. Los valores predeterminados admitidos por el atributo son literales booleanos, enteros sin signo explícito y cadenas. La configuración de metadatos se evalúa una vez por mapa.
 
-## Consulta propuesta para MAP-004
+## Consultas desde DbContext
 
 ```rust,ignore
 // infraestructura/src/db.rs
-use crate::employee_map::EmployeeFields;
+use crate::employee_map::{EmployeeFields, EmployeeMap};
+use dominio::Employee;
+use sql_orm::prelude::*;
 #[derive(DbContext)]
 pub struct AppDb {
     pub employees: MappedDbSet<EmployeeMap>,
@@ -95,7 +97,9 @@ let empleados: Vec<Employee> = db.employees.query()
     .all().await?;
 ```
 
-La consulta conserva `.query()`, los operadores tipados y `.all()`. El repositorio entrega modelos de dominio al resto de la aplicación. Un mismo contexto podrá usar `DbSet` para una entidad con derive y `MappedDbSet` para otra con configuración externa.
+El repositorio recibe `Vec<Employee>` con `all()` y `Option<Employee>` con `first()`. Una búsqueda sin coincidencias devuelve un vector vacío o `None`, respectivamente. El contexto admite tanto conjuntos externos como campos `DbSet<Entidad>` con derive. Ambos usan el mismo constructor y comparten la transacción. El acceso de escritura mediante un mapa externo corresponde a MAP-005. [Prueba en SQL Server](../crates/sql-orm/tests/external_configuration.rs)
+
+El atributo `entity_mapping` implementa el contrato de políticas de lectura para el mapa generado. Un mapa escrito a mano declara también `impl sql_orm::MappingReadPolicies for EmployeeMap {}` cuando su tabla carece de políticas. El adaptador `DerivedMapping<E>` delega las políticas de lectura en la entidad original.
 
 ## Relaciones con navegaciones opcionales
 
@@ -181,4 +185,4 @@ Cada mapa configura las políticas de su tabla. En la sintaxis propuesta, `build
 - **Compatibilidad.** El derive actual conserva sus firmas y símbolos. Los dos modos comparten AST, parametrización, validación de tipos SQL, políticas, migraciones y ejecución. Una futura fuente de metadatos basada en reflexión podría satisfacer el mismo contrato. La primera entrega tampoco necesita una macro adicional de predicados al estilo LINQ.
 - **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. Los selectores de navegación materializable permiten usar `include` y `then` en las direcciones declaradas. La carga establece relaciones mediante los mecanismos declarados por el modelo. Para `Option`, `Vec` y escritura de grafos se reutilizan las capacidades REL conforme estén disponibles. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
 
-El primer prototipo se acepta cuando **dos crates de aplicación separados** prueban que el dominio compila sin depender del ORM, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las fases siguientes añaden persistencia, migraciones, políticas, relaciones y seguimiento. [Fichas de implementación](tareas-mejoras-orm.md#map-001)
+El primer recorrido de lectura está validado con crates de aplicación separados. El dominio compila de forma independiente, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las fases siguientes añaden persistencia, migraciones, políticas, relaciones y seguimiento. [Fichas de implementación](tareas-mejoras-orm.md#map-001)

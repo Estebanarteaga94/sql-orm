@@ -1690,84 +1690,49 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         })?;
 
     let mut seen_entities = std::collections::HashSet::new();
+    let mut initializers = Vec::new();
+    let mut migration_entity_metadata = Vec::new();
+    let mut writable = Vec::new();
     for field in &fields {
-        let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
+        let (kind, model) = dbset_model(&field.ty).ok_or_else(|| {
             Error::new_spanned(
                 &field.ty,
-                "DbContext requiere campos con tipo DbSet<Entidad>",
+                "DbContext requiere campos con tipo DbSet<Entidad> o MappedDbSet<Mapa>",
             )
         })?;
-        let entity_key = quote! { #entity_type }.to_string();
-        if !seen_entities.insert(entity_key) {
+        if !seen_entities.insert(quote!(#kind<#model>).to_string()) {
             return Err(Error::new_spanned(
                 &field.ty,
                 "DbContext no soporta múltiples DbSet para la misma entidad",
             ));
         }
+        let name = field.ident.as_ref().expect("named context field");
+        let ty = &field.ty;
+        initializers.push(quote! {
+            #name: <#ty>::with_tracking_registry(connection.clone(), ::std::sync::Arc::clone(&tracking_registry))
+        });
+        let metadata = if kind == "DbSet" {
+            writable.push((field, model));
+            quote!(<#model as ::sql_orm::core::Entity>::metadata())
+        } else {
+            quote!(<#model as ::sql_orm::EntityMapping>::metadata())
+        };
+        migration_entity_metadata.push(metadata);
     }
 
-    let initializers = fields
+    let dbset_access_impls = writable.iter().map(|(field, model)| {
+        let name = &field.ident;
+        quote! {
+            impl ::sql_orm::DbContextEntitySet<#model> for #context_ident {
+                fn db_set(&self) -> &::sql_orm::DbSet<#model> { &self.#name }
+            }
+        }
+    });
+    let save_plan_entity_metadata = writable
         .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                #field_ident: ::sql_orm::DbSet::<#entity_type>::with_tracking_registry(
-                    connection.clone(),
-                    ::std::sync::Arc::clone(&tracking_registry)
-                )
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let dbset_access_impls = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                impl ::sql_orm::DbContextEntitySet<#entity_type> for #context_ident {
-                    fn db_set(&self) -> &::sql_orm::DbSet<#entity_type> {
-                        &self.#field_ident
-                    }
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_plan_entity_metadata = fields
-        .iter()
-        .map(|field| {
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                <#entity_type as ::sql_orm::core::Entity>::metadata()
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .map(|(_, model)| quote!(<#model as ::sql_orm::core::Entity>::metadata()))
+        .collect::<Vec<_>>();
+    let fields = writable.iter().map(|(field, _)| *field).collect::<Vec<_>>();
 
     let save_added_steps = fields
         .iter()
@@ -1837,15 +1802,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         let dependent_field_ident = dependent_field.ident.as_ref().ok_or_else(|| {
             Error::new_spanned(dependent_field, "DbContext requiere campos nombrados")
         })?;
-        for principal_field in fields.iter() {
-            let principal_entity_type =
-                dbset_entity_type(&principal_field.ty).ok_or_else(|| {
-                    Error::new_spanned(
-                        &principal_field.ty,
-                        "DbContext requiere campos con tipo DbSet<Entidad>",
-                    )
-                })?;
-
+        for (_, principal_entity_type) in &writable {
             collect_dependent_relationship_steps.push(quote! {
                 relationship_commands.extend(
                     self.#dependent_field_ident
@@ -1901,17 +1858,10 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
         })
         .collect::<Result<Vec<_>>>()?;
 
-    let save_changes_bounds = fields
+    let save_changes_bounds = writable
         .iter()
-        .map(|field| {
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
+        .map(|(_, entity_type)| {
+            quote! {
                 #entity_type: ::core::clone::Clone
                     + ::sql_orm::EntityPersist
                     + ::sql_orm::EntityPrimaryKey
@@ -1922,30 +1872,14 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                     + ::core::marker::Send
                     + ::core::marker::Sync
                     + 'static
-            })
+            }
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
 
     let migration_entity_metadata_static = Ident::new(
         &format!("__{}_MIGRATION_ENTITY_METADATA", ident),
         Span::call_site(),
     );
-    let migration_entity_metadata = fields
-        .iter()
-        .map(|field| {
-            let entity_type = dbset_entity_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "DbContext requiere campos con tipo DbSet<Entidad>",
-                )
-            })?;
-
-            Ok(quote! {
-                <#entity_type as ::sql_orm::core::Entity>::metadata()
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
     Ok(quote! {
         impl #ident {
             fn __from_shared_parts(
@@ -2249,7 +2183,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
             where
                 #(#save_changes_bounds,)*
             {
-                let entities = &[#(#save_plan_entity_metadata),*];
+                let entities: &[&::sql_orm::EntityMetadata] = &[#(#save_plan_entity_metadata),*];
                 #(self.#set_names.validate_tracking_keys(entities)?;)*
                 let shared_connection =
                     <Self as ::sql_orm::DbContext>::shared_connection(self);
@@ -3478,13 +3412,13 @@ fn option_inner_type(ty: &Type) -> Option<&Type> {
     Some(inner)
 }
 
-fn dbset_entity_type(ty: &Type) -> Option<&Type> {
+fn dbset_model(ty: &Type) -> Option<(&Ident, &Type)> {
     let Type::Path(type_path) = ty else {
         return None;
     };
 
     let segment = type_path.path.segments.last()?;
-    if segment.ident != "DbSet" {
+    if segment.ident != "DbSet" && segment.ident != "MappedDbSet" {
         return None;
     }
 
@@ -3496,7 +3430,7 @@ fn dbset_entity_type(ty: &Type) -> Option<&Type> {
         return None;
     };
 
-    Some(inner)
+    Some((&segment.ident, inner))
 }
 
 fn type_path_is_vec_u8(path: &Path) -> bool {

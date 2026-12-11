@@ -11,6 +11,8 @@ mod active_record;
 mod added_graph;
 mod audit_runtime;
 mod context;
+mod mapped_set;
+pub use mapped_set::{MappedDbSet, MappingReadPolicies};
 mod insert_graph;
 pub use insert_graph::InsertInput;
 #[doc(hidden)]
@@ -1016,15 +1018,15 @@ pub mod prelude {
         DbContextEntitySet, DbSet, DbSetGroupedQuery, DbSetQuery, DbSetQueryIncludes,
         EntityColumnAliasExt, EntityColumnOrderExt, EntityColumnPredicateExt, EntityState,
         GroupByExpressions, IncludeCollection, IncludeNavigation, IncludePath, LazyCollection,
-        LazyNavigation, MigrationModelSource, MssqlConnectionConfig, MssqlHealthCheckOptions,
-        MssqlHealthCheckQuery, MssqlOperationalOptions, MssqlParameterLogMode, MssqlPoolBackend,
-        MssqlPoolOptions, MssqlRetryOptions, MssqlSlowQueryOptions, MssqlTimeoutOptions,
-        MssqlTracingOptions, Navigation, PageRequest, PredicateCompositionExt, QueryHint,
-        QueryInspection, QueryTerminal, RawCommand, RawParam, RawParams, RawQuery, RawSqlExecution,
-        RelationLoadExt, RelationshipCollectionChange, RelationshipNavigationChange,
-        SelectProjections, SharedConnection, SoftDeleteContext, SoftDeleteEntity,
-        SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues, SoftDeleteValues,
-        TenantContext, TenantScopedEntity, Tracked, model_snapshot_from_source,
+        LazyNavigation, MappedDbSet, MigrationModelSource, MssqlConnectionConfig,
+        MssqlHealthCheckOptions, MssqlHealthCheckQuery, MssqlOperationalOptions,
+        MssqlParameterLogMode, MssqlPoolBackend, MssqlPoolOptions, MssqlRetryOptions,
+        MssqlSlowQueryOptions, MssqlTimeoutOptions, MssqlTracingOptions, Navigation, PageRequest,
+        PredicateCompositionExt, QueryHint, QueryInspection, QueryTerminal, RawCommand, RawParam,
+        RawParams, RawQuery, RawSqlExecution, RelationLoadExt, RelationshipCollectionChange,
+        RelationshipNavigationChange, SelectProjections, SharedConnection, SoftDeleteContext,
+        SoftDeleteEntity, SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues,
+        SoftDeleteValues, TenantContext, TenantScopedEntity, Tracked, model_snapshot_from_source,
         model_snapshot_json_from_source,
     };
     pub use crate::{

@@ -139,9 +139,9 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> ComposedQuery<DbSetQuery
         self.exists().await
     }
 
-    pub async fn all(self) -> Result<Vec<E>, OrmError>
+    pub async fn all(self) -> Result<Vec<QueryModel<E>>, OrmError>
     where
-        E: FromRow,
+        E: QuerySource,
     {
         self.query?.all().await
     }
@@ -151,9 +151,9 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> ComposedQuery<DbSetQuery
     {
         self.query?.first_tracked().await
     }
-    pub async fn first(self) -> Result<Option<E>, OrmError>
+    pub async fn first(self) -> Result<Option<QueryModel<E>>, OrmError>
     where
-        E: FromRow,
+        E: QuerySource,
     {
         self.query?.first().await
     }

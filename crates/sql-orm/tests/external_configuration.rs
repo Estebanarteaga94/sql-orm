@@ -144,3 +144,72 @@ mod private {
         );
     }
 }
+
+#[derive(DbContext)]
+struct MixedDb {
+    mapped: MappedDbSet<EmployeeMap>,
+    records: DbSet<ReferenceRow>,
+}
+
+#[derive(DbContext)]
+struct ExternalDb {
+    employees: MappedDbSet<EmployeeMap>,
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn map004_mapped_and_derived_queries_return_the_same_rows() -> Result<(), OrmError> {
+    let db = MixedDb::connect(
+        &std::env::var("SQL_ORM_TEST_CONNECTION_STRING").expect("SQL Server connection required"),
+    )
+    .await?;
+    let mapped = db
+        .mapped
+        .query()
+        .filter(Employee::id.gte(1_i64))
+        .order_by(Employee::id.desc());
+    let derived = db
+        .records
+        .query()
+        .filter(ReferenceRow::id.gte(1_i64))
+        .order_by(ReferenceRow::id.desc());
+    for terminal in [QueryTerminal::First, QueryTerminal::All] {
+        let inspection = mapped.inspect(terminal)?;
+        assert_eq!(inspection, derived.inspect(terminal)?);
+        assert_eq!(
+            inspection.root.parameter_types,
+            [Some(SqlServerType::BigInt)]
+        );
+    }
+    // DDL and data are private to this transaction and disappear on rollback.
+    let result = db.transaction(|tx| async move {
+        tx.raw_exec("IF SCHEMA_ID('hr') IS NULL EXEC('CREATE SCHEMA hr')").execute().await?;
+        tx.raw_exec("CREATE TABLE hr.employees(employee_id bigint IDENTITY PRIMARY KEY, display_name nvarchar(180) NULL, active bit NOT NULL)").execute().await?;
+        let empty = tx.mapped.query().first().await?;
+        assert!(empty.is_none());
+        let second = tx.records.add_tracked(ReferenceRow { id: 0, name: None, active: false });
+        // Keep both tracker handles alive until the deferred save.
+        let first = tx.records.add_tracked(ReferenceRow { id: 0, name: Some("Grace".into()), active: true });
+        assert_eq!(tx.save_changes().await?, 2);
+        assert!(first.id > 0 && second.id > 0);
+        let mapped = tx.mapped.query().filter(Employee::id.gte(first.id.min(second.id))).order_by(Employee::id.desc());
+        let derived = tx.records.query().filter(ReferenceRow::id.gte(first.id.min(second.id))).order_by(ReferenceRow::id.desc());
+        let external = ExternalDb::from_shared_connection(tx.shared_connection());
+        let one: Option<Employee> = external.employees.query()
+            .filter(Employee::id.eq(second.id)).first().await?;
+        assert_eq!(one.unwrap().id, second.id);
+        assert_eq!(external.save_changes().await?, 0);
+        let rows: Vec<Employee> = mapped.clone().all().await?;
+        let records = derived.clone().all().await?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), records.len());
+        for (row, record) in rows.iter().zip(&records) {
+            assert_eq!((row.id, &row.name, row.active), (record.id, &record.name, record.active));
+        }
+        let employee: Option<Employee> = mapped.composed().first().await?;
+        assert_eq!(employee.unwrap().id, derived.first().await?.unwrap().id);
+        Err::<(), _>(OrmError::transaction("rollback MAP-004 fixture"))
+    }).await;
+    assert_eq!(result.unwrap_err().message(), "rollback MAP-004 fixture");
+    Ok(())
+}

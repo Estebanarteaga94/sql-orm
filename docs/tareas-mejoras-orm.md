@@ -323,6 +323,8 @@ Implementada. El atributo genera metadatos, selectores y materialización para u
 - Registrar conjuntos externos y derivados en el mismo contexto. Conservar el constructor y materializar el modelo externo en first y all.
 - Criterio de aceptación. Un consumidor de dos crates obtiene Vec<Employee>, con filtro, orden y parámetros iguales a la ruta derive. El dominio compila aisladamente sin sql-orm ni dependencias transitivas del ORM.
 
+Implementada. El consumidor compila con dominio e infraestructura separados. El caso MAP-004 compara el SQL y los tipos de parámetros, y comprueba filas, orden y materialización sobre una misma transacción en SQL Server. [Uso del contexto](mapeo-externo-de-entidades.md#consultas-desde-dbcontext)
+
 ### MAP-005
 
 **P2 · Integrar CRUD y materialización tras escritura.**
