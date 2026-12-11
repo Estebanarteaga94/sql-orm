@@ -101,7 +101,7 @@ impl Endpoint {
                 }
                 fn tracked_edge()->Option<::sql_orm::MappedEdge>{
                     Some(|graph,id,parent,original,paths|graph.mapped_edge::<#source,#destination>(
-                        id,parent,original,paths,#map::__SQL_ORM_RELATIONSHIPS[#index].#side.as_ref().unwrap(),#take,#put))
+                        id,(parent,original),paths,#map::__SQL_ORM_RELATIONSHIPS[#index].#side.as_ref().unwrap(),#take,#put))
                 }
                 fn supports(kind: ::sql_orm::NavigationKind) -> bool { #supports }
             }
@@ -132,7 +132,7 @@ impl Link {
         let (take, put) = inverse.access(*many);
         Some(quote!(graph.register_added_edge::<#principal>(
             #map::__SQL_ORM_RELATIONSHIPS[#index].inverse.as_ref().unwrap().rust_field,
-            |graph,id,parent,original,paths| graph.mapped_edge::<#principal,#map>(id,parent,original,paths,#map::__SQL_ORM_RELATIONSHIPS[#index].inverse.as_ref().unwrap(),#take,#put),
+            |graph,id,parent,original,paths| graph.mapped_edge::<#principal,#map>(id,(parent,original),paths,#map::__SQL_ORM_RELATIONSHIPS[#index].inverse.as_ref().unwrap(),#take,#put),
             |graph,id,parent|graph.add_mapped_edge::<#principal,#map>(
             id,parent,#map::__SQL_ORM_RELATIONSHIPS[#index].inverse.as_ref().unwrap(),#take,#put));))
     }

@@ -1,28 +1,24 @@
 error[E0599]: no method named `select` found for struct `DbSetQueryIncludes<E>` in the current scope
   --> tests/ui/dbset_include_projection_unavailable.rs:45:14
    |
-41 |           let _single_projection = db
-   |  __________________________________-
-42 | |             .orders
-43 | |             .query()
-   | |              ------- method `select` is available on `DbSetQuery<Order>`
-44 | |             .include(Order::fields().user.joined())
-45 | |             .select(User::id);
-   | |             -^^^^^^ method not found in `DbSetQueryIncludes<Order>`
-   | |_____________|
-   |
+41 |         let _single_projection = db
+42 |             .orders
+43 |             .query()
+   |              ------- method `select` is available on `DbSetQuery<Order>`
+44 |             .include(Order::fields().user.joined())
+45 |             .select(User::id);
+   |              ^^^^^^ method not found in `DbSetQueryIncludes<Order>`
 
 error[E0599]: no method named `all_as` found for struct `DbSetQueryIncludes<E>` in the current scope
   --> tests/ui/dbset_include_projection_unavailable.rs:51:14
    |
-47 |           let _single_dto = db
-   |  ___________________________-
-48 | |             .orders
-49 | |             .query()
-   | |              ------- method `all_as` is available on `DbSetQuery<Order>`
-50 | |             .include(Order::fields().user.joined())
-51 | |             .all_as::<UserDto>();
-   | |_____________-^^^^^^
+47 |         let _single_dto = db
+48 |             .orders
+49 |             .query()
+   |              ------- method `all_as` is available on `DbSetQuery<Order>`
+50 |             .include(Order::fields().user.joined())
+51 |             .all_as::<UserDto>();
+   |              ^^^^^^
    |
 help: there is a method `all` with a similar name
    |
@@ -33,28 +29,24 @@ help: there is a method `all` with a similar name
 error[E0599]: no method named `select` found for struct `DbSetQueryIncludes<E>` in the current scope
   --> tests/ui/dbset_include_projection_unavailable.rs:57:14
    |
-53 |           let _collection_projection = db
-   |  ______________________________________-
-54 | |             .users
-55 | |             .query()
-   | |              ------- method `select` is available on `DbSetQuery<User>`
-56 | |             .include(User::fields().orders.joined())
-57 | |             .select(User::id);
-   | |             -^^^^^^ method not found in `DbSetQueryIncludes<User>`
-   | |_____________|
-   |
+53 |         let _collection_projection = db
+54 |             .users
+55 |             .query()
+   |              ------- method `select` is available on `DbSetQuery<User>`
+56 |             .include(User::fields().orders.joined())
+57 |             .select(User::id);
+   |              ^^^^^^ method not found in `DbSetQueryIncludes<User>`
 
 error[E0599]: no method named `all_as` found for struct `DbSetQueryIncludes<E>` in the current scope
   --> tests/ui/dbset_include_projection_unavailable.rs:63:14
    |
-59 |           let _collection_dto = db
-   |  _______________________________-
-60 | |             .users
-61 | |             .query()
-   | |              ------- method `all_as` is available on `DbSetQuery<User>`
-62 | |             .include(User::fields().orders.joined())
-63 | |             .all_as::<UserDto>();
-   | |_____________-^^^^^^
+59 |         let _collection_dto = db
+60 |             .users
+61 |             .query()
+   |              ------- method `all_as` is available on `DbSetQuery<User>`
+62 |             .include(User::fields().orders.joined())
+63 |             .all_as::<UserDto>();
+   |              ^^^^^^
    |
 help: there is a method `all` with a similar name
    |

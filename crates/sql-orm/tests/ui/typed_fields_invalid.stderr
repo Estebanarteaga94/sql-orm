@@ -18,8 +18,9 @@ help: the following other types implement trait `From<T>`
 note: required by a bound in `sql_orm::DbSetQuery::<E>::where_has_relation`
   --> src/dbset_query.rs
    |
+   | impl<E: Entity> DbSetQuery<E> {
+...
    |     pub fn where_has_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
-   |            ------------------ required by a bound in this associated function
    |         self,
    |         relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `DbSetQuery::<E>::where_has_relation`
@@ -49,6 +50,7 @@ help: `&str` implements trait `FieldOperand<T>`
 note: required by a bound in `sql_orm::FieldPredicateExt::eq`
   --> src/typed_fields.rs
    |
+   | pub trait FieldPredicateExt<T>: Into<Expr> + Sized {
    |     fn eq(self, value: impl FieldOperand<T>) -> Predicate {
    |                             ^^^^^^^^^^^^^^^ required by this bound in `FieldPredicateExt::eq`
 
@@ -80,6 +82,8 @@ help: the trait `IncludePath<Author>` is not implemented for `Relation<Article, 
 note: required by a bound in `then`
   --> src/dbset_query/split_collection/graph/relation_path.rs
    |
+   | pub trait IncludePath<E: Entity>: Copy {
+...
    |     fn then<P: IncludePath<Self::Target>>(self, next: P) -> Then<Self, P> {
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IncludePath::then`
 
@@ -107,6 +111,8 @@ help: the following other types implement trait `sql_orm::IncludePath<E>`
 note: required by a bound in `sql_orm::dbset_query::split_collection::graph::<impl sql_orm::DbSetQuery<E>>::include`
   --> src/dbset_query/split_collection/graph.rs
    |
+   | impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
+   |     /// Includes a typed relationship or path. Direct relationships can request a left join.
    |     pub fn include<M>(self, relation: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
    |                                            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include`
 

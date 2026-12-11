@@ -22,6 +22,8 @@ help: the following other types implement trait `sql_orm::IncludePath<E>`
 note: required by a bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include`
   --> src/dbset_query/split_collection/graph.rs
    |
+   | impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
+   |     /// Includes a typed relationship or path. Direct relationships can request a left join.
    |     pub fn include<M>(self, relation: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
    |                                            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include`
 
@@ -48,6 +50,8 @@ help: the following other types implement trait `sql_orm::IncludePath<E>`
 note: required by a bound in `then`
   --> src/dbset_query/split_collection/graph/relation_path.rs
    |
+   | pub trait IncludePath<E: Entity>: Copy {
+...
    |     fn then<P: IncludePath<Self::Target>>(self, next: P) -> Then<Self, P> {
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IncludePath::then`
 
@@ -76,6 +80,8 @@ help: the following other types implement trait `sql_orm::IncludePath<E>`
 note: required by a bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include`
   --> src/dbset_query/split_collection/graph.rs
    |
+   | impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
+   |     /// Includes a typed relationship or path. Direct relationships can request a left join.
    |     pub fn include<M>(self, relation: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
    |                                            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include`
 
@@ -103,5 +109,7 @@ help: the following other types implement trait `sql_orm::IncludePath<E>`
 note: required by a bound in `then`
   --> src/dbset_query/split_collection/graph/relation_path.rs
    |
+   | pub trait IncludePath<E: Entity>: Copy {
+...
    |     fn then<P: IncludePath<Self::Target>>(self, next: P) -> Then<Self, P> {
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IncludePath::then`

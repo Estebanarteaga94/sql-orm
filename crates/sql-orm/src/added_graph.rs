@@ -662,8 +662,7 @@ impl AddedGraph<'_> {
     pub fn mapped_edge<P: crate::EntityMapping, C: crate::EntityMapping>(
         &mut self,
         id: usize,
-        parent: &mut dyn Any,
-        original: &mut dyn Any,
+        (parent, original): (&mut dyn Any, &mut dyn Any),
         paths: &LoadedPaths,
         nav: &'static crate::NavigationMetadata,
         take: fn(&mut P::Model) -> Vec<C::Model>,

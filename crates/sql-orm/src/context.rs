@@ -97,6 +97,24 @@ struct SharedConnectionRuntime {
     pinned_pool_connection: Arc<tokio::sync::Mutex<Option<MssqlPooledConnection<'static>>>>,
 }
 
+impl SharedConnectionRuntime {
+    fn exit_transaction_scope(&self) {
+        let mut depth = self.transaction_depth.load(Ordering::SeqCst);
+        while depth > 0 {
+            match self.transaction_depth.compare_exchange_weak(
+                depth,
+                depth - 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break,
+                Err(observed) => depth = observed,
+            }
+        }
+        self.active_transaction_scope.store(0, Ordering::SeqCst);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SharedConnectionKind {
     Direct,
@@ -524,7 +542,7 @@ impl SharedConnection {
                 let mut connection = self.lock().await?;
                 let commit_result = connection.commit_transaction().await;
                 connection.replace_retry_options(retry_options);
-                self.exit_transaction_scope();
+                self.runtime.exit_transaction_scope();
                 commit_result?;
                 Ok(value)
             }
@@ -532,7 +550,7 @@ impl SharedConnection {
                 let mut connection = self.lock().await?;
                 let rollback_result = connection.rollback_transaction().await;
                 connection.replace_retry_options(retry_options);
-                self.exit_transaction_scope();
+                self.runtime.exit_transaction_scope();
                 rollback_result?;
                 Err(error)
             }
@@ -665,17 +683,6 @@ impl SharedConnection {
             .fetch_add(1, Ordering::SeqCst);
     }
 
-    fn exit_transaction_scope(&self) {
-        let _ = self.runtime.transaction_depth.fetch_update(
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-            |depth| Some(depth.saturating_sub(1)),
-        );
-        self.runtime
-            .active_transaction_scope
-            .store(0, Ordering::SeqCst);
-    }
-
     #[cfg(feature = "pool-bb8")]
     async fn install_pinned_pool_connection(
         &self,
@@ -740,7 +747,7 @@ impl SharedConnection {
         };
 
         if plan.exit_transaction_scope {
-            self.exit_transaction_scope();
+            self.runtime.exit_transaction_scope();
         }
 
         if plan.clear_pinned_connection {
@@ -4700,14 +4707,7 @@ mod tests {
             11
         );
 
-        let _ = runtime.transaction_depth.fetch_update(
-            std::sync::atomic::Ordering::SeqCst,
-            std::sync::atomic::Ordering::SeqCst,
-            |depth| Some(depth.saturating_sub(1)),
-        );
-        runtime
-            .active_transaction_scope
-            .store(0, std::sync::atomic::Ordering::SeqCst);
+        runtime.exit_transaction_scope();
 
         assert_eq!(
             runtime

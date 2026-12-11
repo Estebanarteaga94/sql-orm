@@ -16,8 +16,9 @@ help: the trait `DbContextEntitySet<User>` is not implemented for `AppDbContext`
 note: required by a bound in `query`
   --> src/active_record.rs
    |
+   | pub trait ActiveRecord: Entity + Sized {
+   |     /// Starts a query for this entity through the context's `DbSet<Self>`.
    |     fn query<C>(db: &C) -> DbSetQuery<Self>
-   |        ----- required by a bound in this associated function
    |     where
    |         C: DbContextEntitySet<Self>,
    |            ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ActiveRecord::query`

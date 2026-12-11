@@ -15,8 +15,9 @@ help: the trait `Insertable<Child>` is not implemented for `ParentRow`
 note: required by a bound in `sql_orm::InsertPlan::<E>::collection`
   --> src/insert_graph.rs
    |
+   | impl<E: Entity> InsertPlan<E> {
+...
    |     pub fn collection<C, I>(&mut self, relation: Relation<E, C, ToMany>, inputs: Vec<I>)
-   |            ---------- required by a bound in this associated function
 ...
    |         I: InsertInput<C>,
    |            ^^^^^^^^^^^^^^ required by this bound in `InsertPlan::<E>::collection`

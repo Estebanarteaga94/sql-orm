@@ -135,7 +135,7 @@ pub(super) async fn verify(tx: &OrdersDb) -> Result<(), OrmError> {
         assert_eq!(rows, expected);
     }
 
-    let full = vec![(1, (1..=12).collect::<Vec<_>>()), (2, vec![])];
+    let full = [(1, (1..=12).collect::<Vec<_>>()), (2, vec![])];
     for (joined, page, expected, reads) in [
         (false, None, &full[..], 2),
         (true, None, &full[..], 1),

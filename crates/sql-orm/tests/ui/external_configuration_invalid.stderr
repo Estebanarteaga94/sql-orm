@@ -29,6 +29,7 @@ help: `&str` implements trait `FieldOperand<T>`
 note: required by a bound in `sql_orm::FieldPredicateExt::eq`
  --> src/typed_fields.rs
   |
+  | pub trait FieldPredicateExt<T>: Into<Expr> + Sized {
   |     fn eq(self, value: impl FieldOperand<T>) -> Predicate {
   |                             ^^^^^^^^^^^^^^^ required by this bound in `FieldPredicateExt::eq`
 

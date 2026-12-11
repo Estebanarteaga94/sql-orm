@@ -8,7 +8,7 @@ pub struct HiddenDepartment {
 }
 
 macro_rules! directory {
-    ($module:ident, $($endpoints:tt)*) => {
+    ($module:ident, [$($collection:ident)?], $($endpoints:tt)*) => {
         pub mod $module {
             use super::*;
             pub use sql_orm_test_domain::$module::{Department, Employee};
@@ -24,7 +24,7 @@ macro_rules! directory {
                 }
             }
             fn department(id: i64) -> Result<Department, OrmError> {
-                Ok(Department { id, ..Department::default() })
+                Ok(Department { id, $($collection: Vec::new(),)? })
             }
             #[entity_mapping(Department, factory = department)]
             impl EntityConfiguration<Department> for DepartmentMap {
@@ -41,7 +41,7 @@ macro_rules! directory {
     }
 }
 
-directory!(scalar,);
-directory!(forward, .navigation(Employee::Department));
-directory!(inverse, .inverse_many(Department::Employees));
-directory!(bidirectional, .navigation(Employee::Department).inverse_many(Department::Employees));
+directory!(scalar, [],);
+directory!(forward, [], .navigation(Employee::Department));
+directory!(inverse, [employees], .inverse_many(Department::Employees));
+directory!(bidirectional, [employees], .navigation(Employee::Department).inverse_many(Department::Employees));
