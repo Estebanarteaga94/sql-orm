@@ -39,6 +39,20 @@ struct EmployeeRow {
     grade_id: i64,
 }
 
+// Same tables, now with a materializable home department. The Home selector
+// changes from a foreign-key link to a navigation; HomeLink remains available.
+#[derive(Clone, Entity)]
+#[orm(table = "map010_employees", tenant = Tenant)]
+struct NavigableEmployee {
+    #[orm(primary_key)]
+    id: i64,
+    #[orm(foreign_key(entity = DepartmentRow, column = id))]
+    home_id: Option<i64>,
+    #[orm(belongs_to(foreign_key = home_id))]
+    home: Option<DepartmentRow>,
+}
+
+#[derive(Clone)]
 struct Department {
     id: i64,
     active: bool,
@@ -89,6 +103,26 @@ impl EntityConfiguration<Employee> for EmployeeMap {
     }
 }
 
+struct DirectoryEmployee {
+    id: i64,
+    home_id: Option<i64>,
+    home: Option<Department>,
+}
+
+struct DirectoryEmployeeMap;
+
+#[entity_mapping(DirectoryEmployee)]
+impl EntityConfiguration<DirectoryEmployee> for DirectoryEmployeeMap {
+    fn configure(b: &mut EntityBuilder<DirectoryEmployee>) {
+        b.to_table("map010_employees").has_tenant::<Tenant>();
+        b.has_key::<i64>(DirectoryEmployee::id);
+        b.property::<Option<i64>>(DirectoryEmployee::home_id);
+        b.belongs_to::<DepartmentMap>()
+            .foreign_key(DirectoryEmployee::home_id)
+            .navigation(DirectoryEmployee::Home);
+    }
+}
+
 #[derive(FromRow, Debug, PartialEq)]
 struct Joined {
     id: i64,
@@ -98,7 +132,28 @@ struct Joined {
 #[derive(DbContext)]
 struct Db {
     employees: DbSet<EmployeeRow>,
+    navigable: DbSet<NavigableEmployee>,
     mapped: MappedDbSet<EmployeeMap>,
+    directory: MappedDbSet<DirectoryEmployeeMap>,
+}
+
+macro_rules! home_report {
+    ($query:expr, $emp:ident, $path:expr, $dept:ident) => {{
+        let mut inspections = Vec::new();
+        let mut joined = Vec::new();
+        for query in [
+            $query.inner_join_relation($path.aliased("d"))?,
+            $query.left_join_relation($path.aliased("d"))?,
+        ] {
+            let dto = query.select_as::<Joined>((
+                $emp::id.as_("id"),
+                $dept::id.aliased("d").as_("department"),
+            ));
+            inspections.push(dto.inspect(QueryTerminal::All)?);
+            joined.push(dto.all().await?);
+        }
+        (inspections, joined)
+    }};
 }
 
 // Compare both the query inspection and the executed result for every operation.
@@ -124,19 +179,11 @@ macro_rules! read_cases {
                     .collect::<Vec<_>>(),
             );
         }
-        let mut joined = Vec::new();
-        for query in [
-            q().inner_join_relation($link::Home.aliased("d"))?,
-            q().left_join_relation($link::Home.aliased("d"))?,
-        ] {
-            let dto = query.select_as::<Joined>((
-                $emp::id.as_("id"),
-                $dept::id.aliased("d").as_("department"),
-            ));
-            inspections.push(dto.inspect(QueryTerminal::All)?);
-            joined.push(dto.all().await?);
-        }
-        (inspections, ids, joined)
+        (
+            inspections,
+            ids,
+            home_report!(q(), $emp, $link::Home, $dept),
+        )
     }};
 }
 
@@ -175,6 +222,91 @@ async fn verify(db: &Db) -> Result<(), OrmError> {
         );
         let mapped = read_cases!(ctx.mapped, Employee, EmployeeMap, Department, Grade);
         assert_eq!(derived, mapped);
+        let (_, ids, baseline) = derived;
+        let navigable = || ctx.navigable.query().order_by(NavigableEmployee::id.asc());
+        assert_eq!(
+            baseline,
+            home_report!(
+                navigable(),
+                NavigableEmployee,
+                NavigableEmployee::Home,
+                DepartmentRow
+            )
+        );
+        assert_eq!(
+            baseline,
+            home_report!(
+                navigable(),
+                NavigableEmployee,
+                NavigableEmployee::HomeLink,
+                DepartmentRow
+            )
+        );
+        assert_eq!(
+            baseline,
+            home_report!(
+                ctx.directory.query().order_by(DirectoryEmployee::id.asc()),
+                DirectoryEmployee,
+                DirectoryEmployee::Home,
+                Department
+            )
+        );
+        let loaded = navigable()
+            .include(NavigableEmployee::Home)
+            .left_join_relation(NavigableEmployee::Home.aliased("report_home"))?
+            .all()
+            .await?;
+        assert_eq!(
+            loaded
+                .iter()
+                .map(|e| (e.id, e.home.as_ref().map(|d| d.id)))
+                .collect::<Vec<_>>(),
+            baseline.1[1]
+                .iter()
+                .map(|r| (r.id, r.department))
+                .collect::<Vec<_>>()
+        );
+        let departments = ctx
+            .employees
+            .query()
+            .inner_join_relation(EmployeeRow::Backup.aliased("backup"))?
+            .left_join_relation(EmployeeRow::Home.aliased("home"))?
+            .filter(DepartmentRow::active.aliased("backup").eq(true))
+            .order_by(EmployeeRow::id.asc())
+            .select_as::<Joined>((
+                EmployeeRow::id,
+                DepartmentRow::id.aliased("home").as_("department"),
+            ))
+            .all()
+            .await?;
+        if tenant == 7 {
+            assert_eq!(
+                departments,
+                [
+                    Joined {
+                        id: 11,
+                        department: None
+                    },
+                    Joined {
+                        id: 12,
+                        department: None
+                    }
+                ]
+            );
+            // Compatibility joins still see a soft-deleted department without an explicit visibility filter.
+            let legacy = navigable()
+                .try_left_join_navigation(NavigableEmployee::Home.aliased("d"))?
+                .select_as::<Joined>((
+                    NavigableEmployee::id,
+                    DepartmentRow::id.aliased("d").as_("department"),
+                ))
+                .all()
+                .await?;
+            assert_eq!(
+                legacy.iter().find(|r| r.id == 11).unwrap().department,
+                Some(2)
+            );
+        }
         let derived_sub = ctx
             .employees
             .query()
@@ -194,7 +326,7 @@ async fn verify(db: &Db) -> Result<(), OrmError> {
         assert!(compiled.params.contains(&SqlValue::Bool(true)));
         if tenant == 7 {
             assert_eq!(
-                derived.1,
+                ids,
                 [
                     vec![11, 12],
                     vec![10],
@@ -204,21 +336,21 @@ async fn verify(db: &Db) -> Result<(), OrmError> {
                 ]
             );
             assert_eq!(
-                derived.2[0],
+                baseline.1[0],
                 [Joined {
                     id: 10,
                     department: Some(1)
                 }]
             );
             assert_eq!(
-                derived.2[1]
+                baseline.1[1]
                     .iter()
                     .map(|r| (r.id, r.department))
                     .collect::<Vec<_>>(),
                 [(10, Some(1)), (11, None), (12, None), (13, None)]
             );
         } else {
-            assert_eq!(derived.1, [vec![], vec![14], vec![], vec![14], vec![14]]);
+            assert_eq!(ids, [vec![], vec![14], vec![], vec![14], vec![14]]);
         }
     }
     Ok(())

@@ -21,6 +21,7 @@ See also [Core concepts](core-concepts.md) and
 | Load related domain objects | `include(Order::Lines.then(Line::Product))` | The root with its declared navigation fields populated. |
 | Test for a related row | `where_has`, `where_missing` | Filters roots through a declared relationship, including a structured FK without a navigation. |
 | Return a report | `select_as::<Dto>(...)` | Rows mapped to the selected DTO. |
+| Load a collection on an existing derived entity | `db.entry(&mut order).load(Order::Lines).await?` | Populates the collection on an ordinary or tracked root. |
 | Save edits to a loaded graph | `first_tracked()` followed by `save_changes()` | Persists tracked changes in the context's unit of work. |
 | Write a literal SELECT against a known schema | `sql!` with the `static-sql` feature | Checks supported SQL against a snapshot during compilation and returns a typed query. |
 

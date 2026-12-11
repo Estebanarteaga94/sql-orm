@@ -239,30 +239,6 @@ impl<E: Entity> DbSetQuery<E> {
         self
     }
 
-    /// Adds an `INNER JOIN` inferred from navigation metadata.
-    ///
-    /// The navigation must be declared on the root entity `E`, and its target
-    /// table must match `J`. This only builds the SQL join; it does not load or
-    /// materialize the related entity.
-    pub fn try_inner_join_navigation<J: Entity, C>(
-        self,
-        relation: crate::Relation<E, J, C>,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation(relation, JoinType::Inner, relation.alias())
-    }
-
-    /// Adds a `LEFT JOIN` inferred from navigation metadata.
-    ///
-    /// The navigation must be declared on the root entity `E`, and its target
-    /// table must match `J`. This only builds the SQL join; it does not load or
-    /// materialize the related entity.
-    pub fn try_left_join_navigation<J: Entity, C>(
-        self,
-        relation: crate::Relation<E, J, C>,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation(relation, JoinType::Left, relation.alias())
-    }
-
     /// Adds an ordering expression.
     pub fn order_by(mut self, order: impl Into<SortExpr>) -> Self {
         self.select_query = self.select_query.order_by(order);
@@ -643,19 +619,6 @@ impl<E: Entity> DbSetQuery<E> {
         })
     }
 
-    fn try_join_navigation<J: Entity, C>(
-        mut self,
-        navigation: crate::Relation<E, J, C>,
-        join_type: JoinType,
-        alias: Option<&'static str>,
-    ) -> Result<Self, OrmError> {
-        let join =
-            DbSetQuery::<E>::navigation_join(self.select_query.from, navigation, join_type, alias)?;
-        self.joined_types.bind_join::<J>(join.table.alias);
-        self.select_query = self.select_query.join(join);
-        Ok(self)
-    }
-
     fn relation_join<J: Entity, C>(
         root: TableRef,
         relation: sql_orm_core::QueryRelation<E, J, C>,
@@ -982,42 +945,6 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     pub fn left_join<J: Entity>(mut self, on: Predicate) -> Self {
         self.joined_types.bind_join::<J>(None);
         self.join(Join::left_entity::<J>(on))
-    }
-
-    fn try_join_navigation<J: Entity, C>(
-        mut self,
-        navigation: crate::Relation<E, J, C>,
-        kind: JoinType,
-        alias: Option<&'static str>,
-    ) -> Result<Self, OrmError> {
-        let join =
-            DbSetQuery::<E>::navigation_join(self.aggregate_query.from, navigation, kind, alias)?;
-        self.joined_types.bind_join::<J>(alias);
-        Ok(self.join(join))
-    }
-
-    /// Adds an `INNER JOIN` inferred from navigation metadata.
-    ///
-    /// The navigation must be declared on the root entity `E`, and its target
-    /// table must match `J`. This only builds the SQL join; it does not load or
-    /// materialize the related entity.
-    pub fn try_inner_join_navigation<J: Entity, C>(
-        self,
-        relation: crate::Relation<E, J, C>,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation(relation, JoinType::Inner, relation.alias())
-    }
-
-    /// Adds a `LEFT JOIN` inferred from navigation metadata.
-    ///
-    /// The navigation must be declared on the root entity `E`, and its target
-    /// table must match `J`. This only builds the SQL join; it does not load or
-    /// materialize the related entity.
-    pub fn try_left_join_navigation<J: Entity, C>(
-        self,
-        relation: crate::Relation<E, J, C>,
-    ) -> Result<Self, OrmError> {
-        self.try_join_navigation(relation, JoinType::Left, relation.alias())
     }
 
     /// Selects aggregate projections materialized by alias into DTOs.

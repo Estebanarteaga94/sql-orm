@@ -269,6 +269,37 @@ macro_rules! relation_scope {
                 Ok(self)
             }
 
+            // Compatibility joins preserve an unaliased destination and the caller's policy predicates.
+            fn legacy_navigation_join<J: Entity, C>(
+                mut self,
+                relation: Relation<E, J, C>,
+                kind: JoinType,
+            ) -> Result<Self, OrmError> {
+                let alias = relation.alias();
+                let join = DbSetQuery::<E>::navigation_join(self.$ast.from, relation, kind, alias)?;
+                self.joined_types.bind_join::<J>(alias);
+                Ok(self.join(join))
+            }
+
+            /// Inferred navigation join with caller-managed destination visibility.
+            /// Prefer `inner_join_relation` for joins scoped by destination policies.
+            pub fn try_inner_join_navigation<J: Entity, C>(
+                self,
+                relation: Relation<E, J, C>,
+            ) -> Result<Self, OrmError> {
+                self.legacy_navigation_join(relation, JoinType::Inner)
+            }
+
+            /// Left navigation join with caller-managed destination visibility.
+            /// Prefer `left_join_relation` for joins scoped by destination policies.
+            pub fn try_left_join_navigation<J: Entity, C>(
+                self,
+                relation: Relation<E, J, C>,
+            ) -> Result<Self, OrmError> {
+                self.legacy_navigation_join(relation, JoinType::Left)
+            }
+
+            /// Joins a structured FK or a declared navigation path and applies destination policies.
             pub fn inner_join_relation<Mode>(
                 self,
                 path: impl QueryPath<E, Mode>,

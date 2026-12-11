@@ -285,7 +285,7 @@ Validada localmente en SQL Server Developer 2022. La suite ejecuta el ejemplo de
 
 ## Ergonomía de los métodos de relación
 
-Las siguientes fichas están pendientes. El orden recomendado es REL-008, REL-009 y REL-010. La [referencia de relaciones](relationships.md) describe la API disponible hoy.
+REL-008, REL-009 y REL-010 están implementadas y verificadas localmente. La [referencia de relaciones](relationships.md) describe la API disponible hoy.
 
 ### REL-008
 
@@ -295,6 +295,8 @@ Las siguientes fichas están pendientes. El orden recomendado es REL-008, REL-00
 - **Entregable.** Usar el mismo mecanismo de resolución de columnas, alias y políticas donde los contratos sean equivalentes. Conservar los joins con predicado manual. Mantener la propagación de errores con `?` en los builders que devuelven `Result` y los errores diferidos hasta el terminal en `ComposedQuery`. Comprobar las diferencias de visibilidad y SQL de las llamadas existentes antes de delegarlas o deprecarlas.
 - **Aceptación.** Un reporte que parte de una FK sin navegación sigue compilando y devuelve las mismas filas al añadir el campo de navegación. Probar el selector público en ambas definiciones, incluidas las colisiones entre el nombre de la FK y el de la navegación. Comparar SQL, parámetros y DTO para `INNER` y `LEFT`, en entidades derivadas y mapas externos. Cubrir dos FK al mismo destino con alias, FK nula, destino oculto por políticas y composición después de `include`. Un `LEFT JOIN` conserva la raíz cuando el destino queda oculto. Reutilizar el [fixture de paridad](../crates/sql-orm/tests/foreign_key_queries.rs).
 
+Implementada. Los dos builders comparten la resolución de los joins de compatibilidad. Los joins recomendados mantienen las políticas de destino; la [prueba de paridad](../crates/sql-orm/tests/foreign_key_queries.rs) compara consultas, parámetros y resultados con y sin navegación, en ambos modos de mapeo.
+
 ### REL-009
 
 **P2 · Cargar una colección desde `db.entry(&mut entidad).load(relación)`.**
@@ -303,6 +305,8 @@ Las siguientes fichas están pendientes. El orden recomendado es REL-008, REL-00
 - **Entregable.** Exponer la misma llamada para una entidad derivada ordinaria y para un `Tracked<T>`, conservando la semántica de cada ruta. Resolver el conjunto desde el contexto y reutilizar el cargador existente. Precisar la selección de mapa antes de ampliar la API a modelos externos: dos mapas pueden compartir el mismo tipo de dominio y clave.
 - **Aceptación.** Compilar `db.entry(&mut order).load(Order::Lines).await?` tanto para una orden obtenida con `find` como con `find_tracked`. Crear la entrada no ejecuta SQL. La carga devuelve únicamente hijos visibles y representa la colección vacía. Cargar una orden sin cambios conserva el estado `Unchanged` y un `save_changes()` inmediato produce cero escrituras. Verificar que la carga respeta las ediciones de un hijo ya seguido y la transacción activa. Rechazar en compilación una relación de otra raíz o una FK sin navegación. La primera entrega cubre colecciones con clave simple.
 
+Implementada para `DbSet` derivado. `entry` toma prestados el modelo y su conjunto; ambos tipos de handle pasan por el mismo cargador de colecciones. En SQL Server se verificaron la transacción activa, la visibilidad del tenant, la colección vacía y las ediciones pendientes del hijo. [Prueba de carga](../crates/sql-orm/tests/stage20/nested_paths.rs)
+
 ### REL-010
 
 **P2 · Documentar la migración y certificar el uso desde una aplicación.**
@@ -310,6 +314,8 @@ Las siguientes fichas están pendientes. El orden recomendado es REL-008, REL-00
 - **Dependencias.** REL-008 y REL-009.
 - **Entregable.** Actualizar `relationships.md` y los ejemplos del README con las firmas entregadas. Añadir una tabla de equivalencias para los dos joins de navegación y los dos cargadores explícitos. Registrar la compatibilidad o deprecación acordada en el changelog. Mantener `include`, `then`, `where_has` y `where_missing` como entradas para cargar o filtrar; explicar `joined`, `aliased` y los límites de filas junto al caso que los necesita.
 - **Aceptación.** Compilar los ejemplos a través de la API pública. Un consumidor debe poder filtrar por una relación sin navegación, proyectar un reporte con un join y cargar una colección sobre una entidad ya obtenida. Ejecutar las regresiones de las llamadas previamente soportadas y los escenarios SQL Server de las dos fichas antes de presentar la nueva sintaxis como disponible.
+
+Completada. El consumidor externo compila el [ejemplo público](../crates/sql-orm/tests/ui/relationship_methods_valid.rs) y trybuild rechaza los dos descriptores incompatibles. Los 32 escenarios de la suite SQL Server pasaron localmente. [Migración de métodos](relationships.md#migrating-existing-calls)
 
 ## Mapeo externo y dominio independiente
 

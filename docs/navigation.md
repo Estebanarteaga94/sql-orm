@@ -256,14 +256,14 @@ related entities to wrappers.
 let posts = db
     .users
     .query()
-    .try_left_join_navigation(User::fields().posts.aliased("posts"))?
+    .left_join_relation(User::Posts.aliased("posts"))?
     .filter(Post::title.aliased("posts").contains("release"))
     .order_by(Post::id.aliased("posts").asc())
     .all()
     .await?;
 ```
 
-Pass a descriptor to `try_inner_join_navigation` or `try_left_join_navigation`.
+Pass a typed navigation or FK descriptor to `inner_join_relation` or `left_join_relation`. They apply destination policies in the join condition. Compatibility methods and alias behavior are described in the [migration table](relationships.md#migrating-existing-calls).
 Use `User::fields().posts.aliased("latest")` for a named join.
 
 The helpers are fallible because they validate that the navigation exists and
@@ -359,6 +359,8 @@ See the batching, filtering and transaction rules in the
 [split collection guide](query-builder.md#split-collection-loading).
 
 ## Explicit Collection Loading
+
+For a derived context use `db.entry(&mut user).load(User::Posts).await?` with either an ordinary or a tracked user. The explicit set loaders below remain available.
 
 Use explicit loading when the root entity is already materialized.
 

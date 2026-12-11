@@ -76,6 +76,28 @@ pub(super) async fn verify(connection: &str) -> Result<(), OrmError> {
     db.transaction(check_graph).await
 }
 
+async fn verify_entry_loading(tx: &OrdersDb) -> Result<(), OrmError> {
+    // The fixture is still uncommitted. A separate connection cannot see its rows.
+    let mut empty = tx.orders.find(2_i64).await?.unwrap();
+    tx.entry(&mut empty).load(Order::Lines).await?;
+    assert!(empty.lines.as_slice().is_empty());
+
+    let mut parent = tx.orders.find_tracked(1_i64).await?.unwrap();
+    let mut child = tx.lines.find_tracked(1_i64).await?.unwrap();
+    child.product_id = Some(2);
+    tx.entry(&mut parent).load(Order::Lines).await?;
+    let lines = parent.lines.as_slice();
+    assert_eq!(lines.len(), 12);
+    assert_eq!(
+        lines.iter().find(|line| line.id == 1).unwrap().product_id,
+        Some(2)
+    );
+    assert_eq!(parent.state(), EntityState::Unchanged);
+    child.detach();
+    assert_eq!(tx.save_changes().await?, 0);
+    Ok(())
+}
+
 async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     tx.raw_exec("CREATE TABLE dbo.api004_orders(id bigint PRIMARY KEY,tenant_id bigint,deleted_at datetime2);
             CREATE TABLE dbo.api004_lines(id bigint PRIMARY KEY,order_id bigint,product_id bigint,tenant_id bigint,deleted_at datetime2);
@@ -88,6 +110,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
                (13,1,1,8,NULL),(14,1,1,7,SYSUTCDATETIME()),(15,3,4,8,NULL);
             INSERT INTO dbo.api004_payments VALUES(1,1,7,NULL),(2,1,7,NULL),(3,1,8,NULL),(4,1,7,SYSUTCDATETIME());").execute().await?;
 
+    verify_entry_loading(&tx).await?;
     native_paths::verify(&tx).await?;
 
     let o = Order::fields();

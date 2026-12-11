@@ -98,18 +98,18 @@ Choose `where_has` to qualify roots by the existence of a child. Choose `filter_
 
 ### Join a table for filtering, ordering or projection
 
-For a declared navigation, `try_inner_join_navigation` and `try_left_join_navigation` infer the join columns. Use `aliased` when the same table appears more than once, and use the same alias on its columns. This query returns employees in active departments:
+Use `inner_join_relation` or `left_join_relation` with either a navigation or a structured FK. Use `aliased` when the same table appears more than once, and use the same alias on its columns. This query returns employees in active departments:
 
 ```rust
 let employees = db.employees.query()
-    .try_inner_join_navigation(Employee::Department.aliased("dept"))?
+    .inner_join_relation(Employee::Department.aliased("dept"))?
     .filter(Department::active.aliased("dept").eq(true))
     .order_by(Employee::id.desc())
     .take(20)
     .all().await?;
 ```
 
-Choose `try_left_join_navigation` to preserve unmatched roots. A subsequent `filter` on a joined column can exclude those roots again. For a custom `ON` predicate use `inner_join::<T>(on)` or `left_join::<T>(on)`. A join alone returns the root model. For a DTO use `select_as::<Dto>(columns).all()`, or `select(columns)` followed by `all_as::<Dto>()` or `first_as::<Dto>()`. [Joins and aliases](projections.md#joins-and-aliases)
+Choose `left_join_relation` to preserve unmatched roots. A subsequent `filter` on a joined column can exclude those roots again. For a custom `ON` predicate use `inner_join::<T>(on)` or `left_join::<T>(on)`. A join alone returns the root model. For a DTO use `select_as::<Dto>(columns).all()`, or `select(columns)` followed by `all_as::<Dto>()` or `first_as::<Dto>()`. [Joins and aliases](projections.md#joins-and-aliases)
 
 ### Select a loading strategy
 
@@ -125,23 +125,34 @@ let departments = db.departments.query()
 
 ### Load a collection after fetching the parent
 
-Use `find` followed by `load_collection` for an ordinary entity. For an existing tracked root, use `find_tracked` and `load_collection_tracked`:
+Use `db.entry(&mut entity).load(relation)` for either an ordinary or a tracked root. The context resolves the declared `DbSet`. Creating the entry only takes a borrow; the database read happens when you await `load`.
 
 ```rust
 if let Some(mut department) = db.departments.find_tracked(7_i64).await? {
-    db.departments
-        .load_collection_tracked(&mut department, Department::Employees)
+    db.entry(&mut department)
+        .load(Department::Employees)
         .await?;
     let employees = department.employees.as_slice();
     // Read the loaded employees here.
 }
 ```
 
-These explicit loaders support `has_many` on a derived `DbSet` with a simple root key. Loading alone leaves an unchanged tracked root unchanged. To fetch and edit an included graph in one query chain, use `include(...).first_tracked()`.
+Use the originating context (or the transaction context inside `transaction`). This entry API supports `has_many` on a derived `DbSet` with a simple root key. For a `MappedDbSet`, select the intended map through its set and load declared paths with `include`. Loading alone leaves an unchanged tracked root unchanged. To fetch and edit an included graph in one query chain, use `include(...).first_tracked()`.
 
 ### Inspect navigation values in memory
 
 `as_ref()` borrows a reference from `Navigation<T>` or `LazyNavigation<T>`. `as_slice()` borrows the items of a `Collection<T>` or `LazyCollection<T>`. With a lazy wrapper, check `is_loaded()` to distinguish an unloaded navigation from a load that found no visible related row. These accessors perform no I/O. Native `Option<T>` and `Vec<T>` offer their ordinary Rust accessors. [Navigation properties](navigation.md)
+
+### Migrating existing calls
+
+| Existing call | Preferred call on main | Behavior to check |
+| --- | --- | --- |
+| `q.try_inner_join_navigation(nav)?` | `q.inner_join_relation(nav)?` | The recommended join applies the destination tenant and soft-delete predicates. |
+| `q.try_left_join_navigation(nav)?` | `q.left_join_relation(nav)?` | Destination policies go in the join condition, preserving unmatched roots. |
+| `db.departments.load_collection(&mut department, rel).await?` | `db.entry(&mut department).load(rel).await?` | Loads the collection on the ordinary entity. |
+| `db.departments.load_collection_tracked(&mut tracked, rel).await?` | `db.entry(&mut tracked).load(rel).await?` | Reuses tracked child values and preserves the root's tracking state. |
+
+The existing methods remain available. Compatibility navigation joins use caller-managed destination visibility and leave a target unaliased unless requested. If a report refers to joined columns, give its path and column selectors the same explicit alias, as in the example above. On a plain, included or grouped query the recommended joins return `Result`. On a composed DTO query they preserve the deferred error until inspection or execution. [Compiled consumer example](../crates/sql-orm/tests/ui/relationship_methods_valid.rs)
 
 ## Save related rows
 

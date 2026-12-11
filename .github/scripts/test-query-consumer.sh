@@ -93,9 +93,10 @@ pub fn items(set: &storage::DbSet<models::Item>, id: i64) -> storage::DbSetQuery
     }
 }
 RUST
-cargo check --offline
-
 mkdir -p src/bin
+{ echo 'extern crate storage as sql_orm;'; cat "$root/crates/sql-orm/tests/ui/relationship_methods_valid.rs"; } > src/bin/relationship_methods.rs
+cargo check --offline --bins --lib
+
 cat > src/bin/model_snapshot.rs <<'RUST'
 fn main() {
     print!("{}", storage::model_snapshot_json_from_source::<query_consumer::MixedDb>().unwrap());

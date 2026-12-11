@@ -16,6 +16,7 @@ fn typed_fields_ui() {
     tests.compile_fail("tests/ui/external_policy_collision.rs");
     tests.compile_fail("tests/ui/external_relationship_invalid.rs");
     tests.compile_fail("tests/ui/query_only_link_invalid.rs");
+    tests.compile_fail("tests/ui/entry_invalid_relation.rs");
 }
 
 #[test]

@@ -844,6 +844,18 @@ impl core::ops::DerefMut for SharedConnectionGuard<'_> {
 /// transactions, and `save_changes()` support while keeping SQL
 /// generation in `sql-orm-sqlserver` and execution in `sql-orm-tiberius`.
 pub trait DbContext: Sized {
+    /// Borrows an ordinary or tracked entity for explicit loading through its registered set.
+    /// Constructing the entry performs no I/O.
+    fn entry<'a, S: crate::EntrySource>(
+        &'a self,
+        source: &'a mut S,
+    ) -> crate::EntityEntry<'a, S::Model>
+    where
+        Self: DbContextEntitySet<S::Model>,
+    {
+        source.bind_entry(self.db_set())
+    }
+
     /// Builds a context from an existing shared connection handle.
     fn from_shared_connection(connection: SharedConnection) -> Self;
     /// Returns the shared connection handle used by this context.
@@ -1949,15 +1961,8 @@ impl<E: Entity> DbSet<E> {
             + TenantScopedEntity
             + 'static,
     {
-        let navigation = relation.name();
-        let related = self
-            .explicit_collection_query::<J>(tracked.current(), navigation)?
-            .all()
-            .await?;
-        let related = self.identity_mapped_navigation_values(related)?;
-        tracked
-            .current_mut_without_state_change()
-            .set_included_collection(navigation, related)
+        self.load_collection(tracked.current_mut_without_state_change(), relation)
+            .await
     }
 
     fn identity_mapped_navigation_values<J>(&self, values: Vec<J>) -> Result<Vec<J>, OrmError>

@@ -355,6 +355,8 @@ let orders = db.orders.query()
 
 A reference can use `Option<T>` and a collection can use `Vec<T>`. A declared navigation provides the typed selector for `include`; chain `then` for a nested path. A structured foreign key without a navigation still supports existence filters and inferred joins. [Navigation fields and queries](docs/navigation.md) · [External relationships](docs/mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales)
 
+To filter or project through a relationship, use `inner_join_relation` or `left_join_relation` with either a structured FK or a navigation. To load the lines of an order you already have, use `db.entry(&mut order).load(Order::Lines).await?`. On a derived set this works with a plain order or its tracked handle. [Relationship method migration table](docs/relationships.md#migrating-existing-calls)
+
 For writes, choose the operation by when you want SQL to run:
 
 | Intent | Operation on main |

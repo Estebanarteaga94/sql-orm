@@ -16,6 +16,8 @@ mod active_record;
 mod added_graph;
 mod audit_runtime;
 mod context;
+mod entry;
+pub use entry::{EntityEntry, EntrySource};
 mod mapped_set;
 mod mapped_tracking;
 pub use added_graph::MappedEdge;

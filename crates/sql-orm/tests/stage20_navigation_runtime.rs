@@ -255,9 +255,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
 
         let mut loaded_user = db.users.find(1_i64).await?.expect("materialized user");
         assert!(loaded_user.posts.as_slice().is_empty());
-        db.users
-            .load_collection(&mut loaded_user, RuntimeUser::fields().posts)
-            .await?;
+        db.entry(&mut loaded_user).load(RuntimeUser::Posts).await?;
 
         let mut explicit_titles = loaded_user
             .posts
@@ -270,11 +268,10 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
 
         let mut tracked_user = db.users.find_tracked(1_i64).await?.expect("tracked user");
         assert_eq!(tracked_user.state(), EntityState::Unchanged);
-        db.users
-            .load_collection_tracked(&mut tracked_user, RuntimeUser::fields().posts)
-            .await?;
+        db.entry(&mut tracked_user).load(RuntimeUser::Posts).await?;
         assert_eq!(tracked_user.state(), EntityState::Unchanged);
         assert_eq!(tracked_user.current().posts.as_slice().len(), 2);
+        assert_eq!(db.save_changes().await?, 0);
 
         let bounded_nested_post = db
             .posts

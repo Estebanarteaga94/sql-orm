@@ -1,0 +1,89 @@
+error[E0277]: the trait bound `Child: IncludeCollection<_>` is not satisfied
+  --> tests/ui/entry_invalid_relation.rs:25:34
+   |
+25 |     let _wrong_root = entry.load(Parent::Children);
+   |                             ---- ^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |                             |
+   |                             required by a bound introduced by this call
+   |
+help: the trait `IncludeCollection<_>` is not implemented for `Child`
+  --> tests/ui/entry_invalid_relation.rs:11:1
+   |
+11 | struct Child {
+   | ^^^^^^^^^^^^
+help: the trait `IncludeCollection<Child>` is implemented for `Parent`
+  --> tests/ui/entry_invalid_relation.rs:3:17
+   |
+ 3 | #[derive(Clone, Entity)]
+   |                 ^^^^^^
+note: required by a bound in `EntityEntry::<'_, E>::load`
+  --> src/entry.rs
+   |
+   | impl<E: EntityPrimaryKey> EntityEntry<'_, E> {
+   |     /// Loads a declared collection. Loading preserves the tracking state of the root.
+   |     pub async fn load<J>(&mut self, relation: Relation<E, J, ToMany>) -> Result<(), OrmError>
+   |     where
+   |         E: IncludeCollection<J>,
+   |            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `EntityEntry::<'_, E>::load`
+   = note: this error originates in the derive macro `Entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/ui/entry_invalid_relation.rs:25:34
+   |
+25 |     let _wrong_root = entry.load(Parent::Children);
+   |                             ---- ^^^^^^^^^^^^^^^^ expected `Relation<Child, _, ToMany>`, found `Relation<Parent, Child, ToMany>`
+   |                             |
+   |                             arguments to this method are incorrect
+   |
+   = note: expected struct `Relation<Child, _, ToMany>`
+              found struct `Relation<Parent, Child, ToMany>`
+note: method defined here
+  --> src/entry.rs
+   |
+   |     pub async fn load<J>(&mut self, relation: Relation<E, J, ToMany>) -> Result<(), OrmError>
+   |                  ^^^^
+
+error[E0277]: the trait bound `Child: IncludeCollection<_>` is not satisfied
+  --> tests/ui/entry_invalid_relation.rs:26:37
+   |
+26 |     let _no_collection = entry.load(Child::Parent);
+   |                                ---- ^^^^^^^^^^^^^ unsatisfied trait bound
+   |                                |
+   |                                required by a bound introduced by this call
+   |
+help: the trait `IncludeCollection<_>` is not implemented for `Child`
+  --> tests/ui/entry_invalid_relation.rs:11:1
+   |
+11 | struct Child {
+   | ^^^^^^^^^^^^
+help: the trait `IncludeCollection<Child>` is implemented for `Parent`
+  --> tests/ui/entry_invalid_relation.rs:3:17
+   |
+ 3 | #[derive(Clone, Entity)]
+   |                 ^^^^^^
+note: required by a bound in `EntityEntry::<'_, E>::load`
+  --> src/entry.rs
+   |
+   | impl<E: EntityPrimaryKey> EntityEntry<'_, E> {
+   |     /// Loads a declared collection. Loading preserves the tracking state of the root.
+   |     pub async fn load<J>(&mut self, relation: Relation<E, J, ToMany>) -> Result<(), OrmError>
+   |     where
+   |         E: IncludeCollection<J>,
+   |            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `EntityEntry::<'_, E>::load`
+   = note: this error originates in the derive macro `Entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/ui/entry_invalid_relation.rs:26:37
+   |
+26 |     let _no_collection = entry.load(Child::Parent);
+   |                                ---- ^^^^^^^^^^^^^ expected `Relation<Child, _, ToMany>`, found `ForeignKeyLink<Child, Parent>`
+   |                                |
+   |                                arguments to this method are incorrect
+   |
+   = note: expected struct `Relation<Child, _, ToMany>`
+              found struct `ForeignKeyLink<Child, Parent>`
+note: method defined here
+  --> src/entry.rs
+   |
+   |     pub async fn load<J>(&mut self, relation: Relation<E, J, ToMany>) -> Result<(), OrmError>
+   |                  ^^^^

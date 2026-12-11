@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Derived contexts support `entry(&mut entity).load(collection)` for ordinary and tracked entities. For inferred joins, `inner_join_relation` and `left_join_relation` accept navigation paths and structured FKs. Existing loaders and caller-scoped navigation joins retain their behavior. [Migration guide](docs/relationships.md#migrating-existing-calls)
+
 - Added a [runnable external mapping consumer and adoption guide](examples/external-mapping/README.md) covering a dependency-free domain crate, private keys, mixed contexts, migrations and tracked graph writes.
 
 - Writable external maps support `first_tracked()` and `add_tracked()`. A context can save an aggregate and reconcile edits to the same child across loaded navigation paths. [Tracked external graphs](docs/mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
