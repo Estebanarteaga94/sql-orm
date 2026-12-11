@@ -480,6 +480,14 @@ impl<E: Entity, T: Entity, C> Relation<E, T, C> {
         self.alias
     }
 
+    /// Mapped descriptors of the destination of this navigation.
+    pub fn target_fields(self) -> T::Fields
+    where
+        T: EntityFields,
+    {
+        T::fields()
+    }
+
     pub fn metadata(self) -> &'static NavigationMetadata {
         E::metadata()
             .navigation(self.name)

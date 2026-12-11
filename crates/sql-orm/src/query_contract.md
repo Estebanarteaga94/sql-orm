@@ -65,6 +65,21 @@ The result is a regular builder. Continue in Rust to add optional filters,
 load deeper paths, or execute a terminal. The example below adds a filter
 before the macro and calls `all` after it.
 
+A navigation path starts at the root. Use `include a.books.author;` to load
+its descendants and `where exists a.books as b (b.id == @id);` to restrict
+which authors qualify. The existence filter leaves the loaded collection intact.
+The alias `b` is local to that predicate. An `inner join` or `left join`
+exposes its alias to subsequent filters, projections and ordering.
+Use `select MyDto { output_name: alias.field };` for flat rows and `distinct;`
+to remove duplicates. Map nullable values from an outer join to `Option<T>`.
+
+For reports, `group by` accepts a comma-separated list of keys. Use grouped
+keys or `count_rows()`, `count(field)`, `count_distinct(field)`, `sum(field)`,
+`avg(field)`, `min(field)` and `max(field)` in projections, ordering and
+`having` comparisons. A projection containing only aggregates can omit
+`group by` to summarize the entire input. Filters and bound values use the same
+compiler as their fluent equivalents.
+
 ### Current consumer (compile-checked)
 
 ```no_run
@@ -93,6 +108,26 @@ struct AuthorId { author_id: i64 }
 
 #[derive(FromRow)]
 struct Total { total: i32 }
+
+async fn books_with_authors(books: &DbSet<Book>) -> Result<Vec<AuthorId>, OrmError> {
+    query! {
+        from b: Book in (books.query());
+        inner join b.author as a;
+        select AuthorId { author_id: a.id };
+        distinct;
+        order by a.id asc;
+    }.all().await
+}
+
+async fn book_totals(books: &DbSet<Book>, minimum: i32) -> Result<Vec<Total>, OrmError> {
+    query! {
+        from b: Book in (books.query());
+        group by b.author_id;
+        having count_rows() >= @minimum;
+        select Total { total: count_rows() };
+        order by count_rows() desc, b.author_id asc;
+    }.all().await
+}
 
 async fn macro_page(authors: &DbSet<Author>, minimum: i64, page: u64) -> Result<Vec<Author>, OrmError> {
     let base = authors.query().filter(Author::fields().id.gt(0));

@@ -107,6 +107,50 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         .with_subscriber(Starts(calls.clone()))
         .await?;
     assert_eq!(calls.swap(0, Ordering::Relaxed), 4);
+    let qualifying = query! {
+        from o: Order in (tx.orders.query());
+        where exists o.lines.product as product (product.name == "shared");
+    };
+    assert!(qualifying.clone().exists().await?);
+    assert_eq!(
+        qualifying.count().await?,
+        tx.orders
+            .query()
+            .where_has_path(path, p.name.eq("shared"))?
+            .count()
+            .await?
+    );
+    let from_macro = query! {
+        from o: Order in (tx.orders.query());
+        include o.lines.product, o.payments;
+        where exists o.lines.product as product (product.name == "shared");
+        order by o.id asc;
+        page 1 size 1;
+    }
+    .all()
+    .with_subscriber(Starts(calls.clone()))
+    .await?;
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 4);
+    let contents = |rows: &[Order]| {
+        rows.iter()
+            .map(|o| {
+                (
+                    o.id,
+                    o.lines
+                        .as_slice()
+                        .iter()
+                        .map(|l| (l.id, l.product.as_ref().map(|p| p.id)))
+                        .collect::<Vec<_>>(),
+                    o.payments
+                        .as_slice()
+                        .iter()
+                        .map(|p| p.id)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(contents(&orders), contents(&from_macro));
     assert_eq!(orders.len(), 1);
     let order = &orders[0];
     assert_eq!(order.id, 1);

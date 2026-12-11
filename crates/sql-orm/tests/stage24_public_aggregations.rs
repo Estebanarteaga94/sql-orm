@@ -188,6 +188,18 @@ async fn api005_check_grouped_dto(db: &AggregateDb) -> Result<(), OrmError> {
         .having(spend.clone().gte(SqlValue::I64(1500)))
         .order_by(spend.desc());
     let page = report.clone().paginate(PageRequest::new(2, 1));
+    let from_macro = sql_orm::query! {
+        from o: AggregateOrder in (db.orders.query());
+        where o.active == true;
+        group by o.customer_id;
+        having sum(o.total_cents) >= 1500_i64;
+        select CustomerSpend { customer_id: o.customer_id, spend: sum(o.total_cents) };
+        order by sum(o.total_cents) desc;
+        page 2 size 1;
+    }
+    .all()
+    .await?;
+    assert_eq!(from_macro, page.clone().all().await?);
     let second = CustomerSpend {
         customer_id: 20,
         spend: Some(1500),

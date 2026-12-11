@@ -3,7 +3,18 @@ use quote::{quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::{Block, Expr, Ident, Lit, Path, Result, Token, TypePath, parenthesized};
 
+mod shapes;
+
 mod kw {
+    syn::custom_keyword!(exists);
+    syn::custom_keyword!(left);
+    syn::custom_keyword!(inner);
+    syn::custom_keyword!(join);
+    syn::custom_keyword!(select);
+    syn::custom_keyword!(distinct);
+    syn::custom_keyword!(group);
+    syn::custom_keyword!(having);
+
     syn::custom_keyword!(from);
     syn::custom_keyword!(include);
     syn::custom_keyword!(order);
@@ -25,6 +36,12 @@ pub(super) struct Query {
     binding: Ident,
     fields: Ident,
     steps: Vec<TokenStream>,
+    setup: Vec<TokenStream>,
+    aliases: std::collections::BTreeMap<String, Ident>,
+    graph: bool,
+    grouped: bool,
+    selected: bool,
+    composed: bool,
 }
 
 impl Parse for Query {
@@ -51,18 +68,34 @@ impl Parse for Query {
             binding,
             fields: Ident::new("__sql_orm_fields", Span::mixed_site()),
             steps: Vec::new(),
+            setup: Vec::new(),
+            aliases: Default::default(),
+            graph: false,
+            grouped: false,
+            selected: false,
+            composed: false,
         };
         let mut window = false;
         while !input.is_empty() {
             if input.peek(Token![where]) {
                 input.parse::<Token![where]>()?;
-                let predicate = query.disjunction(input)?;
-                query.steps.push(quote!(.filter(#predicate)));
+                if input.peek(kw::exists) {
+                    query.exists(input)?;
+                } else {
+                    let predicate = query.disjunction(input, false)?;
+                    query.steps.push(quote!(.filter(#predicate)));
+                }
             } else if input.peek(kw::include) {
+                if query.selected || query.grouped {
+                    return Err(
+                        input.error("include requires an entity result; use a join for DTO fields")
+                    );
+                }
+                query.graph = true;
                 input.parse::<kw::include>()?;
                 loop {
-                    let field = query.field(input)?;
-                    query.steps.push(quote!(.with(#field)));
+                    let (path, _) = query.path(input, false)?;
+                    query.steps.push(quote!(.with(#path)));
                     if !input.peek(Token![,]) {
                         break;
                     }
@@ -72,16 +105,22 @@ impl Parse for Query {
                 input.parse::<kw::order>()?;
                 input.parse::<kw::by>()?;
                 loop {
-                    let field = query.field(input)?;
+                    let field = if query.grouped {
+                        query.aggregate(input)?
+                    } else {
+                        query.field(input)?
+                    };
                     let direction: Ident = if input.peek(kw::asc) || input.peek(kw::desc) {
                         input.parse()?
                     } else {
                         return Err(input.error("expected asc or desc after the order field"));
                     };
                     let orm = &query.orm;
-                    query
-                        .steps
-                        .push(quote!(.order_by(#orm::EntityColumnOrderExt::#direction(#field))));
+                    query.steps.push(if query.grouped {
+                        quote!(.order_by((#field).#direction()))
+                    } else {
+                        quote!(.order_by(#orm::EntityColumnOrderExt::#direction(#field)))
+                    });
                     if !input.peek(Token![,]) {
                         break;
                     }
@@ -107,7 +146,7 @@ impl Parse for Query {
                         .push(quote!(.paginate(#orm::PageRequest::new(#page, #size))));
                 }
             } else {
-                return Err(input.error("expected where, include, order by, page or take"));
+                query.shape_clause(input)?;
             }
             input.parse::<Token![;]>()?;
         }
@@ -123,70 +162,89 @@ impl Query {
             source,
             fields,
             steps,
+            setup,
             ..
         } = self;
         let base = Ident::new("__sql_orm_base", Span::mixed_site());
         quote!({
             let #base: #orm::DbSetQuery<#model> = #source;
             let #fields = <#model as #orm::EntityFields>::fields();
+            #(#setup)*
             #base #(#steps)*
         })
     }
 
     fn field(&self, input: ParseStream<'_>) -> Result<TokenStream> {
         let alias: Ident = input.parse()?;
-        if alias != self.binding {
-            return Err(syn::Error::new(
-                alias.span(),
-                format!("unknown query alias `{alias}`; expected `{}`", self.binding),
-            ));
-        }
         input.parse::<Token![.]>()?;
         let member: Ident = input.parse()?;
-        let fields = &self.fields;
-        Ok(quote!(#fields.#member))
+        if alias == self.binding {
+            let fields = &self.fields;
+            return Ok(quote!(#fields.#member));
+        }
+        let name = alias.to_string();
+        let fields = self.aliases.get(&name).ok_or_else(|| {
+            syn::Error::new(alias.span(), format!("unknown query alias `{alias}`"))
+        })?;
+        Ok(quote!(#fields.#member.aliased(#name)))
     }
 
-    fn disjunction(&self, input: ParseStream<'_>) -> Result<TokenStream> {
-        let mut left = self.conjunction(input)?;
+    fn disjunction(&self, input: ParseStream<'_>, having: bool) -> Result<TokenStream> {
+        let mut left = self.conjunction(input, having)?;
         let orm = &self.orm;
         while input.peek(Token![||]) {
             input.parse::<Token![||]>()?;
-            let right = self.conjunction(input)?;
-            left = quote!(#orm::PredicateCompositionExt::or(#left, #right));
+            let right = self.conjunction(input, having)?;
+            left = if having {
+                quote!(#orm::AggregatePredicate::or(::std::vec![#left, #right]))
+            } else {
+                quote!(#orm::PredicateCompositionExt::or(#left, #right))
+            };
         }
         Ok(left)
     }
 
-    fn conjunction(&self, input: ParseStream<'_>) -> Result<TokenStream> {
-        let mut left = self.predicate(input)?;
+    fn conjunction(&self, input: ParseStream<'_>, having: bool) -> Result<TokenStream> {
+        let mut left = self.predicate(input, having)?;
         let orm = &self.orm;
         while input.peek(Token![&&]) {
             input.parse::<Token![&&]>()?;
-            let right = self.predicate(input)?;
-            left = quote!(#orm::PredicateCompositionExt::and(#left, #right));
+            let right = self.predicate(input, having)?;
+            left = if having {
+                quote!(#orm::AggregatePredicate::and(::std::vec![#left, #right]))
+            } else {
+                quote!(#orm::PredicateCompositionExt::and(#left, #right))
+            };
         }
         Ok(left)
     }
 
-    fn predicate(&self, input: ParseStream<'_>) -> Result<TokenStream> {
+    fn predicate(&self, input: ParseStream<'_>, having: bool) -> Result<TokenStream> {
         let orm = &self.orm;
         if input.peek(Token![!]) {
             input.parse::<Token![!]>()?;
-            let inner = self.predicate(input)?;
-            return Ok(quote!(#orm::PredicateCompositionExt::not(#inner)));
+            let inner = self.predicate(input, having)?;
+            return Ok(if having {
+                quote!(#orm::AggregatePredicate::negate(#inner))
+            } else {
+                quote!(#orm::PredicateCompositionExt::not(#inner))
+            });
         }
         if input.peek(syn::token::Paren) {
             let inner;
             parenthesized!(inner in input);
-            let predicate = self.disjunction(&inner)?;
+            let predicate = self.disjunction(&inner, having)?;
             if !inner.is_empty() {
                 return Err(inner.error("unexpected token in predicate"));
             }
             return Ok(predicate);
         }
-        let field = self.field(input)?;
-        if input.peek(kw::is) {
+        let field = if having {
+            self.aggregate(input)?
+        } else {
+            self.field(input)?
+        };
+        if !having && input.peek(kw::is) {
             input.parse::<kw::is>()?;
             let negative = input.parse::<Option<kw::not>>()?.is_some();
             input.parse::<kw::null>()?;
@@ -196,7 +254,7 @@ impl Query {
                 quote!(#orm::NullableFieldExt::is_null(#field))
             });
         }
-        if input.peek(Token![in]) {
+        if !having && input.peek(Token![in]) {
             input.parse::<Token![in]>()?;
             let list = value(input)?;
             return Ok(quote!(#orm::FieldPredicateExt::is_in(#field, #list)));
@@ -225,7 +283,11 @@ impl Query {
         };
         let method = Ident::new(comparison, span);
         let rhs = value(input)?;
-        Ok(quote_spanned!(span=> #orm::FieldPredicateExt::#method(#field, #rhs)))
+        Ok(if having {
+            quote_spanned!(span=> (#field).#method(#orm::RawParam::into_sql_value(#rhs)))
+        } else {
+            quote_spanned!(span=> #orm::FieldPredicateExt::#method(#field, #rhs))
+        })
     }
 }
 

@@ -97,5 +97,5 @@ fn entity_derive_ui() {
 
 #[test]
 fn query_macro_ui() {
-    trybuild::TestCases::new().compile_fail("tests/ui/query_macro_missing_field.rs");
+    trybuild::TestCases::new().compile_fail("tests/ui/query_macro_*.rs");
 }

@@ -500,6 +500,33 @@ struct ProfileSummary {
 async fn api005_check_flat_dto(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
     let user = RuntimeUser::fields();
     let bio = RuntimeProfile::fields().bio.aliased("profile");
+    let projected = query! {
+        from u: RuntimeUser in (db.users.query());
+        left join u.profile as p;
+        where u.id > 0;
+        select ProfileSummary { id: u.id, bio: p.bio };
+        distinct;
+        order by u.id asc;
+    }
+    .all()
+    .await?;
+    let same = db
+        .users
+        .query()
+        .composed()
+        .left_join_relation(user.profile.aliased("p"))
+        .filter(user.id.gt(0))
+        .select_as::<ProfileSummary>((
+            user.id.as_("id"),
+            RuntimeProfile::fields().bio.aliased("p").as_("bio"),
+        ))
+        .distinct()
+        .order_by(user.id.asc())
+        .all()
+        .await?;
+    assert_eq!(projected, same);
+    assert_eq!(projected.len(), 2);
+    assert!(projected[1].bio.is_none());
     let rows = db
         .users
         .query()

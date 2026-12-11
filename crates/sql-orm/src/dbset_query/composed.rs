@@ -118,6 +118,23 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> ComposedQuery<DbSetQuery
         .select_as(fields)
     }
 
+    /// Counts matching input rows through the entity query's normal count terminal.
+    pub async fn count(self) -> Result<i64, OrmError> {
+        self.query?.count().await
+    }
+
+    pub async fn count_distinct(self, expr: impl Into<Expr>) -> Result<i64, OrmError> {
+        self.query?.count_distinct(expr).await
+    }
+
+    pub async fn exists(self) -> Result<bool, OrmError> {
+        self.query?.exists().await
+    }
+
+    pub async fn any(self) -> Result<bool, OrmError> {
+        self.exists().await
+    }
+
     pub async fn all(self) -> Result<Vec<E>, OrmError>
     where
         E: FromRow,
@@ -244,12 +261,22 @@ impl<E: Entity, D: FromRow + Send> ComposedQuery<DbSetGroupedQuery<E>, Dto<D>> {
 mod tests {
     use crate::prelude::*;
 
-    #[derive(Entity)]
+    #[derive(Entity, Debug, Clone)]
     struct Sale {
         #[orm(primary_key)]
         id: i64,
         region: i32,
         amount: Option<i64>,
+        #[orm(has_many(Detail, foreign_key = sale_id))]
+        details: Collection<Detail>,
+    }
+
+    #[derive(Entity, Debug, Clone)]
+    struct Detail {
+        #[orm(primary_key)]
+        id: i64,
+        #[orm(foreign_key(entity = Sale, column = id))]
+        sale_id: i64,
     }
 
     #[allow(dead_code)]
@@ -354,6 +381,45 @@ mod tests {
     }
 
     #[test]
+    fn macro_flat_dto_matches_join_bindings_and_scalar_report() {
+        let set = DbSet::<Sale>::disconnected();
+        let f = Sale::fields();
+        let d = Detail::fields().id.aliased("d");
+        let flat = query! {
+            from s: Sale in (set.query());
+            left join s.details as d;
+            where s.id > 2 && d.id != 7;
+            select Total { total: d.id };
+            distinct;
+            order by d.id asc;
+        };
+        let expected = set
+            .query()
+            .composed()
+            .left_join_relation(f.details.aliased("d"))
+            .filter(f.id.gt(2).and(d.ne(7)))
+            .select_as::<Total>(d.as_("total"))
+            .distinct()
+            .order_by(d.asc());
+        let compile = |q: DbSetQuery<Sale>| {
+            q.compile_rows(&q.effective_select_query().unwrap(), false)
+                .unwrap()
+        };
+        assert_eq!(
+            compile(flat.query.unwrap()),
+            compile(expected.query.unwrap())
+        );
+
+        let summary = query! {
+            from s: Sale in (set.query());
+            select Total { total: count_rows() };
+            having !(count_rows() < 1 || count_rows() > 100);
+        };
+        let q = summary.query.unwrap();
+        assert!(q.joined_types.compile_aggregate(&q.aggregate_query).is_ok());
+    }
+
+    #[test]
     fn grouped_dto_keeps_row_filters_group_predicates_order_and_page() {
         let set = DbSet::<Sale>::disconnected();
         let f = Sale::fields();
@@ -373,6 +439,23 @@ mod tests {
             .joined_types
             .compile_aggregate(&query.aggregate_query)
             .unwrap();
+        let equivalent = query! {
+            from s: Sale in (set.query());
+            where s.region > 0;
+            group by s.region;
+            select Total { total: sum(s.amount) };
+            having sum(s.amount) >= 10_i64;
+            order by sum(s.amount) desc;
+            page 2 size 3;
+        };
+        let mut q = equivalent.query.unwrap();
+        q.apply_root_policy();
+        assert_eq!(
+            compiled,
+            q.joined_types
+                .compile_aggregate(&q.aggregate_query)
+                .unwrap()
+        );
         insta::assert_snapshot!(
             "composed_grouped_dto",
             format!("{}\n{:?}", compiled.sql, compiled.params)

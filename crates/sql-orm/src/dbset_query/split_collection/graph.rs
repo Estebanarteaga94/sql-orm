@@ -262,7 +262,8 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQuery<E> {
 }
 
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
-    pub(in crate::dbset_query) fn failed(error: OrmError) -> Self {
+    #[doc(hidden)]
+    pub fn failed(error: OrmError) -> Self {
         let mut graph = Self::new(DbSetQuery::new(None, SelectQuery::from_entity::<E>()));
         graph.error = Some(error);
         graph.typed = true;

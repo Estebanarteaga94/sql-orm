@@ -373,6 +373,36 @@ mod tests {
     }
 
     #[test]
+    fn macro_nested_exists_matches_fluent_parameters() {
+        let set = DbSet::<Invoice>::disconnected();
+        let i = Invoice::fields();
+        let l = Line::fields();
+        let generated = query! {
+            from i: Invoice in (set.query());
+            include i.lines.invoice;
+            where i.id > 8;
+            where exists i.lines.invoice as owner (owner.priority == 3);
+            order by i.id asc;
+            page 2 size 5;
+        };
+        let fluent = set
+            .query()
+            .with(i.lines.then(l.invoice))
+            .filter(i.id.gt(8))
+            .where_has_path(
+                i.lines.then(l.invoice.aliased("owner")),
+                i.priority.aliased("owner").eq(3),
+            )
+            .unwrap()
+            .order_by(i.id.asc())
+            .paginate(PageRequest::new(2, 5));
+        assert_eq!(
+            generated.prepare(false).unwrap().roots,
+            fluent.prepare(false).unwrap().roots
+        );
+    }
+
+    #[test]
     fn typed_nested_exists_binds_each_hop_and_rejects_conflicting_include_aliases() {
         let set = DbSet::<Invoice>::disconnected();
         let invoice = Invoice::fields();

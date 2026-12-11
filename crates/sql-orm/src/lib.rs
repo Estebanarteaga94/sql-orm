@@ -27,7 +27,7 @@ mod typed_fields;
 pub use sql_orm_core as core;
 pub use sql_orm_macros as macros;
 
-/// Builds a deferred entity query with typed filters, direct includes and ordering.
+/// Builds deferred entity graphs, joined DTOs and grouped reports with typed fields.
 /// See the [query builder contract](DbSetQuery) for an example.
 #[macro_export]
 macro_rules! query {

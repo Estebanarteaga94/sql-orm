@@ -230,14 +230,23 @@ impl<E: Entity> DbSetQueryIncludes<E> {
         path: impl IncludePath<E>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
+        if self.error.is_some() {
+            return Ok(self);
+        }
         self.query = self.query.where_has_path(path, filter)?;
         Ok(self)
     }
     pub fn inner_join_relation(mut self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+        if self.error.is_some() {
+            return Ok(self);
+        }
         self.query = self.query.inner_join_relation(path)?;
         Ok(self)
     }
     pub fn left_join_relation(mut self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+        if self.error.is_some() {
+            return Ok(self);
+        }
         self.query = self.query.left_join_relation(path)?;
         Ok(self)
     }
