@@ -25,6 +25,7 @@ edition = "2024"
 
 [dependencies]
 sql-orm = { path = "$root/crates/sql-orm" }
+sql-orm-test-domain = { path = "$root/tests/fixtures/domain" }
 TOML
 cat > models/src/lib.rs <<'RUST'
 use sql_orm::prelude::*;
@@ -36,7 +37,37 @@ pub struct Item {
     pub label: Option<String>,
 }
 RUST
+cp "$root/crates/sql-orm/tests/ui/support/employee_config.rs" models/src/employee_config.rs
+echo 'pub mod employee_config;' >> models/src/lib.rs
 cat > src/lib.rs <<'RUST'
+extern crate storage as sql_orm;
+use models::employee_config::{Employee, EmployeeFields};
+use storage::FieldPredicateExt;
+
+pub fn employee_filter(id: i64) -> storage::query::Predicate {
+    Employee::id.eq(id)
+}
+
+pub mod alternate {
+    use models::employee_config::Employee;
+    use storage::prelude::*;
+
+    pub struct DirectoryMap;
+    #[entity_mapping(Employee)]
+    impl EntityConfiguration<Employee> for DirectoryMap {
+        fn configure(b: &mut EntityBuilder<Employee>) {
+            b.has_key::<i64>(Employee::id).column_name("directory_id");
+            b.property::<Option<String>>(Employee::name);
+            b.property::<bool>(Employee::active);
+        }
+    }
+}
+
+pub fn directory_filter(id: i64) -> storage::query::Predicate {
+    use alternate::DirectoryFields;
+    <Employee as DirectoryFields>::id.eq(id)
+}
+
 pub fn items(set: &storage::DbSet<models::Item>, id: i64) -> storage::DbSetQuery<models::Item> {
     storage::query! {
         from item: models::Item in (set.query());

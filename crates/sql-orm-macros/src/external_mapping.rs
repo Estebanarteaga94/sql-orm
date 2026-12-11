@@ -1,0 +1,326 @@
+use std::collections::HashSet;
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{
+    Error, Expr, ExprMethodCall, FnArg, GenericArgument, Ident, ImplItem, ItemImpl, Lit, LitStr,
+    Pat, Path, PathArguments, Result, Stmt, Token, Type,
+    parse::{Parse, ParseStream},
+};
+
+pub struct Arguments {
+    model: Path,
+    factory: Option<Path>,
+}
+
+impl Parse for Arguments {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let model = input.parse()?;
+        let factory = if input.is_empty() {
+            None
+        } else {
+            input.parse::<Token![,]>()?;
+            let key: Ident = input.parse()?;
+            if key != "factory" {
+                return Err(Error::new(key.span(), "expected factory = path"));
+            }
+            input.parse::<Token![=]>()?;
+            Some(input.parse()?)
+        };
+        Ok(Self { model, factory })
+    }
+}
+
+struct Property {
+    name: Ident,
+    ty: Type,
+    column: LitStr,
+    getter: Option<Path>,
+    default: Option<LitStr>,
+    key: bool,
+}
+
+fn literal(call: &ExprMethodCall) -> Result<&Lit> {
+    match call.args.first() {
+        Some(Expr::Lit(value)) if call.args.len() == 1 => Ok(&value.lit),
+        _ => Err(Error::new_spanned(call, "expected one literal argument")),
+    }
+}
+
+fn string(call: &ExprMethodCall) -> Result<LitStr> {
+    match literal(call)? {
+        Lit::Str(value) if !value.value().is_empty() => Ok(value.clone()),
+        _ => Err(Error::new_spanned(
+            call,
+            "expected a nonempty string literal",
+        )),
+    }
+}
+
+fn calls<'a>(expr: &'a Expr, builder: &Ident) -> Result<Vec<&'a ExprMethodCall>> {
+    let mut chain = Vec::new();
+    let mut receiver = expr;
+    while let Expr::MethodCall(call) = receiver {
+        if let Some(attr) = call.attrs.first() {
+            return Err(Error::new_spanned(
+                attr,
+                "attributes on mapping statements are unsupported",
+            ));
+        }
+        chain.push(call);
+        receiver = &call.receiver;
+    }
+    if !matches!(receiver, Expr::Path(p) if p.path.is_ident(builder)) || chain.is_empty() {
+        return Err(Error::new_spanned(
+            expr,
+            "expected a fluent call on the configuration builder",
+        ));
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
+fn property(call: &ExprMethodCall, model: &Ident) -> Result<Property> {
+    let Some(Expr::Path(selector)) = call.args.first() else {
+        return Err(Error::new_spanned(call, "expected Model::field"));
+    };
+    let segments = &selector.path.segments;
+    if call.args.len() != 1 || segments.len() != 2 || segments[0].ident != *model {
+        return Err(Error::new_spanned(selector, "expected Model::field"));
+    }
+    let ty = call
+        .turbofish
+        .as_ref()
+        .and_then(|args| match args.args.first() {
+            Some(GenericArgument::Type(ty)) if args.args.len() == 1 => Some(ty.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            Error::new_spanned(
+                call,
+                "declare the external field type with property::<Type> or has_key::<Type>",
+            )
+        })?;
+    let name = segments[1].ident.clone();
+    let column = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
+    Ok(Property {
+        name,
+        ty,
+        column,
+        getter: None,
+        default: None,
+        key: call.method == "has_key",
+    })
+}
+
+fn configure_field(
+    field: &mut Property,
+    chain: &[&ExprMethodCall],
+    mut expr: TokenStream,
+) -> Result<TokenStream> {
+    let mut seen = HashSet::new();
+    for call in chain {
+        let method = &call.method;
+        if !seen.insert(method.to_string()) || call.turbofish.is_some() {
+            return Err(Error::new_spanned(
+                call,
+                "duplicate or invalid property option",
+            ));
+        }
+        let args = &call.args;
+        match method.to_string().as_str() {
+            "column_name" => field.column = string(call)?,
+            "getter" => match args.first() {
+                Some(Expr::Path(path)) if args.len() == 1 => field.getter = Some(path.path.clone()),
+                _ => return Err(Error::new_spanned(call, "expected getter(path)")),
+            },
+            "has_default" => {
+                let lit = literal(call)?;
+                let sql = match lit {
+                    Lit::Bool(b) => {
+                        if b.value {
+                            "1".into()
+                        } else {
+                            "0".into()
+                        }
+                    }
+                    Lit::Int(i) => i.base10_digits().to_owned(),
+                    Lit::Str(s) => format!("N'{}'", s.value().replace('\'', "''")),
+                    _ => {
+                        return Err(Error::new_spanned(
+                            lit,
+                            "expected a boolean, integer or string default",
+                        ));
+                    }
+                };
+                field.default = Some(LitStr::new(&sql, method.span()));
+                expr = if matches!(lit, Lit::Str(_)) {
+                    quote!(#expr.has_default(#lit.to_owned().into()))
+                } else {
+                    quote!(#expr.has_default(#lit))
+                };
+            }
+            "is_identity" if args.is_empty() => expr = quote!(#expr.is_identity()),
+            "has_max_length" if matches!(literal(call)?, Lit::Int(_)) => {
+                expr = quote!(#expr.has_max_length(#args))
+            }
+            _ => {
+                return Err(Error::new_spanned(
+                    method,
+                    "unsupported external property option",
+                ));
+            }
+        }
+    }
+    Ok(expr)
+}
+
+pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
+    let model = args.model;
+    let model_name = &model.segments.last().unwrap().ident;
+    let Type::Path(map_ty) = &*item.self_ty else {
+        return Err(Error::new_spanned(
+            &item.self_ty,
+            "expected a concrete mapping type",
+        ));
+    };
+    let map = &map_ty.path;
+    let map_ident = &map.segments.last().unwrap().ident;
+    let expected_trait = item
+        .trait_
+        .as_ref()
+        .and_then(|(_, path, _)| path.segments.last());
+    if !item.generics.params.is_empty()
+        || !matches!(expected_trait, Some(t) if t.ident == "EntityConfiguration" && matches!(&t.arguments, PathArguments::AngleBracketed(_)))
+    {
+        return Err(Error::new_spanned(
+            &item.self_ty,
+            "expected a concrete impl of EntityConfiguration<Model>",
+        ));
+    }
+    let [ImplItem::Fn(config)] = item.items.as_mut_slice() else {
+        return Err(Error::new_spanned(
+            &item,
+            "expected a single configure method",
+        ));
+    };
+    let Some(FnArg::Typed(param)) = config.sig.inputs.first() else {
+        return Err(Error::new_spanned(
+            &config.sig,
+            "expected a builder parameter",
+        ));
+    };
+    let Pat::Ident(param) = &*param.pat else {
+        return Err(Error::new_spanned(
+            param,
+            "expected a named builder parameter",
+        ));
+    };
+    let builder = &param.ident;
+    let map_name = map_ident.to_string();
+    let fields_trait = format_ident!(
+        "{}Fields",
+        map_name.strip_suffix("Map").unwrap_or(&map_name)
+    );
+    let mut fields = Vec::new();
+    let mut names = HashSet::new();
+    let mut columns = HashSet::new();
+    for stmt in &mut config.block.stmts {
+        let Stmt::Expr(expr, _) = stmt else {
+            return Err(Error::new_spanned(
+                stmt,
+                "expected a fluent configuration statement",
+            ));
+        };
+        let chain = calls(expr, builder)?;
+        let first = chain[0];
+        if first.method == "to_table" || first.method == "has_schema" {
+            for call in chain {
+                if call.method != "to_table" && call.method != "has_schema" {
+                    return Err(Error::new_spanned(&call.method, "unsupported table option"));
+                }
+                string(call)?;
+            }
+            continue;
+        }
+        if first.method != "property" && first.method != "has_key" {
+            return Err(Error::new_spanned(
+                &first.method,
+                "expected property or has_key",
+            ));
+        }
+        let mut field = property(first, model_name)?;
+        let name = &field.name;
+        let method = &first.method;
+        let base = quote!(#builder.#method(<#model as #fields_trait>::#name));
+        let rewritten = configure_field(&mut field, &chain[1..], base)?;
+        if !names.insert(field.name.to_string())
+            || !columns.insert(field.column.value().to_lowercase())
+        {
+            return Err(Error::new_spanned(
+                first,
+                "duplicate mapped field or SQL column",
+            ));
+        }
+        *expr = syn::parse2(rewritten)?;
+        fields.push(field);
+    }
+    if fields.is_empty() {
+        return Err(Error::new_spanned(
+            &config.sig,
+            "expected at least one mapped field",
+        ));
+    }
+    let symbols = fields.iter().map(|f| {
+        let (name, ty, col) = (&f.name, &f.ty, &f.column);
+        let rust_name = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
+        let column = quote!(&::sql_orm::core::EntityColumn::new(#rust_name, #col));
+        let init = if let Some(getter) = &f.getter {
+            quote!({ let _: fn(&#model) -> #ty = #getter; ::sql_orm::MappedField::new(#column) })
+        } else {
+            quote!(::sql_orm::MappedField::mapped(#column, |record| &record.#name))
+        };
+        quote!(const #name: ::sql_orm::MappedField<#map, #ty> = #init;)
+    });
+    let keys = fields.iter().filter(|f| f.key).map(|f| &f.column);
+    let defaults = fields.iter().map(|f| match &f.default {
+        Some(s) => quote!(Some(#s)),
+        None => quote!(None),
+    });
+    let n = fields.len();
+    let reads = fields.iter().map(|f| {
+        let (ty, col) = (&f.ty, &f.column);
+        quote!(::sql_orm::core::Row::get_mapped::<#ty>(row, #col)?)
+    });
+    let result = if let Some(factory) = args.factory {
+        quote!(#factory(#(#reads),*))
+    } else {
+        let names = fields.iter().map(|f| &f.name);
+        quote!(Ok(#model { #(#names: #reads),* }))
+    };
+    Ok(quote! {
+        #item
+        #[allow(non_upper_case_globals)]
+        pub trait #fields_trait { #(#symbols)* }
+        impl #fields_trait for #model {}
+        impl ::sql_orm::EntityMapping for #map {
+            type Model = #model;
+            fn metadata() -> &'static ::sql_orm::EntityMetadata {
+                static META: ::std::sync::OnceLock<::sql_orm::EntityMetadata> = ::std::sync::OnceLock::new();
+                META.get_or_init(|| {
+                    static COLUMNS: ::std::sync::OnceLock<[::sql_orm::core::ColumnMetadata; #n]> = ::std::sync::OnceLock::new();
+                    let mut config = ::sql_orm::EntityBuilder::new(stringify!(#model_name));
+                    <Self as ::sql_orm::EntityConfiguration<#model>>::configure(&mut config);
+                    let defaults = [#(#defaults),*];
+                    let columns = COLUMNS.get_or_init(|| ::std::array::from_fn(|i| {
+                        ::sql_orm::core::ColumnMetadata { default_sql: defaults[i], ..config.properties()[i].column }
+                    }));
+                    ::sql_orm::EntityMetadata { rust_name: stringify!(#model_name), table: config.table(), schema: config.schema(),
+                        renamed_from: None, columns, primary_key: ::sql_orm::core::PrimaryKeyMetadata::new(None, &[#(#keys),*]),
+                        indexes: &[], foreign_keys: &[], navigations: &[] }
+                })
+            }
+            fn from_row<R: ::sql_orm::core::Row>(row: &R) -> ::core::result::Result<Self::Model, ::sql_orm::core::OrmError> { #result }
+        }
+    })
+}

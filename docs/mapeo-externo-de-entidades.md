@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 y MAP-002 están implementadas.** Infraestructura puede materializar un modelo externo desde una fila y configurar sus columnas mediante selectores tipados. MAP-003 generará los selectores y el materializador. MAP-004 integrará el mapa con las consultas de `DbContext`.
+**MAP-001 a MAP-003 están implementadas.** Infraestructura puede declarar cada columna una vez y obtener sus metadatos, su selector de consulta y la lectura de la fila como modelo de dominio. La integración con `DbContext` y `MappedDbSet` corresponde a MAP-004.
 
 ## Mapeo manual disponible
 
@@ -39,7 +39,7 @@ const name: MappedField<EmployeeMap, Option<String>> =
     MappedField::mapped(&EntityColumn::new("name", "display_name"), |e| &e.name);
 ```
 
-`EntityBuilder` recoge la tabla, el esquema y las columnas. El tipo Rust determina la nulabilidad, el tipo SQL y las opciones disponibles. Por ejemplo, `has_max_length` admite texto y binarios, y `is_identity` admite `i32` e `i64`. Los valores predeterminados se conservan como `SqlValue`. En esta etapa el mapa sigue proporcionando su propia implementación de `EntityMapping`. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_config.rs) · [Prueba de metadatos y predicados](../crates/sql-orm/tests/external_configuration.rs)
+`EntityBuilder` recoge la tabla, el esquema y las columnas. El tipo Rust determina la nulabilidad, el tipo SQL y las opciones disponibles. Por ejemplo, `has_max_length` admite texto y binarios, y `is_identity` admite `i32` e `i64`. Los valores predeterminados se conservan como `SqlValue`. La implementación manual de `EntityMapping` también puede sustituirse por el atributo de la sección siguiente. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_config.rs) · [Prueba de metadatos y predicados](../crates/sql-orm/tests/external_configuration.rs)
 
 ## Punto de partida
 
@@ -52,24 +52,12 @@ Hoy se puede aislar el dominio con un `EmployeeRow` local que derive `Entity` y 
 | [Constructor y materialización](../crates/sql-orm/src/dbset_query.rs) | Hoy `all()` devuelve `Vec<E>`. En la ruta externa el origen SQL lo describe el mapeo y la fila se materializa como `M::Model`. |
 | [Migraciones](../crates/sql-orm-migrate/src/snapshot.rs) y [tracking](../crates/sql-orm/src/tracking.rs) | El snapshot ya consume metadatos. El registro de seguimiento identifica tipos con `TypeId`; al admitir mapas externos también debe distinguir el mapeo y la clave persistida. |
 
-## Experiencia propuesta
+## Mapeo generado disponible
 
-El crate de dominio compila por sí solo. El modelo puede exponer campos públicos o su propio constructor y métodos de acceso.
-
-```rust
-// dominio/src/employee.rs
-pub struct Employee {
-    pub id: i64,
-    pub name: String,
-    pub active: bool,
-}
-```
-
-Infraestructura depende del dominio y del ORM. Se declara una configuración local por entidad. En esta propuesta el atributo se aplica **al bloque de configuración** para que la macro vea los campos registrados y genere los símbolos a partir de esa única declaración.
+Aplica `#[entity_mapping(Employee)]` sobre la implementación en infraestructura. El tipo explícito después de `has_key` o `property` permite generar una constante asociada y comprobarla contra el campo del dominio. El tipo puede ser un alias. En este ejemplo el selector `Employee::name` y el materializador leen la misma columna SQL, `display_name`.
 
 ```rust,ignore
-// infraestructura/src/employee_map.rs
-use dominio::Employee;
+use dominio::{Employee, EmployeeId};
 use sql_orm::prelude::*;
 
 pub struct EmployeeMap;
@@ -77,15 +65,21 @@ pub struct EmployeeMap;
 #[entity_mapping(Employee)]
 impl EntityConfiguration<Employee> for EmployeeMap {
     fn configure(builder: &mut EntityBuilder<Employee>) {
-        builder.to_table("employees").has_schema("dbo");
-        builder.has_key(Employee::id).is_identity();
-        builder.property(Employee::name).has_max_length(180);
-        builder.property(Employee::active).has_default(true);
+        builder.to_table("employees").has_schema("hr");
+        builder.has_key::<EmployeeId>(Employee::id).column_name("employee_id").is_identity();
+        builder.property::<Option<String>>(Employee::name).column_name("display_name").has_max_length(180);
+        builder.property::<bool>(Employee::active).has_default(true);
     }
 }
 ```
 
-La macro lee los selectores escritos en el bloque y genera un trait de extensión local a infraestructura, por ejemplo `EmployeeFields`, que implementa para `Employee`. Las constantes de ese trait permiten usar `Employee::id`, `Employee::name` y `Employee::active` tanto al configurar como al consultar. El consumidor importa el trait en el módulo de consultas. El acceso al dato sigue siendo `empleado.id`. La expansión debe comprobar el campo con un acceso Rust y validar los operandos de consulta contra su tipo. Leer el token `name` no revela por sí solo el tipo de un campo externo. La macro tendrá que obtener o solicitar el tipo que figura en la firma de cada constante generada. Dos traits con un símbolo homónimo se pueden desambiguar con `<Employee as EmployeeFields>::id`.
+El consumidor importa `EmployeeFields` desde infraestructura y escribe `Employee::id.eq(7_i64)`. Si importa dos mapas del mismo modelo, elige el símbolo con `<Employee as EmployeeFields>::id` o `<Employee as DirectoryFields>::id`. El nombre del trait se forma quitando el sufijo `Map` al nombre del mapa y añadiendo `Fields`. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_config.rs)
+
+Por defecto el materializador inicializa el struct con sus campos públicos. Para conservar invariantes, se puede indicar `#[entity_mapping(Employee, factory = restore)]` y registrar un campo privado con `b.has_key::<i64>(Employee::id).getter(Employee::id)`. El getter del ejemplo tiene la firma `fn(&Employee) -> i64`. La fábrica recibe los valores en el orden de registro y devuelve `Result<Employee, OrmError>`. Puede traducir un error del constructor de dominio a un error de materialización. [Prueba con campo privado y fábrica](../crates/sql-orm/tests/external_configuration.rs)
+
+El bloque admite llamadas directas al builder. Cada campo y cada nombre SQL se registra una sola vez. Las opciones de columna disponibles son `column_name`, `getter`, `is_identity`, `has_max_length` y `has_default`. Los valores predeterminados admitidos por el atributo son literales booleanos, enteros sin signo explícito y cadenas. La configuración de metadatos se evalúa una vez por mapa.
+
+## Consulta propuesta para MAP-004
 
 ```rust,ignore
 // infraestructura/src/db.rs

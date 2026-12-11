@@ -8,7 +8,19 @@ use syn::{
     Token, Type, ext::IdentExt, parse_macro_input, punctuated::Punctuated,
 };
 
+mod external_mapping;
 mod query_dsl;
+
+/// Generates typed column symbols, metadata and a materializer for an external model.
+#[proc_macro_attribute]
+pub fn entity_mapping(args: TokenStream, item: TokenStream) -> TokenStream {
+    external_mapping::expand(
+        parse_macro_input!(args as external_mapping::Arguments),
+        parse_macro_input!(item as syn::ItemImpl),
+    )
+    .unwrap_or_else(Error::into_compile_error)
+    .into()
+}
 
 #[doc(hidden)]
 #[proc_macro]

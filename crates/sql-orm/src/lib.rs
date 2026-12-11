@@ -33,6 +33,7 @@ mod typed_fields;
 
 pub use sql_orm_core as core;
 pub use sql_orm_macros as macros;
+pub use sql_orm_macros::entity_mapping;
 
 /// Builds deferred entity graphs, joined DTOs and grouped reports with typed fields.
 /// See the [query builder contract](DbSetQuery) for an example.
@@ -1008,7 +1009,6 @@ pub mod prelude {
     pub use crate::AliasedEntityColumn;
     #[cfg(feature = "pool-bb8")]
     pub use crate::connect_shared_from_pool;
-    pub use crate::query;
     #[cfg(feature = "static-sql")]
     pub use crate::sql;
     pub use crate::{
@@ -1038,6 +1038,7 @@ pub mod prelude {
     };
     #[cfg(feature = "pool-bb8")]
     pub use crate::{MssqlPool, MssqlPoolBuilder, MssqlPooledConnection};
+    pub use crate::{entity_mapping, query};
     pub use sql_orm_core::{
         Changeset, ColumnMetadata, ColumnValue, Entity, EntityColumn, EntityMetadata, EntityPolicy,
         EntityPolicyMetadata, ForeignKeyMetadata, FromRow, IdentityMetadata, IndexColumnMetadata,

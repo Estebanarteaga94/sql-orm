@@ -10,6 +10,7 @@ fn typed_fields_ui() {
     tests.compile_fail("tests/ui/typed_fields_invalid.rs");
     tests.compile_fail("tests/ui/external_configuration_invalid.rs");
     tests.compile_fail("tests/ui/external_private_field.rs");
+    tests.compile_fail("tests/ui/external_mapping_invalid.rs");
 }
 
 #[test]

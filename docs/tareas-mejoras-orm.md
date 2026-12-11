@@ -313,6 +313,8 @@ Implementada con selectores manuales de infraestructura. El mismo campo tipado c
 - Implementar el atributo sobre el bloque de configuración. Generar metadatos, el trait local de extensión y el materializador a partir de un único registro de cada campo. Verificar desde otro crate el uso de `Employee::id` con el trait importado y la desambiguación entre mapas. Incluir una vía explícita para getters y fábrica de dominio.
 - Criterio de aceptación. Una sola declaración produce el símbolo de consulta y la columna correcta. Probar un modelo público, otro con invariantes y error de fábrica, registro duplicado y diagnóstico para sintaxis no admitida.
 
+Implementada. El atributo genera metadatos, selectores y materialización para un modelo de otro crate. La aceptación cubre dos mapas del mismo modelo, campos renombrados, valores opcionales, fábrica con error y diagnósticos de configuración. [Sintaxis y alcance](mapeo-externo-de-entidades.md#mapeo-generado-disponible)
+
 ### MAP-004
 
 **P1 · Integrar MappedDbSet y consultas en DbContext.**

@@ -372,6 +372,15 @@ pub trait Row {
         self.try_get(column)?.map(T::from_sql_value).transpose()
     }
 
+    /// Reads an externally mapped field, preserving nullability through type aliases.
+    fn get_mapped<T: SqlTypeMapping>(&self, column: &str) -> Result<T, OrmError> {
+        if T::NULLABLE {
+            T::from_sql_value(self.try_get(column)?.unwrap_or(SqlValue::Null))
+        } else {
+            self.get_required_typed(column)
+        }
+    }
+
     fn get_required_typed<T: SqlTypeMapping>(&self, column: &str) -> Result<T, OrmError> {
         T::from_sql_value(self.get_required(column)?)
     }
