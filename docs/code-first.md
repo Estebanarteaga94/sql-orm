@@ -2,7 +2,7 @@
 
 `sql-orm` treats Rust code as the source of truth for the model. Entities, policies, relationships, and contexts are declared in Rust and expanded into static metadata by proc macros.
 
-See also [Core concepts](core-concepts.md).
+See also [Core concepts](core-concepts.md). The [external mapping proposal](mapeo-externo-de-entidades.md) describes a planned alternative for domain types declared in a separate crate.
 
 ## Entity
 

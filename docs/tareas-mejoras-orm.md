@@ -254,3 +254,71 @@ La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contrac
 - Requiere REL-004, REL-005, REL-006.
 - Compilar ejemplos de consumidor y documentar el alcance efectivo de ambas rutas de escritura junto con la carga filtrada y las operaciones explícitas de eliminación.
 - Criterio de aceptación. Ejecutar en SQL Server creación inmediata y diferida, edición, fallo intermedio, reintento tras rollback confirmado y rollback externo. Contrastar filas persistidas, identidades devueltas y estado del tracker. Ejecutar regresiones de wrappers y CRUD plano.
+
+## Mapeo externo y dominio independiente
+
+[Contrato propuesto y ejemplo de uso](mapeo-externo-de-entidades.md). MAP-001 a MAP-004 forman el primer recorrido de lectura. Las fichas REL conservan la especificación de escritura de grafos.
+
+### MAP-001
+
+**P1 · Definir EntityMapping y el puente al modelo actual.**
+
+- Sin dependencias previas.
+- Separar tipo de mapa y tipo de resultado, con metadatos estáticos y materialización desde Row. Especificar la adaptación de Entity y FromRow y evitar implementaciones de traits ajenos sobre modelos ajenos.
+- Criterio de aceptación. Un mapa manual local a infraestructura materializa un modelo de otro crate desde una fila de prueba. El camino con derive sigue compilando.
+
+### MAP-002
+
+**P1 · Diseñar la configuración fluida y los campos tipados.**
+
+- Requiere MAP-001.
+- Definir EntityConfiguration, EntityBuilder y field! para tabla, esquema, clave, identity y propiedades. Reutilizar la representación de columnas y sus tipos.
+- Criterio de aceptación. Compilar ejemplos con campos renombrados, alias Rust y Option. trybuild detecta un campo inexistente, un acceso privado y una opción incompatible con el tipo.
+
+### MAP-003
+
+**P1 · Generar el mapeo a partir de la configuración externa.**
+
+- Requiere MAP-002.
+- Implementar el atributo sobre el bloque de configuración. Generar metadatos, símbolos y materializador a partir de un único registro de cada campo. Incluir una vía explícita para getters y fábrica de dominio.
+- Criterio de aceptación. Una sola declaración produce el símbolo de consulta y la columna correcta. Probar un modelo público, otro con invariantes y error de fábrica, registro duplicado y diagnóstico para sintaxis no admitida.
+
+### MAP-004
+
+**P1 · Integrar MappedDbSet y consultas en DbContext.**
+
+- Requiere MAP-003.
+- Registrar conjuntos externos y derivados en el mismo contexto. Conservar el constructor y materializar el modelo externo en first y all.
+- Criterio de aceptación. Un consumidor de dos crates obtiene Vec<Employee>, con filtro, orden y parámetros iguales a la ruta derive. El dominio compila aisladamente sin sql-orm ni dependencias transitivas del ORM.
+
+### MAP-005
+
+**P2 · Integrar CRUD y materialización tras escritura.**
+
+- Requiere MAP-004.
+- Traducir claves y valores del mapa a las rutas existentes de insert, update y delete. Reconstituir el modelo con los valores que devuelve SQL Server.
+- Criterio de aceptación. Insertar y recuperar identity, actualizar un campo, comprobar un conflicto de rowversion y borrar por clave simple. Validar rollback dentro de la transacción del contexto.
+
+### MAP-006
+
+**P2 · Incluir mapas externos en migraciones y políticas.**
+
+- Requiere MAP-004 y MAP-005.
+- Exponer los metadatos al snapshot y al exportador que consume la CLI. Aplicar los contratos existentes de tenant, auditoría y borrado lógico en mapas externos.
+- Criterio de aceptación. Comparar snapshot y diff de ambos modos para el mismo esquema. Un contexto mixto exporta ambas tablas. En SQL Server comprobar aislamiento de tenants, visibilidad y auditoría también al escribir con MAP-005.
+
+### MAP-007
+
+**P2 · Integrar relaciones externas y seguimiento de cambios.**
+
+- Requiere MAP-005 y MAP-006.
+- Resolver destinos mediante mapas y reutilizar includes, carga por lotes y unidad de trabajo. Precisar la identidad para dos mapas del mismo tipo de dominio. Integrar Option/Vec y escritura de grafos con las entregas REL correspondientes.
+- Criterio de aceptación. Probar include anidado, relación ausente, deduplicación de filas y cambios rastreados. Dos mapas sobre tablas distintas con el mismo modelo y clave no mezclan snapshots. Para grafos nativos ejecutar los escenarios REL existentes.
+
+### MAP-008
+
+**P2 · Validar el consumidor externo y documentar la adopción.**
+
+- Requiere MAP-007.
+- Publicar el ejemplo dominio/infraestructura, documentar el registro gradual junto al derive y el tratamiento de campos privados. Registrar capacidades y límites realmente verificados.
+- Criterio de aceptación. Compilar los ejemplos, ejecutar trybuild y regresiones del workspace y validar lectura, escritura, relaciones y migraciones en SQL Server. Comparar resultados y SQL con los fixtures del derive.
