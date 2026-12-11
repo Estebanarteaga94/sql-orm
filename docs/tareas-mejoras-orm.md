@@ -317,6 +317,58 @@ Implementada para `DbSet` derivado. `entry` toma prestados el modelo y su conjun
 
 Completada. El consumidor externo compila el [ejemplo público](../crates/sql-orm/tests/ui/relationship_methods_valid.rs) y trybuild rechaza los dos descriptores incompatibles. Los 32 escenarios de la suite SQL Server pasaron localmente. [Migración de métodos](relationships.md#migrating-existing-calls)
 
+## Reajuste de navegación y documentación
+
+Las siguientes fichas describen trabajo propuesto para el ORM. La [guía de navegación](navigation.md) recoge el uso actual. REL-008 a REL-010 ya cubren los joins inferidos y la carga explícita mediante `entry`.
+
+### REL-011
+
+**P2 · Unificar existencia y ausencia para relaciones directas y rutas anidadas.**
+
+- **Dependencias.** REL-008 y MAP-010.
+- **Entregable.** Permitir que `where_has` y `where_missing` reciban una FK tipada, una navegación o una ruta de consulta con `then`. Compartir la construcción de la subconsulta correlacionada. Conservar las llamadas existentes a `where_has_relation`, `where_has_path` y los filtros directos, incluidos alias y predicados ya admitidos.
+- **Aceptación.** Compilar consumidores con derive y mapa externo. En SQL Server, comparar filas y parámetros con las llamadas actuales. Para órdenes → líneas → producto, probar una orden vacía, otra con productos coincidentes y no coincidentes, una FK nula y un destino oculto por tenant o borrado lógico. La ausencia niega la existencia de la ruta completa. Añadir una prueba que combine el filtro con un include de todas las líneas visibles.
+
+### REL-012
+
+**P2 · Vincular el filtro de carga a una ruta explícita.**
+
+- **Dependencias.** API-004.
+- **Entregable.** Ofrecer una forma tipada de expresar qué navegación recibe el predicado, incluso entre varios includes o en un salto anidado. Conservar la semántica de `filter_included` sobre el último tramo seleccionado. Reutilizar el cargador y sus políticas.
+- **Aceptación.** Con dos rutas hermanas y una anidada, invertir el orden de los includes y comprobar que se filtran los mismos hijos y se conservan las mismas raíces y la misma página. Verificar carga por lotes y con join donde se admita. Un fixture de compilación rechaza una ruta de otra raíz.
+
+### REL-013
+
+**P2 · Acordar el manejo de errores entre constructores.**
+
+- **Dependencias.** REL-011 y REL-012.
+- **Entregable.** Comparar las firmas sobre entidad, grafo, grupo y DTO. Diseñar una transición para encadenar joins y predicados de ruta manteniendo un punto predecible de validación. Registrar qué llamadas públicas usan `?` hoy y el coste de cambiar su retorno. Esta ficha entrega la decisión de compatibilidad antes de modificar firmas.
+- **Aceptación.** Incluir ejemplos antes/después para un join seguido de proyección y para una ruta inválida. Especificar qué devuelven inspección y ejecución ante un alias en conflicto, cómo se conserva el primer error y cómo se migra un consumidor existente.
+
+### REL-014
+
+**P2 · Aplicar el contrato acordado a las consultas de navegación.**
+
+- **Dependencias.** REL-013.
+- **Entregable.** Implementar la transición seleccionada en los constructores afectados y compartir la validación de rutas. Preservar el comportamiento de políticas y alias de los joins de compatibilidad.
+- **Aceptación.** Compilar consumidores actuales y nuevos. Comparar SQL y parámetros para rutas válidas. Verificar que inspección y ejecución reportan el error según el contrato y que una consulta inválida no llega a ejecutar SQL.
+
+### DOC-004
+
+**P2 · Actualizar las guías de navegación y consultas.**
+
+- **Dependencias.** REL-011 y REL-012.
+- **Entregable.** Actualizar navigation.md, relationships.md y query-builder.md. Mostrar una consulta directa y otra anidada, existencia y ausencia, filtrado de raíces frente a filtrado de hijos y la forma recomendada de cargar una colección desde entry. Identificar las llamadas de compatibilidad y sus diferencias de políticas.
+- **Aceptación.** Vincular ejemplos a fixtures compilables. Mostrar qué órdenes y líneas devuelve cada filtro con datos mixtos. Verificar enlaces y anclas, y distinguir la API disponible en main de la versión publicada.
+
+### DOC-005
+
+**P2 · Sincronizar la referencia pública y la guía de migración.**
+
+- **Dependencias.** REL-014 y DOC-004.
+- **Entregable.** Actualizar la referencia de API, rustdoc del constructor, enlaces del README y changelog Unreleased. Documentar dónde se detectan los errores y cuándo una llamada necesita `?`. Revisar los ejemplos de `query!` que expresen las mismas consultas y señalar el alcance que realmente admite la macro.
+- **Aceptación.** Validar snippets de uso actual y migración desde un consumidor del ORM. Comprobar cada equivalencia contra sus firmas, revisar enlaces desde el menú del README y asociar cada cambio a la versión o rama que lo contiene.
+
 ## Mapeo externo y dominio independiente
 
 [Contrato propuesto y ejemplo de uso](mapeo-externo-de-entidades.md). MAP-001 a MAP-004 forman el primer recorrido de lectura. Las fichas REL conservan la especificación de escritura de grafos.
