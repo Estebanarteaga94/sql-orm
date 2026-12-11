@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Native `Option<T>` and `Vec<T>` navigations load through `include`, `joined` and chained `then` with the same SQL and visibility policies as wrappers. [Examples](docs/navigation.md#native-navigation-fields)
+
 - Entity derives support annotated native `Option<T>` and `Vec<T>` navigation fields and infer the target from the field type. [Mapping example](docs/navigation.md#native-navigation-fields)
 
 - Active Record and `save_changes` support composite primary keys. `find_tracked_by_key` accepts named components in any order. [Usage](docs/api.md#composite-keys-in-dbset-crud)

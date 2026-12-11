@@ -1,3 +1,6 @@
+#[path = "native_paths.rs"]
+mod native_paths;
+
 use super::{Arc, AtomicUsize, Ordering, Starts, WithSubscriber};
 use sql_orm::prelude::*;
 
@@ -84,6 +87,8 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
                (7,1,1,7,NULL),(8,1,1,7,NULL),(9,1,NULL,7,NULL),(10,1,3,7,NULL),(11,1,4,7,NULL),(12,1,2,7,NULL),
                (13,1,1,8,NULL),(14,1,1,7,SYSUTCDATETIME()),(15,3,4,8,NULL);
             INSERT INTO dbo.api004_payments VALUES(1,1,7,NULL),(2,1,7,NULL),(3,1,8,NULL),(4,1,7,SYSUTCDATETIME());").execute().await?;
+
+    native_paths::verify(&tx).await?;
 
     let o = Order::fields();
     let l = Line::fields();

@@ -229,6 +229,8 @@ Implementada en el derive. La prueba de compilación cubre referencias nativas, 
 - Extender los setters generados y la materialización compartida para referencias y colecciones nativas.
 - Criterio de aceptación. En SQL Server comparar filas y planes con wrappers para include directo, joined y tres saltos de then. Cubrir destino ausente, colección vacía, páginas con hijos completos y filtro de tenant.
 
+Verificada localmente contra SQL Server Developer 2022 en el caso de CI `val004_certifies_policy_scoped_graphs_and_groups`. Los dos modelos comparten transacción, tablas y políticas. Se comparan planes, sentencias ejecutadas y valores, incluyendo dos tenants, borrado lógico, páginas con 12 o cero líneas y tres llamadas a `then`. [Prueba de paridad](../crates/sql-orm/tests/stage20/native_paths.rs)
+
 ### REL-003
 
 **P1 · Planificar la escritura de padres e hijos con claves generadas.**

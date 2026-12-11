@@ -63,6 +63,24 @@ the collection to an empty vector. Scalar fields such as `Option<String>`
 and `Vec<u8>` keep their column mappings. Saving edits to the contents of a
 native navigation is planned in the graph-writing tasks.
 
+Read a native field through the same builder:
+
+```rust
+let page = db.customers.query()
+    .order_by(Customer::id.asc())
+    .include(Customer::Orders.joined())
+    .paginate(PageRequest::new(1, 20))
+    .all().await?;
+```
+
+The page size counts customers. Each customer receives all visible orders
+in its vector, including an empty vector when it has none. A reference whose
+target is absent or hidden by policy resolves to `None`. Use `then` to
+continue from either field type. The SQL Server fixture compares the
+inspected plans, executed SQL and materialized rows for native fields and
+wrappers, including a path with three successive `then` calls.
+[Integration test](../crates/sql-orm/tests/stage20/native_paths.rs)
+
 ## Wrapper Types
 
 Navigation fields can also use wrapper types from `sql_orm::prelude`:
