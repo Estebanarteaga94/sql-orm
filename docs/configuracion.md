@@ -1,12 +1,16 @@
-# Configurar el ORM en una aplicación
+<a id="configurar-el-orm-en-una-aplicación"></a>
 
-Este recorrido usa la API de `main`. Vamos a mapear un empleado del dominio a la tabla `hr.employees`, registrar el mapa en el contexto y consultar esa tabla. La configuración del mapa describe el esquema que compartirán los entornos. La cadena de conexión y los tiempos de espera se eligen al arrancar cada instancia de la aplicación.
+# Configure the ORM in an application
 
-Si quieres elegir dónde declarar los campos, compara las [dos configuraciones de la misma tabla](code-first.md#la-misma-tabla-con-derive-o-con-un-mapa).
+This walkthrough uses main to map a domain employee to `hr.employees`, register the map in a context and query the table. The map defines a schema shared by all environments. Supply the connection string and timeouts when starting each application instance.
 
-## 1. Define el modelo en el dominio
+To choose where to declare fields, compare [two ways to map the same table](code-first.md#map-the-same-table-in-two-ways).
 
-En el crate `directorio-dominio`, declara los valores que utiliza tu aplicación. En este ejemplo SQL Server asigna el identificador y el nombre puede estar ausente.
+<a id="1-define-el-modelo-en-el-dominio"></a>
+
+## 1. Define the domain model
+
+Declare the application data in the `directory-domain` crate. Here SQL Server assigns the ID and the name is optional.
 
 ```rust
 #[derive(Clone)]
@@ -17,14 +21,16 @@ pub struct Employee {
 }
 ```
 
-El manifiesto de dominio puede tener la sección `[dependencies]` vacía. El crate de infraestructura depende del dominio y de `sql-orm`. Si tu entidad ya usa `#[derive(Entity)]`, puedes conservarla como `DbSet<T>` y registrar otros modelos mediante mapas externos en el mismo contexto. [Ejemplo de contexto mixto](../examples/external-mapping/src/lib.rs)
+The domain crate can have an empty `[dependencies]` section. Infrastructure depends on both the domain and `sql-orm`. Existing derived entities can remain in `DbSet<T>` alongside externally mapped models. [Mixed context example](../examples/external-mapping/src/lib.rs)
 
-## 2. Declara una configuración por entidad en infraestructura
+<a id="2-declara-una-configuración-por-entidad-en-infraestructura"></a>
 
-En `src/employee_map.rs`:
+## 2. Configure the entity in infrastructure
+
+Define the mapping in `src/employee_map.rs`.
 
 ```rust
-use directorio_dominio::Employee;
+use directory_domain::Employee;
 use sql_orm::prelude::*;
 
 pub struct EmployeeMap;
@@ -44,25 +50,27 @@ impl EntityConfiguration<Employee> for EmployeeMap {
 }
 ```
 
-El resultado se puede leer directamente en el esquema:
+The mapping produces the following schema.
 
-| Declaración Rust | Efecto en SQL Server |
+| Rust configuration | SQL Server effect |
 | --- | --- |
-| `to_table("employees").has_schema("hr")` | El mapa usa `[hr].[employees]`. Si omites `has_schema`, el esquema es `dbo`. |
-| `has_key::<i64>(Employee::id)…is_identity()` | `employee_id` es una clave primaria `bigint` generada por SQL Server. |
-| `property::<Option<String>>(Employee::name)` | `display_name` admite `NULL`. El límite configurado es de 180 unidades en `nvarchar(180)`. |
-| `property::<bool>(Employee::active).has_default(true)` | La columna `active` tiene un valor predeterminado en el esquema. Al llamar a `insert(&employee)`, el ORM envía el valor de `employee.active`, incluido `false`. |
+| `to_table("employees").has_schema("hr")` | Maps to `[hr].[employees]`. The default schema is `dbo`. |
+| `has_key::<i64>(Employee::id)…is_identity()` | SQL Server generates the `bigint` primary key, `employee_id`. |
+| `property::<Option<String>>(Employee::name)` | `display_name` allows `NULL` and maps to `nvarchar(180)` with the configured length. |
+| `property::<bool>(Employee::active).has_default(true)` | The schema has a default. When calling `insert(&employee)`, the ORM sends the supplied value, including `false`. |
 
-La macro genera los selectores de columna, la lectura de filas y, con `writable`, la extracción de valores para las escrituras. Para un conjunto de solo lectura, usa `#[entity_mapping(Employee)]`. Si el dominio protege un campo privado, declara su `getter` y una `factory` que reconstruya una instancia válida. [Ejemplo con clave privada](../examples/external-mapping/src/lib.rs)
+The macro generates column selectors, row materialization and, with `writable`, value extraction for writes. Use `#[entity_mapping(Employee)]` for read-only access. For a private field, register a getter and a factory that reconstructs a valid entity. [Private key example](../examples/external-mapping/src/lib.rs)
 
-## 3. Registra el mapa y configura la conexión
+<a id="3-registra-el-mapa-y-configura-la-conexión"></a>
 
-En `src/lib.rs` de infraestructura:
+## 3. Register the map and configure the connection
+
+In the infrastructure crate's `src/lib.rs`, declare the context and its initialization.
 
 ```rust
 mod employee_map;
 
-use directorio_dominio::Employee;
+use directory_domain::Employee;
 use employee_map::{EmployeeFields, EmployeeMap};
 use sql_orm::prelude::*;
 use std::time::Duration;
@@ -89,13 +97,15 @@ pub async fn active_employees(db: &Directory) -> Result<Vec<Employee>, OrmError>
 }
 ```
 
-La aplicación lee `DATABASE_URL` y pasa su contenido al contexto. Los 5 y 30 segundos son valores elegidos para el ejemplo. Si te sirven las opciones predeterminadas del controlador, basta con `Directory::connect(&url).await?`. Para reutilizar conexiones, activa la feature `pool-bb8` y construye el contexto con `from_pool`. [Conexiones y transacciones](transactions.md#pool-support)
+The application reads `DATABASE_URL` and passes it to the context. The five- and thirty-second timeouts are example settings. To use driver defaults, call `Directory::connect(&url).await?`. Enable `pool-bb8` and use `from_pool` to reuse connections. [Connections and transactions](transactions.md#pool-support)
 
-El campo `employees: MappedDbSet<EmployeeMap>` registra la configuración. El import de `EmployeeFields` hace que `Employee::id` en la consulta apunte a `employee_id`. El resultado contiene instancias del tipo del dominio.
+The `employees: MappedDbSet<EmployeeMap>` field registers the map. Importing `EmployeeFields` makes `Employee::id` refer to the mapped `employee_id` column. The query returns domain models.
 
-## 4. Comprueba el mapa antes de aplicar la migración
+<a id="4-comprueba-el-mapa-antes-de-aplicar-la-migración"></a>
 
-El contexto puede exportar su esquema sin abrir una conexión. En una prueba del mismo crate de infraestructura:
+## 4. Verify the map before migrating
+
+Export the context schema without opening a connection. Put this test in the infrastructure crate.
 
 ```rust
 #[test]
@@ -106,12 +116,14 @@ fn employee_map_is_registered() {
 }
 ```
 
-Para generar la migración, un binario `model_snapshot` imprime el resultado de `sql_orm::model_snapshot_json_from_source::<Directory>()?`. Con la CLI del mismo checkout, ejecuta `sql-orm-cli migration add CreateDirectory --snapshot-bin model_snapshot`. Revisa `up.sql` y aplica la migración a la base elegida con `sql-orm-cli database update --execute`. [Exportador completo](../examples/external-mapping/src/bin/model_snapshot.rs) · [Comandos reproducibles](../examples/external-mapping/README.md)
+For migration generation, have a `model_snapshot` binary print the result of `sql_orm::model_snapshot_json_from_source::<Directory>()?`. With the matching CLI, run `sql-orm-cli migration add CreateDirectory --snapshot-bin model_snapshot`. Review `up.sql`, then run `sql-orm-cli database update --execute` against the intended database. [Snapshot exporter](../examples/external-mapping/src/bin/model_snapshot.rs) · [Reproducible commands](../examples/external-mapping/README.md)
 
-## Ampliar la configuración
+<a id="ampliar-la-configuración"></a>
 
-| Necesidad | Dónde se configura |
+## Extend the configuration
+
+| Goal | Configuration |
 | --- | --- |
-| Relacionar empleados y departamentos | En el mapa de empleado, declara `belongs_to::<DepartmentMap>()` y `foreign_key(Employee::department_id)`. Añade `navigation` o `inverse_many` en las direcciones donde exista un campo de dominio que quieras cargar. [Relaciones con y sin navegación](mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales) |
-| Aislar tenants y registrar quién escribe | Registra `has_tenant::<Tenant>()` y `has_audit::<Audit>()` en el mapa. Al procesar una petición, establece el tenant con `with_tenant` y los valores de auditoría con `with_audit_request_values`. [Políticas y valores de contexto](mapeo-externo-de-entidades.md#migraciones-y-políticas-de-mapas-externos) |
-| Detectar escrituras concurrentes | Mapea la versión con `property::<Vec<u8>>(...).is_rowversion()` y conserva la versión obtenida al leer. Una actualización con una versión obsoleta devuelve `OrmError::ConcurrencyConflict` si la fila sigue presente. [Escritura y concurrencia](mapeo-externo-de-entidades.md#escritura-de-modelos-externos) |
+| Relate employees and departments | On the employee map, declare `belongs_to::<DepartmentMap>()` and `foreign_key(Employee::department_id)`. Declare `navigation` or `inverse_many` for each direction with a domain field to populate. [Optional navigations](mapeo-externo-de-entidades.md#relationships-with-optional-navigation-fields) |
+| Isolate tenants and audit writes | Register `has_tenant::<Tenant>()` and `has_audit::<Audit>()`. Supply the request tenant with `with_tenant` and audit values with `with_audit_request_values`. [Map policies](mapeo-externo-de-entidades.md#migrations-and-policy-configuration) |
+| Detect concurrent writes | Configure `property::<Vec<u8>>(...).is_rowversion()` and retain the version read from the row. Updating an existing row with a stale version returns `OrmError::ConcurrencyConflict`. [Writes and concurrency](mapeo-externo-de-entidades.md#write-externally-mapped-models) |

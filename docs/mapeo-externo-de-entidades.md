@@ -1,14 +1,18 @@
-# Mapeo de entidades desde infraestructura
+<a id="mapeo-de-entidades-desde-infraestructura"></a>
 
-En la rama `main`, infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+# Map domain entities in infrastructure
 
-Para incorporar el mapeo entidad por entidad, sigue el ejemplo de un contexto mixto que conserva oficinas con derive y mapea departamentos y empleados desde infraestructura. Incluye el dominio independiente, un identificador privado, una relación con una sola navegación y la migración ejecutable. [Guía de adopción](../examples/external-mapping/README.md)
+On main, infrastructure can register an external mapping as `MappedDbSet<EmployeeMap>`. Its `.first()` and `.all()` terminals return domain employees.
 
-Para crear tu primer mapa desde cero, sigue la [guía de configuración de entidades y conexión](configuracion.md).
+To adopt this one entity at a time, follow the [mixed-context example](../examples/external-mapping/README.md). It maps departments and employees externally and keeps derived offices in the same context.
 
-## Mapeo manual disponible
+For a first map, start with the [configuration walkthrough](configuracion.md).
 
-`EntityMapping` asocia el tipo de infraestructura con el modelo que produce. El método `metadata()` devuelve los metadatos estáticos del mapa y `from_row(&row)` construye el modelo. Por ejemplo, una columna SQL `employee_id` puede alimentar el constructor público de un `Employee` con un campo privado:
+<a id="mapeo-manual-disponible"></a>
+
+## Implement a map manually
+
+`EntityMapping` associates an infrastructure type with the model it produces. Its `metadata()` returns static mapping metadata and `from_row(&row)` constructs the domain model. Here the `employee_id` column supplies a private key through a public domain constructor.
 
 ```rust
 fn from_row<R: Row>(row: &R) -> Result<Employee, OrmError> {
@@ -17,11 +21,13 @@ fn from_row<R: Row>(row: &R) -> Result<Employee, OrmError> {
 }
 ```
 
-El constructor pertenece al dominio y decide qué identidades son válidas. El mapa distingue el fallo de conversión de la columna del rechazo del constructor. Para usar el mismo contrato con un modelo que ya implementa `Entity + FromRow`, `DerivedMapping<EmployeeRecord>` delega en sus metadatos y en su materializador existentes. La prueba ejecuta los dos caminos sobre la misma fila. [Mapa manual y adaptador](../crates/sql-orm/tests/entity_mapping.rs) · [Modelo de dominio](../tests/fixtures/domain/src/lib.rs)
+The domain constructor decides which keys are valid. The map distinguishes conversion failures from rejected keys. For an existing `Entity + FromRow` model, `DerivedMapping<EmployeeRecord>` delegates to its metadata and materializer. The test exercises both mappings on the same row. [Manual map and adapter](../crates/sql-orm/tests/entity_mapping.rs) · [Domain model](../tests/fixtures/domain/src/lib.rs)
 
-## Configuración fluida disponible
+<a id="configuración-fluida-disponible"></a>
 
-En infraestructura, un trait local puede declarar constantes asociadas e implementarse para el modelo del dominio. Al importar ese trait, `Employee::name` identifica la columna y `empleado.name` accede al valor. El mismo selector sirve para configurar la propiedad y para construir un predicado parametrizado.
+## Configure typed properties
+
+Infrastructure can implement a local extension trait with associated constants on a domain model. With the trait in scope, `Employee::name` selects a column and `employee.name` reads an instance value. Use the selector both to configure the property and to build parameterized predicates.
 
 ```rust,ignore
 impl EntityConfiguration<Employee> for EmployeeMap {
@@ -33,35 +39,39 @@ impl EntityConfiguration<Employee> for EmployeeMap {
     }
 }
 
-let filtro = Employee::name.eq("Ada");
+let filter = Employee::name.eq("Ada");
 ```
 
-La declaración manual de una constante necesita el tipo del campo. Puede usar el alias del dominio, como `EmployeeId`, y debe conservar `Option` en campos opcionales. El acceso Rust comprueba tanto el tipo como la visibilidad. Este selector conserva el nombre real de la columna en las consultas:
+A manually declared constant needs a field type. Use a domain alias such as `EmployeeId` if appropriate and retain `Option` for nullable fields. Rust checks type and visibility. The selector retains the physical column name.
 
 ```rust,ignore
 const name: MappedField<EmployeeMap, Option<String>> =
     MappedField::mapped(&EntityColumn::new("name", "display_name"), |e| &e.name);
 ```
 
-`EntityBuilder` recoge la tabla, el esquema y las columnas. El tipo Rust determina la nulabilidad, el tipo SQL y las opciones disponibles. Por ejemplo, `has_max_length` admite texto y binarios, y `is_identity` admite `i32` e `i64`. Los valores predeterminados se conservan como `SqlValue`. La implementación manual de `EntityMapping` también puede sustituirse por el atributo de la sección siguiente. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_config.rs) · [Prueba de metadatos y predicados](../crates/sql-orm/tests/external_configuration.rs)
+`EntityBuilder` records the schema, table and columns. The Rust type determines nullability, SQL type and available options. For example, `has_max_length` accepts text and binary values, and `is_identity` accepts `i32` and `i64`. Defaults are stored as `SqlValue`. The attribute below can generate the mapping implementation. [Compiled configuration](../crates/sql-orm/tests/ui/support/employee_config.rs) · [Metadata and predicates](../crates/sql-orm/tests/external_configuration.rs)
 
-## Punto de partida
+<a id="punto-de-partida"></a>
 
-Hoy se puede aislar el dominio con un `EmployeeRow` local que derive `Entity` y un repositorio que lo convierta en `Employee`. Eso exige mantener dos representaciones. El mapeo externo permite registrar el tipo del dominio directamente mediante su configuración. Comparte con `#[derive(Entity)]` el constructor de consultas, el compilador SQL Server y el ejecutor.
+## How external mapping fits the ORM
 
-| Componente actual | Qué se aprovecha y qué debe cambiar |
+An application can isolate its domain by converting a derived `EmployeeRow` to `Employee` in a repository. External mapping registers the domain type directly. Both strategies share the query builder, SQL Server compiler and executor.
+
+| Component | Responsibility |
 | --- | --- |
-| [Contratos de core](../crates/sql-orm-core/src/lib.rs) | Ya existen `EntityMetadata`, `Row`, `Field<E, T>` y `Relation<E, J, C>`. El mapeo debe poder identificar la tabla, las columnas y el tipo devuelto aunque el modelo de dominio carezca de traits del ORM. |
-| [Contexto](../crates/sql-orm/src/context.rs) y [derive](../crates/sql-orm-macros/src/lib.rs) | El contexto registra `DbSet<E>` y `MappedDbSet<M>`, comparte conexión y transacción e incluye los metadatos de ambos conjuntos. |
-| [Constructor y materialización](../crates/sql-orm/src/dbset_query.rs) | En la ruta derivada `all()` devuelve `Vec<E>`. En la ruta externa el mapa describe el origen SQL y el resultado es `Vec<M::Model>`. |
-| [Migraciones](../crates/sql-orm-migrate/src/snapshot.rs) y [tracking](../crates/sql-orm/src/tracking.rs) | El snapshot ya consume metadatos. El seguimiento distingue el tipo de mapa, la tabla y la clave persistida. |
+| [Core contracts](../crates/sql-orm-core/src/lib.rs) | `EntityMetadata`, `Row`, `Field<E, T>` and `Relation<E, J, C>` describe sources and selectors. The map supplies metadata for a domain type without ORM traits. |
+| [Context](../crates/sql-orm/src/context.rs) and [derive](../crates/sql-orm-macros/src/lib.rs) | Register `DbSet<E>` and `MappedDbSet<M>` in one context. Both contribute metadata and share its connection and transaction. |
+| [Query builder and materialization](../crates/sql-orm/src/dbset_query.rs) | Derived `all()` returns `Vec<E>`. An external map identifies the SQL source and returns `Vec<M::Model>`. |
+| [Migrations](../crates/sql-orm-migrate/src/snapshot.rs) and [tracking](../crates/sql-orm/src/tracking.rs) | Snapshots consume metadata. Tracking takes account of the map type, table and persisted key. |
 
-## Mapeo generado disponible
+<a id="mapeo-generado-disponible"></a>
 
-Aplica `#[entity_mapping(Employee)]` sobre la implementación en infraestructura. El tipo explícito después de `has_key` o `property` permite generar una constante asociada y comprobarla contra el campo del dominio. El tipo puede ser un alias. En este ejemplo el selector `Employee::name` y el materializador leen la misma columna SQL, `display_name`.
+## Generate the mapping
+
+Apply `#[entity_mapping(Employee)]` to the infrastructure implementation. The type argument to `has_key` or `property` lets the macro generate and check the associated constant against the field. A type alias works. Here the selector and the materializer both use `display_name`.
 
 ```rust,ignore
-use dominio::{Employee, EmployeeId};
+use domain::{Employee, EmployeeId};
 use sql_orm::prelude::*;
 
 pub struct EmployeeMap;
@@ -77,37 +87,41 @@ impl EntityConfiguration<Employee> for EmployeeMap {
 }
 ```
 
-El consumidor importa `EmployeeFields` desde infraestructura y escribe `Employee::id.eq(7_i64)`. Si importa dos mapas del mismo modelo, elige el símbolo con `<Employee as EmployeeFields>::id` o `<Employee as DirectoryFields>::id`. El nombre del trait se forma quitando el sufijo `Map` al nombre del mapa y añadiendo `Fields`. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_config.rs)
+Import `EmployeeFields` to write `Employee::id.eq(7_i64)`. For two maps of the same model, disambiguate with `<Employee as EmployeeFields>::id` or `<Employee as DirectoryFields>::id`. The macro drops the map type's `Map` suffix and appends `Fields` to name the trait. [Compiled example](../crates/sql-orm/tests/ui/support/employee_config.rs)
 
-Por defecto el materializador inicializa el struct con sus campos públicos. Para conservar invariantes, se puede indicar `#[entity_mapping(Employee, factory = restore)]` y registrar un campo privado con `b.has_key::<i64>(Employee::id).getter(Employee::id)`. El getter del ejemplo tiene la firma `fn(&Employee) -> i64`. La fábrica recibe los valores en el orden de registro y devuelve `Result<Employee, OrmError>`. Puede traducir un error del constructor de dominio a un error de materialización. [Prueba con campo privado y fábrica](../crates/sql-orm/tests/external_configuration.rs)
+By default the materializer initializes public struct fields. For domain invariants, specify `#[entity_mapping(Employee, factory = restore)]` and a getter such as `b.has_key::<i64>(Employee::id).getter(Employee::id)`. Here the getter is `fn(&Employee) -> i64`. The factory receives values in registration order and returns `Result<Employee, OrmError>`. It can translate domain errors into materialization errors. [Private-field and factory tests](../crates/sql-orm/tests/external_configuration.rs)
 
-El bloque admite llamadas directas al builder. Cada campo y cada nombre SQL se registra una sola vez. Las opciones de columna disponibles son `column_name`, `getter`, `is_identity`, `has_max_length`, `has_default` e `is_rowversion`. Los valores predeterminados admitidos por el atributo son literales booleanos, enteros sin signo explícito y cadenas. La configuración de metadatos se evalúa una vez por mapa.
+Register each field and physical column once using direct builder calls. Property options include `column_name`, `getter`, `is_identity`, `has_max_length`, `has_default` and `is_rowversion`. Supported default literals include booleans, integers and strings. Metadata is evaluated once per map.
 
-## Consultas desde DbContext
+<a id="consultas-desde-dbcontext"></a>
+
+## Query from a context
 
 ```rust,ignore
-// infraestructura/src/db.rs
+// infrastructure/src/db.rs
 use crate::employee_map::{EmployeeFields, EmployeeMap};
-use dominio::Employee;
+use domain::Employee;
 use sql_orm::prelude::*;
 #[derive(DbContext)]
 pub struct AppDb {
     pub employees: MappedDbSet<EmployeeMap>,
 }
 
-let empleados: Vec<Employee> = db.employees.query()
+let employees: Vec<Employee> = db.employees.query()
     .filter(Employee::active.eq(true))
     .order_by(Employee::name.asc())
     .all().await?;
 ```
 
-El repositorio recibe `Vec<Employee>` con `all()` y `Option<Employee>` con `first()`. Una búsqueda sin coincidencias devuelve un vector vacío o `None`, respectivamente. El contexto admite tanto conjuntos externos como campos `DbSet<Entidad>` con derive. Ambos usan el mismo constructor y comparten la transacción. Un mapa que declara `writable` también admite las escrituras descritas a continuación. [Prueba en SQL Server](../crates/sql-orm/tests/external_configuration.rs)
+`all()` returns `Vec<Employee>` and `first()` returns `Option<Employee>`. With no match the result is an empty vector or `None`, respectively. External and derived sets share the builder and transaction. Maps marked `writable` also support writes. [SQL Server tests](../crates/sql-orm/tests/external_configuration.rs)
 
-El atributo `entity_mapping` implementa el contrato de políticas de lectura para el mapa generado. Un mapa escrito a mano declara también `impl sql_orm::MappingReadPolicies for EmployeeMap {}` cuando su tabla carece de políticas. El adaptador `DerivedMapping<E>` delega las políticas de lectura en la entidad original.
+The attribute implements read policies for the generated map. A hand-written map with no policies also needs `impl sql_orm::MappingReadPolicies for EmployeeMap {}`. `DerivedMapping<E>` delegates to the original entity.
 
-## Escritura de modelos externos
+<a id="escritura-de-modelos-externos"></a>
 
-En infraestructura, añade `writable` al atributo del mapa. Así se generan los accesos para extraer los valores de un modelo prestado. Los campos públicos que se escriben necesitan admitir `Clone` o declarar un `getter` que devuelva el valor. El dominio sigue teniendo su propio constructor. Un ejemplo con la clave de la credencial, su etiqueta y una versión generada por SQL Server:
+## Write externally mapped models
+
+Add `writable` to generate value extraction from a borrowed model. Public fields used for writes need to implement `Clone` or supply a getter returning the value. The domain owns its constructor. This badge has a key, label and server-generated version.
 
 ```rust,ignore
 #[entity_mapping(EmployeeBadge, writable, factory = restore)]
@@ -122,24 +136,26 @@ impl EntityConfiguration<EmployeeBadge> for BadgeMap {
 }
 ```
 
-Con `badges: MappedDbSet<BadgeMap>` en el contexto, el consumidor trabaja con el modelo de dominio durante todo el ciclo.
+Register `badges: MappedDbSet<BadgeMap>` to work with domain badges throughout the operation.
 
 ```rust,ignore
-let mut badge = db.badges.insert(&nueva).await?;
-badge.label = "Recepción".into();
-if let Some(actualizada) = db.badges.update(&badge).await? {
-    db.badges.delete(actualizada.id()).await?;
+let mut badge = db.badges.insert(&new_value).await?;
+badge.label = "Reception".into();
+if let Some(updated) = db.badges.update(&badge).await? {
+    db.badges.delete(updated.id()).await?;
 }
 ```
 
-- `insert(&modelo)` envía las columnas insertables y devuelve el modelo reconstruido desde `OUTPUT INSERTED`, con la identidad y la versión asignadas por SQL Server. Los campos insertables con un valor predeterminado reciben el valor del modelo.
-- `update(&modelo)` toma la clave del modelo y envía **todas las columnas actualizables**. Con `is_rowversion()`, conserva la versión recibida al leer o insertar hasta llamar a `update`. Para la siguiente edición utiliza el modelo devuelto. Una versión obsoleta produce `OrmError::ConcurrencyConflict` si la fila aún existe. Una fila ausente produce `Ok(None)`.
-- `delete(clave)` devuelve si afectó a una fila. Esta operación usa la clave simple y prescinde de la comprobación de versión.
-- Si la fábrica rechaza la fila devuelta por un insert o un update, el ORM revierte esa escritura. Dentro de `db.transaction(...)` utiliza un punto de guardado. Un rollback del contexto revierte todas las escrituras del bloque, incluidas las que ya devolvieron un modelo. [Prueba de integración](../crates/sql-orm/tests/external_crud.rs)
+- `insert(&model)` sends insertable columns and materializes the result from `OUTPUT INSERTED`, including the generated identity and version. Insertable fields with defaults receive the supplied model values.
+- `update(&model)` uses the model key and sends **all updatable columns**. With `is_rowversion()`, retain the version read or inserted and use the returned model for the next edit. A stale version on an existing row yields `OrmError::ConcurrencyConflict`. A missing row yields `Ok(None)`.
+- `delete(key)` reports whether a row was affected. It uses the single key without checking the version.
+- If the factory rejects the row returned by an insert or update, the ORM rolls back the write. Inside `db.transaction(...)` it uses a savepoint. Rolling back the outer transaction undoes all its writes, including any that already returned a model. [Integration tests](../crates/sql-orm/tests/external_crud.rs)
 
-## Migraciones y políticas de mapas externos
+<a id="migraciones-y-políticas-de-mapas-externos"></a>
 
-El mapa puede reutilizar los mismos tipos `TenantContext`, `AuditFields` y `SoftDeleteFields` que una entidad con derive. En el bloque de configuración, registra las políticas de la tabla:
+## Migrations and policy configuration
+
+A map can reuse the `TenantContext`, `AuditFields` and `SoftDeleteFields` types used with derive. Register the policies in the configuration block.
 
 ```rust,ignore
 b.has_tenant::<Tenant>()
@@ -147,13 +163,15 @@ b.has_tenant::<Tenant>()
     .has_soft_delete::<SoftDelete>();
 ```
 
-Las columnas de política pertenecen a infraestructura. Por ejemplo, el modelo de dominio puede contener solo `id`, `name` y `active`. El mapa aporta las columnas de negocio y el contexto suministra el tenant y los valores de auditoría o borrado. El acceso a una tabla con tenant requiere un tenant activo. Las consultas ordinarias ocultan las filas borradas. `with_deleted()` y `only_deleted()` conservan el filtro de tenant. [Configuración compilada](../crates/sql-orm/tests/ui/support/employee_policy_map.rs)
+Policy columns belong to infrastructure. A domain employee can contain only `id`, `name` and `active`. The context supplies tenant, audit and deletion values. Tenant-scoped tables require an active tenant. Ordinary queries hide deleted rows. Both `with_deleted()` and `only_deleted()` retain the tenant predicate. [Compiled policy map](../crates/sql-orm/tests/ui/support/employee_policy_map.rs)
 
-Para migrar un contexto mixto, el binario exportador imprime `model_snapshot_json_from_source::<AppDb>()?`. Tanto la tabla mapeada como la declarada con derive aparecen en el JSON. La CLI utiliza ese snapshot mediante `migration add Nombre --snapshot-bin model_snapshot`. En dos representaciones equivalentes de una tabla, incluidas sus políticas, cambiar la estrategia de mapeo produce un diff vacío. [Prueba de equivalencia y escrituras](../crates/sql-orm/tests/external_policies.rs) · [Consumidor probado con la CLI](../.github/scripts/test-query-consumer.sh)
+Export the mixed context with `model_snapshot_json_from_source::<AppDb>()?`. Its JSON contains derived and externally mapped tables. Use `migration add MyMigration --snapshot-bin model_snapshot` with the CLI. Switching between equivalent mappings, including their policies, produces an empty diff. [Schema and write tests](../crates/sql-orm/tests/external_policies.rs) · [CLI consumer](../.github/scripts/test-query-consumer.sh)
 
-## Relaciones con navegaciones opcionales
+<a id="relaciones-con-navegaciones-opcionales"></a>
 
-El mapa dependiente declara la clave foránea (FK) una vez. El mapa de destino determina la tabla y la clave primaria (PK) referenciadas. Por ejemplo, estos modelos de dominio permiten asignar un departamento a un empleado y filtrar los empleados por departamento.
+## Relationships with optional navigation fields
+
+Declare a foreign key once on the dependent map. The target map determines the referenced table and primary key. These models support assigning a department and querying employees by department.
 
 ```rust,ignore
 pub struct Employee {
@@ -165,30 +183,32 @@ pub struct Department {
     pub id: i64,
 }
 
-// Dentro de configure en EmployeeMap, tras registrar los campos escalares.
+// In EmployeeMap::configure, after registering scalar fields.
 builder.belongs_to::<DepartmentMap>()
     .foreign_key(Employee::department_id);
 
-// Consulta disponible con los símbolos del mapa en alcance.
-let empleados = db.employees.query()
-    .filter(Employee::department_id.eq(departamento.id))
+// Query with the generated map selectors in scope.
+let employees = db.employees.query()
+    .filter(Employee::department_id.eq(department.id))
     .all().await?;
 ```
 
-La FK admite el tipo de la PK simple de destino o su variante opcional. Por ejemplo, con una PK de tipo `i64`, `department_id: Option<i64>` permite guardar un empleado sin departamento. Dos FK hacia el mismo mapa se distinguen por su columna local. El nombre SQL predeterminado es `fk_<tabla>_<columna>` y puede configurarse con `.name("fk_employee_billing_department")`.
+Use the type of the target's single primary key or its optional equivalent. For an `i64` key, `department_id: Option<i64>` permits an unassigned employee. Two foreign keys to the same map are distinguished by local column. Override the default SQL name, `fk_<table>_<column>`, with `.name("fk_employee_billing_department")`.
 
-### Elegir qué dirección se puede cargar
+<a id="elegir-qué-dirección-se-puede-cargar"></a>
 
-| Campo añadido al dominio | Modificador en la declaración de la FK |
+### Choose which directions can be loaded
+
+| Domain fields | Foreign-key configuration |
 | --- | --- |
-| Ninguno | Basta con `.foreign_key(Employee::department_id)` |
-| Solo `Employee.department: Option<Department>` | `.navigation(Employee::Department)` |
-| Solo `Department.employees: Vec<Employee>` | `.inverse_many(Department::Employees)` |
-| Ambos | Encadenar `.navigation(Employee::Department).inverse_many(Department::Employees)` |
+| Neither field | `.foreign_key(Employee::department_id)` is sufficient. |
+| Only `Employee.department: Option<Department>` | Add `.navigation(Employee::Department)`. |
+| Only `Department.employees: Vec<Employee>` | Add `.inverse_many(Department::Employees)`. |
+| Both fields | Chain `.navigation(Employee::Department).inverse_many(Department::Employees)`. |
 
-Las cuatro formas producen el mismo snapshot con una sola FK. El mapa dependiente expone ambas direcciones declaradas mediante `EntityMapping::relationships()`. Los selectores de navegación en la configuración deben corresponder a campos accesibles con el tipo indicado. Para dos referencias singulares recursivas se admite también `Option<Box<T>>`.
+All four forms produce the same snapshot with a single foreign key. The dependent map exposes the declared directions through `EntityMapping::relationships()`. Each navigation requires an accessible field of the declared type. Recursive singular references also support `Option<Box<T>>`.
 
-Por ejemplo, si el dominio añade únicamente la colección `Department.employees`, la configuración completa de la relación queda así:
+If the domain declares only the inverse collection, configure the relationship as follows.
 
 ```rust,ignore
 builder.belongs_to::<DepartmentMap>()
@@ -196,18 +216,20 @@ builder.belongs_to::<DepartmentMap>()
     .inverse_many(Department::Employees);
 ```
 
-Al leer los escalares, el materializador generado inicializa una navegación directa opcional en `None`. En el mapa principal se puede usar `factory` para construir el departamento con `employees: Vec::new()`. Para una relación uno a uno, `.unique()` genera el índice único sobre la FK. Si el principal tiene además una referencia singular al dependiente, se declara con `.inverse_one(Department::Employee)` junto a `.unique()`.
+The generated materializer initializes a direct optional navigation to `None`. On the principal, a factory can initialize `employees: Vec::new()`. For a one-to-one relationship, `.unique()` creates a unique index over the foreign key. Add `.inverse_one(Department::Employee)` when the principal also has a singular field to populate.
 
-### Consultar por una FK sin navegación
+<a id="consultar-por-una-fk-sin-navegación"></a>
 
-La FK `department_id` genera el selector `EmployeeMap::Department` en el mapa externo. En un modelo con `#[derive(Entity)]` y una FK estructurada hacia `Department`, se usa `Employee::Department`. El nombre procede del campo local. Por ejemplo, `billing_department_id` y `shipping_department_id` generan `BillingDepartment` y `ShippingDepartment`. Si un símbolo ya existe, el derive conserva el existente y añade `Link` al nuevo selector de FK.
+### Query by foreign key without a navigation
+
+The external map generates `EmployeeMap::Department` for `department_id`. A derived employee with a structured foreign key uses `Employee::Department`. `billing_department_id` and `shipping_department_id` produce separate selectors. If a generated FK name collides, derive adds the suffix `Link` to the new selector.
 
 ```rust,ignore
-let activos = db.employees.query()
+let active_employees = db.employees.query()
     .where_has(EmployeeMap::Department, Department::active.eq(true))?
     .all().await?;
 
-let resumen = db.employees.query()
+let summary = db.employees.query()
     .left_join_relation(EmployeeMap::Department.aliased("d"))?
     .select_as::<EmployeeSummary>((
         Employee::id.as_("id"),
@@ -216,69 +238,77 @@ let resumen = db.employees.query()
     .all().await?;
 ```
 
-El ejemplo supone que `Department` tiene una propiedad escalar `active: bool` registrada y que el DTO declara `department_id: Option<i64>`. `where_missing` devuelve las raíces para las que ningún destino visible cumple el predicado, incluidas las que tienen FK nula. `inner_join_relation` exige una coincidencia visible. `left_join_relation` mantiene al empleado y devuelve `None` en la columna del departamento cuando falta esa coincidencia.
+This example assumes the target maps `active: bool` and the DTO has `department_id: Option<i64>`. `where_missing` includes employees with no visible matching department, including a null FK. `inner_join_relation` requires a visible match. With `left_join_relation`, the employee remains and the department column is `None` when there is no match.
 
-### Cargar las navegaciones del dominio
+<a id="cargar-las-navegaciones-del-dominio"></a>
 
-Con ambas direcciones declaradas, esta consulta devuelve departamentos con su colección de empleados. El segundo salto carga el departamento de cada empleado.
+### Load domain navigations
+
+With both directions configured, load departments with their employees and then load each employee's department.
 
 ```rust,ignore
-use infraestructura::mapeos::*;
+use infrastructure::mappings::*;
 use sql_orm::prelude::*;
 
-let departamentos: Vec<Department> = db.departments.query()
+let departments: Vec<Department> = db.departments.query()
     .include(Department::Employees.then(Employee::Department))
     .all().await?;
 ```
 
-Cada selector identifica un campo del modelo y el mapa que lo materializa. Los traits que aportan los selectores se generan en el módulo donde se declara la FK. En este ejemplo, el import de `mapeos` los trae al alcance. Si prefieres imports explícitos, `EmployeeMapDepartmentDirectNavigation` aporta `Employee::Department` y `EmployeeMapDepartmentInverseNavigation` aporta `Department::Employees`. Si el dominio solo tiene `Department.employees`, puedes usar `include(Department::Employees)`. El compilador señala el salto a `Employee::Department` si falta esa navegación. El selector de FK `EmployeeMap::Department` sigue disponible para consultas de existencia.
+The navigation selector identifies a model field and its materializing map. Import the traits from the module declaring the FK. Here the glob import brings them into scope. For explicit imports, use `EmployeeMapDepartmentDirectNavigation` for `Employee::Department` and `EmployeeMapDepartmentInverseNavigation` for `Department::Employees`. With only the inverse field, `include(Department::Employees)` works, but the next hop to the department fails to compile. The FK selector `EmployeeMap::Department` remains available for existence queries.
 
-El cargador por lotes comparte las claves de los padres. Para cargar una navegación directa con un join, usa `include(Employee::Department.joined())`. Los destinos que se cargan deben implementar `Clone`, ya que un mismo registro puede formar parte de varios padres. Una colección sin coincidencias queda vacía. Una referencia sin coincidencia visible queda en `None`, tanto para `Option<T>` como para `Option<Box<T>>`.
+Batch loading shares parent keys. Request a direct joined load with `include(Employee::Department.joined())`. Loaded targets implement `Clone` because several parents may share a row. An unmatched collection is empty. A reference with no visible match is `None` for both `Option<T>` and `Option<Box<T>>`.
 
-### Seguimiento y escritura de grafos externos
+<a id="seguimiento-y-escritura-de-grafos-externos"></a>
 
-Usa `first_tracked()` cuando quieras editar los modelos cargados y persistirlos con `save_changes()`. Declara `writable` en los mapas que vas a editar, registra sus conjuntos en el contexto y usa modelos que implementen `Clone`. En este ejemplo un integrante tiene dos referencias a personas. Ambas pueden apuntar a la misma fila.
+### Track and write external graphs
+
+Use `first_tracked()` to edit a loaded graph with `save_changes()`. Mark the maps to be edited as `writable`, register their sets, and use `Clone` models. Here a member has two references that can point to the same person.
 
 ```rust,ignore
-let mut equipo = db.teams.query()
+let mut team = db.teams.query()
     .include(Team::Members.then(Member::Lead))
     .include(Team::Members.then(Member::Reviewer))
     .first_tracked().await?.unwrap();
 
-let integrante = &mut equipo.members[0];
-if let Some(lider) = integrante.lead.as_mut() {
-    lider.name = "Ana".into();
+let member = &mut team.members[0];
+if let Some(lead) = member.lead.as_mut() {
+    lead.name = "Ana".into();
 }
-if let Some(revisor) = integrante.reviewer.as_mut() {
-    revisor.office = 8;
+if let Some(reviewer) = member.reviewer.as_mut() {
+    reviewer.office = 8;
 }
 db.save_changes().await?;
 ```
 
-Si ambas rutas llegan a la misma persona, el contexto combina los cambios de nombre y oficina en un único `UPDATE`. Si editas el mismo campo con dos valores distintos, `save_changes()` devuelve un conflicto. Puedes reconciliar las dos copias y reintentar. Si registras un segundo mapa de personas para una tabla histórica, una fila con la misma clave tiene su propio seguimiento.
+When both paths reach the same person, changes to different fields merge into one UPDATE. Conflicting values for the same field produce a save conflict. Reconcile the copies and retry. A second map for a historical table tracks a row with the same key independently.
 
-Para crear un equipo con integrantes nuevos, prepara el modelo con su colección y agrégalo al contexto. Una vez guardado, el handle contiene la clave generada del equipo y las claves de sus integrantes.
+To create a team and new members, add the model with its populated collection. After saving, the handle contains the generated team and member keys.
 
 ```rust,ignore
-let equipo = db.teams.add_tracked(nuevo_equipo);
+let team = db.teams.add_tracked(new_team);
 db.save_changes().await?;
-let id = equipo.id;
+let id = team.id;
 ```
 
-El contexto inserta primero el padre y propaga su clave simple a la FK de los hijos. También puedes agregar hijos a una colección cargada o desvincularlos si su FK es opcional. Para reasignar una FK desde la navegación, el mapa generado necesita acceso de escritura al campo. Un getter por sí solo sirve para leer su valor. La operación inmediata `MappedDbSet::insert` escribe las columnas del modelo raíz. [Escenarios ejecutados en SQL Server](../crates/sql-orm/tests/mapped_tracking.rs)
+The context inserts the parent first and propagates its single key to the children. Add children to a loaded collection, or unlink them when the FK is optional. Changing a FK through a navigation requires write access to the field. A getter supplies read access. Immediate `MappedDbSet::insert` writes the root's scalar columns. [SQL Server scenarios](../crates/sql-orm/tests/mapped_tracking.rs)
 
-### Políticas y auditoría en ambos extremos
+<a id="políticas-y-auditoría-en-ambos-extremos"></a>
 
-Cada mapa ya puede configurar las políticas de su propia tabla. Los predicados de existencia aplican las políticas del destino dentro de la subconsulta. Los joins inferidos las aplican en la cláusula ON. En una carga singular, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
+### Policies and auditing at both ends
 
-[Declaración del vínculo, consultas y materialización por dirección](tareas-mejoras-orm.md#map-009)
+Each map configures its own table. Existence queries apply target policies inside the subquery. Inferred relationship joins apply them in ON. A hidden department leaves a visible employee's reference empty. A global catalog can omit the tenant policy. [Entity policies](entity-policies.md)
 
-## Contrato y límites de implementación
+[Relationship declaration, querying and directional loading tasks](tareas-mejoras-orm.md#map-009)
 
-- **Configuración y ejecución.** `EntityConfiguration<Model>` expresa las decisiones del usuario. La macro las traduce a un contrato `EntityMapping` con un tipo asociado `Model`, acceso a `&'static EntityMetadata` y materialización desde `Row`. Los mapas con `writable` aportan los valores de las columnas y la identidad para las rutas existentes de CRUD. Los metadatos se construyen una vez por mapa. La configuración no se vuelve a interpretar por fila.
-- **Privacidad y coherencia.** Infraestructura implementa el contrato sobre su tipo local `EmployeeMap`. Infraestructura declara los símbolos de consulta en el trait de extensión de cada mapa. Para un campo privado, el dominio puede exponer un getter y un constructor o fábrica de reconstitución que valide sus invariantes. La configuración debe poder propagar ese error de materialización. La reflexión nativa no es una dependencia del diseño.
-- **Alcance de la macro.** La macro conoce lo que declara el bloque y Rust comprueba los accesos generados. Un closure cualquiera no proporciona un árbol de expresión inspeccionable. Los campos públicos permiten una construcción directa si la inicialización está completa. Un modelo que exige inicializar estado adicional necesita su fábrica. Un alias de tipo debe aprovechar las conversiones ya presentes en el sistema de tipos.
-- **Compatibilidad.** El derive actual conserva sus firmas y símbolos. Los dos modos comparten AST, parametrización, validación de tipos SQL, políticas, migraciones y ejecución. Una futura fuente de metadatos basada en reflexión podría satisfacer el mismo contrato. La primera entrega tampoco necesita una macro adicional de predicados al estilo LINQ.
-- **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. Los selectores de navegación materializable permiten usar `include` y `then` en las direcciones declaradas. La carga establece relaciones mediante los mecanismos declarados por el modelo. El contexto comparte la transacción y el orden de escritura entre conjuntos derivados y externos. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
+<a id="contrato-y-límites-de-implementación"></a>
 
-El primer recorrido de lectura está validado con crates de aplicación separados. El dominio compila de forma independiente, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las escrituras escalares, las políticas y la exportación del snapshot también están verificadas. MAP-008 reúne estos recorridos en una guía de adopción. [Fichas de implementación](tareas-mejoras-orm.md#map-001)
+## Implementation contract and limits
+
+- **Configuration.** The macro translates `EntityConfiguration<Model>` into `EntityMapping` with an associated model, static metadata and row materialization. Writable maps also supply column values and identity for CRUD. Build metadata once per map.
+- **Privacy and coherence.** Infrastructure implements the trait on its local map type and generates an extension trait for the domain model. Private data can be exposed through getters and a validating factory whose errors propagate to the caller.
+- **Macro scope.** Only declared fields participate. Rust checks generated accesses. An arbitrary closure does not expose an expression tree. Direct struct construction needs every required field. Use a factory when the domain requires additional initialization. Type aliases use Rust's existing conversions.
+- **Compatibility.** Derive keeps its public signatures and symbols. Both paths share the AST, parameter binding, SQL type checks, policies, migrations and execution. The mapping contract does not require reflection or an additional predicate macro.
+- **Relationships and unit of work.** External descriptors preserve source, target and cardinality. Use `include` and `then` in directions with a materializable field. Derived and external sets share the context's transaction and write ordering. [Graph writes](relaciones-y-escritura-de-grafos.md)
+
+Separate application crates verify domain independence and `Vec<Employee>` results. Tests compare parameterized SQL and rows with a derived equivalent and exercise scalar writes, policies and snapshots. MAP-008 covers incremental adoption. [Implementation tasks](tareas-mejoras-orm.md#map-001)

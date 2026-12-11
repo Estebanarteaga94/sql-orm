@@ -14,33 +14,33 @@ pre-release surfaces.
 
 - Added a [runnable external mapping consumer and adoption guide](examples/external-mapping/README.md) covering a dependency-free domain crate, private keys, mixed contexts, migrations and tracked graph writes.
 
-- Writable external maps support `first_tracked()` and `add_tracked()`. A context can save an aggregate and reconcile edits to the same child across loaded navigation paths. [Tracked external graphs](docs/mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+- Writable external maps support `first_tracked()` and `add_tracked()`. A context can save an aggregate and reconcile edits to the same child across loaded navigation paths. [Tracked external graphs](docs/mapeo-externo-de-entidades.md#track-and-write-external-graphs)
 
-- External maps load declared reference and collection fields through `include` and nested `then`. Graph terminals return the domain model. Generic consumers that decode `IncludePath::Target` can use `GraphEntity::read_graph_row`; derived entities delegate to their existing `FromRow` implementation. [External graph reads](docs/mapeo-externo-de-entidades.md#cargar-las-navegaciones-del-dominio)
+- External maps load declared reference and collection fields through `include` and nested `then`. Graph terminals return the domain model. Generic consumers that decode `IncludePath::Target` can use `GraphEntity::read_graph_row`; derived entities delegate to their existing `FromRow` implementation. [External graph reads](docs/mapeo-externo-de-entidades.md#load-domain-navigations)
 
-- Structured foreign keys on derived entities and external mappings support `where_has`, `where_missing`, and inferred inner and left joins. Destination policies apply even when the domain only stores a scalar FK. [Foreign key queries](docs/mapeo-externo-de-entidades.md#consultar-por-una-fk-sin-navegación)
+- Structured foreign keys on derived entities and external mappings support `where_has`, `where_missing`, and inferred inner and left joins. Destination policies apply even when the domain only stores a scalar FK. [Foreign key queries](docs/mapeo-externo-de-entidades.md#query-by-foreign-key-without-a-navigation)
 
-- External mappings can declare a foreign key with zero, one or two navigation fields. A unique foreign key supports one-to-one relationships. [External relationships](docs/mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales)
+- External mappings can declare a foreign key with zero, one or two navigation fields. A unique foreign key supports one-to-one relationships. [External relationships](docs/mapeo-externo-de-entidades.md#relationships-with-optional-navigation-fields)
 
-- External entity configurations support `has_tenant`, `has_audit` and `has_soft_delete`. Snapshot exports include the policy columns, and mapped CRUD uses context values for them. [Configuration and migrations](docs/mapeo-externo-de-entidades.md#migraciones-y-políticas-de-mapas-externos)
+- External entity configurations support `has_tenant`, `has_audit` and `has_soft_delete`. Snapshot exports include the policy columns, and mapped CRUD uses context values for them. [Configuration and migrations](docs/mapeo-externo-de-entidades.md#migrations-and-policy-configuration)
 
-- External mappings can opt into `MappedDbSet::insert`, `update` and `delete` with `writable`. SQL Server returns generated keys and rowversions, and a rejected materialization rolls back the write. [Mapped writes](docs/mapeo-externo-de-entidades.md#escritura-de-modelos-externos)
+- External mappings can opt into `MappedDbSet::insert`, `update` and `delete` with `writable`. SQL Server returns generated keys and rowversions, and a rejected materialization rolls back the write. [Mapped writes](docs/mapeo-externo-de-entidades.md#write-externally-mapped-models)
 
-- A derived context can combine `MappedDbSet<M>` and `DbSet<E>`. Mapped queries return the domain model from `first()` and `all()`. [Mapped reads](docs/mapeo-externo-de-entidades.md#consultas-desde-dbcontext)
+- A derived context can combine `MappedDbSet<M>` and `DbSet<E>`. Mapped queries return the domain model from `first()` and `all()`. [Mapped reads](docs/mapeo-externo-de-entidades.md#query-from-a-context)
 
-- `#[entity_mapping(Model)]` generates typed column selectors, metadata and row materialization from an infrastructure configuration. Domain factories can validate private state. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-generado-disponible)
+- `#[entity_mapping(Model)]` generates typed column selectors, metadata and row materialization from an infrastructure configuration. Domain factories can validate private state. [External mapping](docs/mapeo-externo-de-entidades.md#generate-the-mapping)
 
-- External configurations can declare keys and column options with typed selectors such as `Employee::id`. The selectors reuse query predicates and preserve renamed SQL columns. [Fluent configuration](docs/mapeo-externo-de-entidades.md#configuración-fluida-disponible)
+- External configurations can declare keys and column options with typed selectors such as `Employee::id`. The selectors reuse query predicates and preserve renamed SQL columns. [Fluent configuration](docs/mapeo-externo-de-entidades.md#configure-typed-properties)
 
-- Infrastructure can implement `EntityMapping` to materialize an external domain model from a row. `DerivedMapping<E>` adapts existing entities to the same read contract. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-manual-disponible)
+- Infrastructure can implement `EntityMapping` to materialize an external domain model from a row. `DerivedMapping<E>` adapts existing entities to the same read contract. [External mapping](docs/mapeo-externo-de-entidades.md#implement-a-map-manually)
 
-- `DbSet::insert` accepts dependent collections declared with `#[orm(relation = Order::Lines)]` on an input field. It returns the inserted parent and children with generated keys and values. [Immediate graph inserts](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
+- `DbSet::insert` accepts dependent collections declared with `#[orm(relation = Order::Lines)]` on an input field. It returns the inserted parent and children with generated keys and values. [Immediate graph inserts](docs/relaciones-y-escritura-de-grafos.md#create-an-order-with-insert)
 
-- Include queries support `first_tracked()`. Edits to loaded native navigations participate in `save_changes()`, including filtered collections and optional references. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+- Include queries support `first_tracked()`. Edits to loaded native navigations participate in `save_changes()`, including filtered collections and optional references. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#create-or-edit-with-save_changes)
 
-- `add_tracked(order)` now includes new dependents in native `has_many` vectors when saving an Added root. Generated IDs and foreign keys are returned on `order.lines`. [Example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+- `add_tracked(order)` now includes new dependents in native `has_many` vectors when saving an Added root. Generated IDs and foreign keys are returned on `order.lines`. [Example](docs/relaciones-y-escritura-de-grafos.md#create-or-edit-with-save_changes)
 
-- A single `save_changes()` inserts explicitly tracked parents and children with generated keys. A confirmed rollback restores pending entries for retry. [Example](docs/relaciones-y-escritura-de-grafos.md#disponible-con-registro-explícito)
+- A single `save_changes()` inserts explicitly tracked parents and children with generated keys. A confirmed rollback restores pending entries for retry. [Example](docs/relaciones-y-escritura-de-grafos.md#register-tracked-children-explicitly)
 
 - Native `Option<T>` and `Vec<T>` navigations load through `include`, `joined` and chained `then` with the same SQL and visibility policies as wrappers. [Examples](docs/navigation.md#native-navigation-fields)
 
@@ -77,9 +77,11 @@ The source references below correspond to the commit recorded in each published
 ## [0.2.0-rc.2] - 2026-05-22
 
 Pre-release focused on stabilization and hardening after the `0.2.0-rc.1`
-candidate. This cut closes Etapas 25 to 29. [Tagged source](https://github.com/Estebanarteaga94/mssql-orm/tree/v0.2.0-rc.2)
+candidate. This cut closes Stages 25 to 29. [Tagged source](https://github.com/Estebanarteaga94/mssql-orm/tree/v0.2.0-rc.2)
 
-### Etapa 25: Generated SQL And Public AST Hardening
+<a id="etapa-25-generated-sql-and-public-ast-hardening"></a>
+
+### Stage 25: Generated SQL And Public AST Hardening
 
 - Hardened dynamic SQL function expressions by replacing
   `Expr::function(name, args)` with allowlisted functions or strict identifier
@@ -93,7 +95,9 @@ candidate. This cut closes Etapas 25 to 29. [Tagged source](https://github.com/E
 - Removed dynamic include alias leaks by moving away from leaked `&'static str`
   aliases.
 
-### Etapa 26: Raw SQL, Parameters And Retry Hardening
+<a id="etapa-26-raw-sql-parameters-and-retry-hardening"></a>
+
+### Stage 26: Raw SQL, Parameters And Retry Hardening
 
 - Replaced raw placeholder byte scanning with tokenizer-aware validation that
   ignores literals, quoted identifiers and comments.
@@ -102,14 +106,18 @@ candidate. This cut closes Etapas 25 to 29. [Tagged source](https://github.com/E
 - Added regression coverage for placeholder-looking text that is not an actual
   parameter.
 
-### Etapa 27: Transaction And Connection Hardening
+<a id="etapa-27-transaction-and-connection-hardening"></a>
+
+### Stage 27: Transaction And Connection Hardening
 
 - Prevented accidental interleaving through cloned direct `SharedConnection`
   handles while a direct transaction is active.
 - Redacted secrets from connection configuration debug output and narrowed exposure
   of full connection strings.
 
-### Etapa 28: Migration And Script Hardening
+<a id="etapa-28-migration-and-script-hardening"></a>
+
+### Stage 28: Migration And Script Hardening
 
 - Centralized SQL string literal escaping for migration script generation.
 - Marked raw migration fragments such as custom SQL types, defaults and computed
@@ -117,7 +125,9 @@ candidate. This cut closes Etapas 25 to 29. [Tagged source](https://github.com/E
 - Replaced semicolon-based SQL script splitting with tokenizer-aware script
   splitting that respects literals, comments and `GO` batches.
 
-### Etapa 29: Errors, SQL Server Types And Release Hygiene
+<a id="etapa-29-errors-sql-server-types-and-release-hygiene"></a>
+
+### Stage 29: Errors, SQL Server Types And Release Hygiene
 
 - Introduced richer structured `OrmError` variants while preserving useful
   display messages.
@@ -127,7 +137,7 @@ candidate. This cut closes Etapas 25 to 29. [Tagged source](https://github.com/E
 - Aligned workspace versions, README install snippets, lockfiles and release
   text for `0.2.0-rc.2`.
 
-The future Etapa 21+ tracking roadmap remains lower priority than this
+The future Stage 21+ tracking roadmap remains lower priority than this
 stabilization release.
 
 ## [0.2.0-rc.1] - 2026-05-17
@@ -135,7 +145,9 @@ stabilization release.
 Pre-release focused on stabilizing existing experimental or blocked surfaces
 and adding typed aggregations. [Packaged source](https://github.com/Estebanarteaga94/mssql-orm/tree/086576a)
 
-### Etapa 20: Navigation Properties
+<a id="etapa-20-navigation-properties"></a>
+
+### Stage 20: Navigation Properties
 
 - Navigation properties are part of the `0.2.0-rc.1` surface.
 - `Navigation<T>`, `Collection<T>`, `LazyNavigation<T>`, and
@@ -175,7 +187,9 @@ and adding typed aggregations. [Packaged source](https://github.com/Estebanartea
 - Keep lazy loading as opt-in state only unless a future explicit async loader
   with a context-bearing value is designed and validated.
 
-### Etapa 21: Tracking Stabilization
+<a id="etapa-21-tracking-stabilization"></a>
+
+### Stage 21: Tracking Stabilization
 
 - Audit public surfaces that had been marked as experimental, pending
   verification, or deferred. Initial inventory is recorded in
@@ -190,7 +204,9 @@ and adding typed aggregations. [Packaged source](https://github.com/Estebanartea
   relationship persistence beyond explicit join entities, and composite primary
   key tracking remain future roadmap items.
 
-### Etapa 22: Transactions From Pool
+<a id="etapa-22-transactions-from-pool"></a>
+
+### Stage 22: Transactions From Pool
 
 - Stabilize transactions for contexts created from pools by pinning one physical connection for the full transaction closure.
 - Preserve the current `db.transaction(...)` API for direct connections while adding support for `SharedConnection::Pool`.
@@ -199,7 +215,9 @@ and adding typed aggregations. [Packaged source](https://github.com/Estebanartea
 - The pooled transaction path is implemented behind `pool-bb8`: `SharedConnection::Pool` acquires one owned pooled connection, installs it as the pinned transaction connection, reuses it through `SharedConnection::lock()`, disables retry for the transaction scope, restores retry and clears the pinned slot after commit, rollback, closure errors, `save_changes()` errors, and transaction setup/finish cleanup paths.
 - Coverage now includes pool-backed commit, rollback and nested-transaction rejection, `save_changes()` with tenant/audit/soft_delete/tracking inside a pooled transaction, cleanup after a `save_changes()` error, and unit coverage for artificial `BEGIN`, `COMMIT`, and `ROLLBACK` cleanup plans.
 
-### Etapa 23: Migration Downgrade
+<a id="etapa-23-migration-downgrade"></a>
+
+### Stage 23: Migration Downgrade
 
 - Safe `sql-orm-cli database downgrade` workflow is implemented using existing `down.sql`, migration history and checksums, with explicit targets and clear errors for non-reversible migrations.
 - `database downgrade --target <MigrationId|0>` generates a reviewable SQL script by default.
@@ -208,7 +226,9 @@ and adding typed aggregations. [Packaged source](https://github.com/Estebanartea
 - Downgrade fails clearly when `down.sql` is missing, `up.sql` is missing, checksum validation fails, migrations are missing locally, or a migration has no executable reversible payload.
 - Filesystem/CLI behavior is covered by unit tests, and the opt-in SQL Server test validates the real `database update --execute` to `database downgrade --execute` roundtrip when `SQL_ORM_TEST_CONNECTION_STRING` is configured.
 
-### Etapa 24: Typed Aggregations
+<a id="etapa-24-typed-aggregations"></a>
+
+### Stage 24: Typed Aggregations
 
 - Added typed aggregation APIs for `exists` / `any`, `sum`, `avg`, `min`, and
   `max`.

@@ -1,5 +1,5 @@
 site_name: sql-orm
-site_description: Guía del ORM de Rust para SQL Server
+site_description: Rust ORM guide for SQL Server
 repo_url: https://github.com/Estebanarteaga94/sql-orm
 site_dir: target/guia
 strict: true
@@ -10,12 +10,12 @@ validation:
     anchors: warn
 theme:
   name: material
-  language: es
+  language: en
   features:
     - navigation.footer
 plugins:
   - search:
-      lang: [es, en]
+      lang: en
 markdown_extensions:
   - tables
   - fenced_code

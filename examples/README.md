@@ -6,7 +6,7 @@ This directory contains runnable examples for `sql-orm`.
 
 - [External mapping](external-mapping/README.md) maps a dependency-free domain crate, migrates a mixed context and edits a tracked department with its employees.
 
-- [Order graph](../crates/sql-orm/examples/order_graph.rs) creates an order with its lines through both write APIs, edits a filtered collection and explicitly deletes a line. [Run the example](../docs/relaciones-y-escritura-de-grafos.md#ejemplo-ejecutable)
+- [Order graph](../crates/sql-orm/examples/order_graph.rs) creates an order with its lines through both write APIs, edits a filtered collection and explicitly deletes a line. [Run the example](../docs/relaciones-y-escritura-de-grafos.md#run-the-example)
 
 - [`todo-app`](todo-app/README.md): async web-style example with a relational domain, public query builder usage, HTTP handlers, optional pooling, health checks, and migration snapshot export.
 

@@ -1,54 +1,66 @@
-# Revisión de la documentación pública de `sql-orm`
+<a id="revisión-de-la-documentación-pública-de-sql-orm"></a>
 
-Revisión del 8 de diciembre de 2026 sobre el commit `67d9924`, contrastado con la etiqueta `v0.2.0-rc.2`. DOC-001 corrigió los hallazgos 1 y 5. DOC-003 documentó las garantías y políticas de los hallazgos 3 y 4. DOC-002 completó el recorrido desde una base vacía del hallazgo 2. Las cinco observaciones siguientes describen el commit revisado. Para el comportamiento vigente, consulta el [quickstart](quickstart.md), las [garantías de lectura por versión](query-builder.md#read-guarantees-by-version) y la [guía de navegación](navigation.md).
+# Public documentation review
 
-## 1. Identificar la versión que ofrece cada capacidad
+Review of commit `67d9924` on December 8, 2026, compared with `v0.2.0-rc.2`. DOC-001 addressed findings 1 and 5, DOC-002 verified the empty-database walkthrough, and DOC-003 documented the read and policy guarantees in findings 3 and 4. The observations below refer to the reviewed commit. For current behavior see the [quickstart](quickstart.md), [version-specific read guarantees](query-builder.md#read-guarantees-by-version) and [navigation guide](navigation.md).
 
-El README recomienda instalar `0.2.0-rc.2` y anuncia que `save_changes()` puede insertar un dependiente al modificar una relación rastreada. El changelog atribuye ese comportamiento a `0.2.0-rc.1`. Sin embargo, `git show v0.2.0-rc.2:README.md` identifica la persistencia de grafos como pendiente. La inserción de dependientes y la desvinculación de relaciones opcionales llegaron después de esa etiqueta, en `f9c06c0` y `451fe4a`. [README](../README.md#current-limits) · [Changelog](../CHANGELOG.md)
+<a id="1-identificar-la-versión-que-ofrece-cada-capacidad"></a>
 
-También difieren las indicaciones sobre transacciones. La política de seguridad presenta las transacciones con pool como bloqueadas y la guía de publicación todavía describe el estado de `0.1.0`. La guía de transacciones documenta cómo `pool-bb8` reserva una conexión física durante la transacción. [Política de seguridad](../SECURITY.md#current-limits) · [Guía de publicación](../RELEASE.md) · [Transacciones](transactions.md#pool-support)
+## 1. Identify the release that supplies each feature
 
-**Criterio de cierre.** Cada capacidad que el README ofrece con la versión de instalación se puede localizar en su etiqueta. Los cambios posteriores figuran en `Unreleased`. Las guías de seguridad y publicación remiten al mismo contrato de transacciones.
+The README recommended rc.2 while describing dependent insertion through tracked relationships. The changelog attributed the behavior to rc.1, but the tagged rc.2 README still listed graph persistence as pending. Dependent insertion and optional unlinking landed after the tag in `f9c06c0` and `451fe4a`. [README](../README.md#current-limits) · [Changelog](../CHANGELOG.md)
 
-## 2. Completar el primer recorrido desde una base vacía
+The security policy described pooled transactions as blocked while release guidance still described 0.1.0. The transaction guide explained how `pool-bb8` reserves a physical connection for the transaction. [Security policy](../SECURITY.md#current-limits) · [Release guidance](../RELEASE.md) · [Transactions](transactions.md#pool-support)
 
-El quickstart define `sales.customers` y pasa de la conexión al primer `insert` sin crear el esquema ni la tabla. Después elimina la fila antes de enseñar la consulta que permitiría recuperarla. En el README, el primer filtro utiliza `User::active`, aunque la definición anterior de `User` solo declara `id`, `email` y `name`. [Quickstart](quickstart.md) · [Modelo del README](../README.md#quick-example) · [Filtro del README](../README.md#query-builder)
+**Acceptance.** Trace each advertised released feature to its tag. Record post-tag changes under Unreleased and align the security and release guides with the transaction contract.
 
-**Criterio de cierre.** Desde un proyecto Rust nuevo y una base SQL Server vacía, el lector puede definir el modelo, generar y aplicar la migración, insertar una fila, recuperarla por su clave, actualizarla y eliminarla. La guía muestra el resultado esperado de la lectura y el código publicado se compila como parte de la validación. [Flujo de migraciones](migrations.md#recommended-flow)
+<a id="2-completar-el-primer-recorrido-desde-una-base-vacía"></a>
 
-## 3. Explicar qué garantiza el constructor de consultas
+## 2. Complete the first project from an empty database
 
-El README anuncia consultas tipadas. La guía especializada recoge tres detalles que afectan a consultas habituales y que conviene mostrar junto al primer ejemplo.
+The quickstart declared `sales.customers` and inserted before creating the schema. It deleted the row before demonstrating the lookup. The README filtered on `User::active` even though its model declared only ID, email and name. [Quickstart](quickstart.md) · [Model](../README.md#quick-example) · [Filter](../README.md#query-builder)
 
-| Intención | Comportamiento del commit revisado |
+**Acceptance.** A new Rust project and empty database can generate and apply a migration, insert, retrieve by key, update and delete a row. Show the expected read result and compile the published example. [Migration workflow](migrations.md#recommended-flow)
+
+<a id="3-explicar-qué-garantiza-el-constructor-de-consultas"></a>
+
+## 3. Explain query builder guarantees
+
+The README advertised typed queries. Three behaviors from the specialized guide affected everyday usage at the reviewed commit.
+
+| Intent | Behavior at the reviewed commit |
 | --- | --- |
-| Buscar filas con un campo nulo | `is_null()` produce `IS NULL`. Con `.eq(None::<i64>)` se compara el campo con un parámetro nulo y se pierden las filas que se pretendía recuperar. |
-| Limitar filas con `take(n)` | El compilador exige `ORDER BY` para emitir `OFFSET/FETCH`. Si varias filas empatan, añadir una clave única al orden permite elegirlas de forma determinista. |
-| Recuperar una sola fila | `first()` devuelve una fila al consumidor, pero por sí solo deja el SQL sin límite. En una consulta simple, `order_by(...).take(1).first()` también limita el trabajo solicitado al servidor. |
+| Find nulls | `is_null()` emitted IS NULL. Equality against a bound null failed to match the intended rows. |
+| Limit rows | OFFSET/FETCH required ordering. Adding a unique tie-breaker gave deterministic selection. |
+| Read one row | First returned one row to the caller without an implicit SQL limit. In a simple query, ordering and taking one also limited server work. |
 
-**Criterio de cierre.** La introducción enlaza estos límites y muestra pares de expresiones Rust y SQL generado que el lector pueda contrastar con las pruebas del compilador. Los cambios de comportamiento propuestos continúan en las tareas de consultas. [Predicados](query-builder.md#predicates) · [Paginación](query-builder.md#pagination-and-limits) · [Primera fila](query-builder.md#first-row) · [Tareas de consultas](query-construction-tasks.md)
+**Acceptance.** Show Rust alongside generated SQL and link compiler tests. Follow proposed behavior changes through the task plan. [Predicates](query-builder.md#predicates) · [Pagination](query-builder.md#pagination-and-limits) · [First row](query-builder.md#first-row) · [Query tasks](query-construction-tasks.md)
 
-## 4. Mostrar dónde se aplican los filtros de tenant y borrado lógico
+<a id="4-mostrar-dónde-se-aplican-los-filtros-de-tenant-y-borrado-lógico"></a>
 
-La guía de políticas describe el filtrado de la entidad raíz. Para saber qué ocurre con las entidades relacionadas o con SQL escrito a mano, el consumidor debe consultar también las guías de navegación y SQL manual. Para entidades que declaran la política correspondiente, estas son las reglas de lectura con visibilidad predeterminada.
+## 4. Identify where tenant and soft-delete filters apply
 
-| Ruta de lectura | Aplicación de los filtros |
+The policy guide covered roots. Related targets and raw SQL required separate guides. The reviewed release used the following default visibility rules on policy-enabled models.
+
+| Read path | Policy behavior |
 | --- | --- |
-| Consulta de la entidad raíz | El ORM incorpora los predicados de tenant y de borrado lógico a la consulta efectiva. |
-| Relación cargada con `include` o `include_many` | El ORM incorpora los filtros de la entidad incluida al `ON` del join. Si se filtra la relacionada, la raíz se conserva y la navegación queda vacía. |
-| Join manual | La raíz conserva sus políticas. El consumidor debe escribir los filtros aplicables a la entidad unida. |
-| SQL manual con `raw<T>()` | El consumidor debe escribir los predicados de todas las entidades que intervienen. |
+| Root query | The ORM added tenant and soft-delete predicates to the effective query. |
+| Named singular or collection include | Target predicates went in ON. A hidden target left the visible root with an empty navigation. |
+| Manual join | Root policies remained active. The caller supplied target predicates. |
+| Raw SQL | The caller supplied predicates for every participating entity. |
 
-**Criterio de cierre.** La guía de políticas reúne esta matriz y muestra la misma relación mediante un include y un join manual, indicando qué predicados aporta el ORM y cuáles debe añadir el consumidor. [Políticas de entidad](entity-policies.md#tenant) · [Políticas en navegación](navigation.md#runtime-policies) · [SQL manual](raw-sql.md#tenant-and-soft-delete)
+**Acceptance.** Put the matrix and equivalent include and manual join examples in the policy guide. Identify the predicates supplied by each party. [Tenant policies](entity-policies.md#tenant) · [Navigation policies](navigation.md#runtime-policies) · [Raw SQL](raw-sql.md#tenant-and-soft-delete)
 
-## 5. Aclarar cuándo se escriben los cambios
+<a id="5-aclarar-cuándo-se-escriben-los-cambios"></a>
 
-La auditoría de estabilidad afirma en un mismo párrafo que el runtime carece de seguimiento de cambios en relaciones y que admite varias mutaciones con clave foránea simple. Esto dificulta elegir entre CRUD directo, tracking explícito y carga de relaciones. [Auditoría de estabilidad](stability-audit.md#audit-result)
+## 5. Explain when writes happen
 
-| Operación | Efecto observable |
+The stability audit described relationship tracking as absent and then listed supported single-key relationship changes in the same paragraph. This obscured the choice between direct CRUD, tracking and loading. [Stability audit](stability-audit.md#audit-result)
+
+| Operation | Observable behavior |
 | --- | --- |
-| `DbSet::update(...).await` | Ejecuta la actualización en esa llamada. Si hay una transacción explícita, la confirmación depende del resultado de la transacción. |
-| `find_tracked(...)`, modificar y llamar a `save_changes()` | La carga devuelve un valor rastreado. Un cambio efectivo en sus campos persistidos se escribe al guardar los cambios. |
-| `include(...)` o `include_many(...)` | Carga la relación. La carga por sí sola no registra el grafo para guardar futuras modificaciones. En el commit revisado, mutaciones explícitas de relaciones rastreadas con claves simples sí permiten insertar un dependiente, mover su FK o retirar una relación opcional mediante `SET NULL`. |
+| Direct `DbSet::update(...).await` | Sends the update at the call. An enclosing transaction controls final commit. |
+| `find_tracked(...)`, edit, then `save_changes()` | The context writes effective changes to persisted fields when saving. |
+| Ordinary include | Loads relationships. Explicit tracked operations at the reviewed commit could insert a dependent, move a single FK or unlink an optional relationship with SET NULL. |
 
-**Criterio de cierre.** La guía de persistencia ilustra las tres rutas, indica cuándo se emite SQL y especifica a partir de qué versión se admite cada mutación. El texto de la auditoría coincide con esos límites. [API pública](api.md) · [Tracking y navegación](tracking-stability.md#navigation-interaction) · [Pruebas de persistencia de relaciones](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+**Acceptance.** Show all three paths, when each emits SQL, and the first version supporting each mutation. Align the audit with these limits. [Public API](api.md) · [Tracking and navigation](tracking-stability.md#navigation-interaction) · [Persistence tests](../crates/sql-orm/tests/stage21_graph_runtime.rs)

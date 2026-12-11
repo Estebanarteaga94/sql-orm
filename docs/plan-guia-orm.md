@@ -1,158 +1,75 @@
-# Plan de la guía pública de sql-orm
+<a id="plan-de-la-guía-pública-de-sql-orm"></a>
 
-La entrega es una guía del ORM mantenida en Git, legible dentro de GitHub y navegable como un sitio de documentación. El README actual sirve de punto de partida para el inventario. La API pública, sus pruebas y las etiquetas determinan qué se puede enseñar en cada versión.
+# Public guide roadmap
 
-Hoy hay guías en español e inglés bajo `docs/`, ejemplos en `examples/` y documentación Rust en los crates. El prototipo Astro de `site/` está excluido de Git. La guía debe poder reconstruirse a partir de archivos versionados. Se propone español para el recorrido principal y se conservan los nombres públicos de Rust. `todo-app` sirve como consumidor de ejemplo.
+The guide lives in Git. Readers can follow the same menu on GitHub and on the generated documentation site. Write all documentation in English, including the guide, examples, API reference, design notes and releases. Use the public API, tests and release tags to establish which examples work with each version. The todo application is one consumer of the ORM.
 
-**Menú inicial para validar en DOC-007**
-
-- **Empezar** — instalación, primer proyecto y elección de versión.
-- **Modelar** — entidades, contexto, configuración, mapeo externo y claves.
-- **Consultar** — constructor, DTO, agregaciones, macros, SQL manual, relaciones y navegación.
-- **Guardar** — CRUD, tracking, grafos, concurrencia y políticas.
-- **Operar** — conexión, transacciones, diagnóstico, migraciones y CLI.
-- **Referencia** — API por versión, compatibilidad, límites, ejemplos y enlaces a rustdoc.
-
-Empezar por DOC-006 y DOC-007. Con el menú acordado, preparar la estructura y su validación mientras se actualizan los capítulos. El tablero local conserva el estado de ejecución. Las fichas siguientes definen los entregables y su evidencia de cierre.
-
-DOC-006 a DOC-008 verificadas localmente. La [portada](README.md) define el menú en Git y en la vista web. El [inventario](inventario-guia.md) vincula cada capítulo con evidencia y trabajo editorial pendiente. Se eligió MkDocs para renderizar las guías existentes desde Git; Astro sigue dedicado al prototipo local de portada. [Instrucciones de vista previa](../CONTRIBUTING.md#vista-previa-de-la-guía)
+The [guide home page](README.md) organizes chapters by reader intent. The [chapter inventory](inventario-guia.md) records the implementation evidence for each topic. Build the site from a clean checkout using the [preview instructions](../CONTRIBUTING.md#preview-the-guide). MkDocs renders the tracked Markdown. The local Astro prototype is independent of the published guide.
 
 ### DOC-006
 
-**Inventariar la API y auditar las páginas.**
-
-- **Dependencias.** ninguna.
-- **Entregable.** Cruzar el menú del README y los Markdown versionados con los exports de sql-orm, su prelude, derives, features, CLI y ejemplos de consumidor. Registrar página, capacidad, versión, evidencia y acción: conservar, corregir, crear, fusionar o archivar.
-- **Aceptación.** Cada tema público tiene destino. Cada afirmación dudosa tiene una prueba, firma o etiqueta por comprobar. Incluir métodos eliminados, alias compatibles y diferencias entre main y la última versión publicada.
+**Inventory the API and audit the pages.** Compare the README and tracked pages with exports, the prelude, derives, features, CLI commands and consumer examples. Record the destination, version, evidence and editorial action for each capability. Account for removed methods, compatible aliases and differences between the latest release and main. The [inventory](inventario-guia.md) records the initial audit.
 
 ### DOC-007
 
-**Diseñar el menú y los recorridos.**
-
-- **Dependencias.** DOC-006.
-- **Entregable.** Convertir el inventario en un árbol por intención del lector. Definir títulos, rutas estables, vocabulario español y correspondencia con las páginas anteriores.
-- **Aceptación.** Desde la portada se puede localizar cómo empezar desde cero, mapear un dominio existente, cargar hijos, guardar un grafo y aplicar una migración. Cada tema tiene una página canónica.
+**Design the menu and reader journeys.** Depends on DOC-006. Give each topic a canonical page and stable route. Use consistent English terminology. Readers must be able to find installation, external mapping, child loading, graph writes and migrations from the [guide home page](README.md).
 
 ### DOC-008
 
-**Construir la guía navegable desde Git.**
-
-- **Dependencias.** DOC-007.
-- **Entregable.** Versionar la portada, el menú, los enlaces relativos y la configuración necesaria para generar una vista web desde los mismos Markdown. Evaluar el prototipo Astro local y elegir la solución más sencilla de mantener.
-- **Aceptación.** Un clon limpio permite recorrer la guía en GitHub y construir una vista previa con un comando documentado. La vista web incluye menú lateral, índice de página, anterior/siguiente y navegación usable en móvil y con teclado.
+**Build the navigable guide from Git.** Depends on DOC-007. Track the home page, relative links, menu and site configuration. A clean checkout must support both GitHub navigation and a documented local build. Verify the sidebar, page contents, previous and next links, keyboard access and mobile navigation.
 
 ### DOC-009
 
-**Rehacer instalación y primer recorrido.**
-
-- **Dependencias.** DOC-006, DOC-007.
-- **Entregable.** Cubrir requisitos, configuración mínima, instalación de biblioteca y CLI compatibles, primera entidad, contexto, migración, CRUD y errores de conexión frecuentes. Dar entradas identificables para la versión publicada y main.
-- **Aceptación.** Un consumidor nuevo reproduce el recorrido con una base SQL Server vacía y obtiene la fila esperada. Los ejemplos indican la versión y las variables necesarias.
-
-Verificada localmente. El [primer recorrido](quickstart.md) documenta las dos bases vacías: con los paquetes publicados se comprobó el CRUD de Ana y con el checkout se comprobó la edición de Ana María a través del departamento. La [instalación](use-without-downloading.md) identifica el origen del ORM y de la CLI.
+**Rebuild installation and the first project.** Depends on DOC-006 and DOC-007. Cover prerequisites, compatible library and CLI versions, the first entity and context, migrations, CRUD and connection troubleshooting. The [quickstart](quickstart.md) was checked against two empty SQL Server databases. The released consumer inserted, read, updated and deleted Ana. The main consumer updated Ana María through her department. The [installation guide](use-without-downloading.md) identifies the dependency source for each path.
 
 ### DOC-010
 
-**Explicar modelos, contexto y mapeo externo.**
-
-- **Dependencias.** DOC-007.
-- **Entregable.** Cubrir tipos Rust/SQL Server, nulabilidad, PK, identity, índices, columnas generadas y configuración mediante derive o mapas en infraestructura. Mostrar registro de sets, contexto mixto y materialización de campos privados.
-- **Aceptación.** El lector puede definir el mismo modelo con derive y con dominio independiente. Los ejemplos compilan y el esquema generado coincide con las columnas y claves descritas.
-
-Verificada localmente. La [guía de modelado](code-first.md) contrasta dos declaraciones de la tabla de empleados. Se comprobaron metadatos, snapshots, materialización y paridad de consultas en SQL Server, además de exportar el snapshot del contexto mixto.
+**Explain models, contexts and external mappings.** Depends on DOC-007. Cover Rust and SQL Server types, nullability, keys, identity columns, indexes and generated values. Show set registration, mixed contexts and private-field materialization. The [modeling guide](code-first.md) maps the same employee table with derive and with an external map. Verification covered metadata, snapshots, materialization, query parity on SQL Server and snapshot export from the mixed context.
 
 ### DOC-011
 
-**Documentar consultas, DTO y agregaciones.**
-
-- **Dependencias.** DOC-007.
-- **Entregable.** Explicar composición desde query(), filtros, nulos, alias, joins, orden, páginas, proyecciones, grupos, agregados, subconsultas e inspección. Indicar dónde se propagan errores y qué forma devuelve cada terminal.
-- **Aceptación.** Una consulta paginada y un reporte agrupado se contrastan con sus filas, parámetros y límites. La referencia remite a ejemplos compilables de entidad, grafo, DTO y grupo.
+**Document queries, DTOs and aggregates.** Depends on DOC-007. Explain composition from `query()`, nulls, aliases, joins, ordering, pagination, projections, groups, aggregates, subqueries and inspection. Identify execution errors and terminal result shapes. The [query guide](query-builder.md), [projections](projections.md) and [aggregate reports](aggregations.md) link to compiled examples. Verification covered paginated graphs, DTO aliases and parameters, and grouped report rows on SQL Server.
 
 ### DOC-012
 
-**Documentar macros y SQL manual.**
-
-- **Dependencias.** DOC-007.
-- **Entregable.** Explicar query!, sql!, SQL parametrizado, lectura tipada y ejecución de comandos. Detallar gramática admitida, features, catálogo cuando corresponda, diagnósticos y políticas a cargo del consumidor.
-- **Aceptación.** Contrastar una consulta fluida con su macro; incluir un error de compilación reproducible, un parámetro ligado y un caso de SQL manual. Cada ejemplo indica qué se verifica al compilar y al ejecutar.
+**Document macros and raw SQL.** Depends on DOC-007. Compare a fluent query with `query!`. Cover `sql!`, parameter binding, typed reads and command execution. Explain grammar, features, catalogs, diagnostics and caller-managed policies. Include a reproducible compile error and a raw SQL example. Identify what is checked during compilation and what requires execution.
 
 ### DOC-013
 
-**Integrar relaciones y navegación en el menú.**
-
-- **Dependencias.** DOC-010, DOC-011.
-- **Entregable.** Reutilizar las guías de REL-011–014 y DOC-004–005. Cubrir FK con cero, una o dos navegaciones, cardinalidades, entidad intermedia, Option/Vec, wrappers, include/then/joined, entry.load y límites por tipo de mapa.
-- **Aceptación.** Un caso muestra las raíces y los hijos que devuelven where_has, where_missing e include_filtered. El lector encuentra los métodos compatibles y las diferencias de alias y visibilidad desde la misma página.
+**Integrate relationships and navigation.** Depends on DOC-010 and DOC-011. Build on REL-011 through REL-014 and DOC-004 through DOC-005. Cover foreign keys with zero, one or two navigation fields, cardinality, link entities, optional references, collections, wrappers, loading strategies and explicit loading. Show the roots and children returned by `where_has`, `where_missing` and `include_filtered`. Identify alias, visibility and mapping limits.
 
 ### DOC-014
 
-**Explicar escrituras, tracking y grafos.**
-
-- **Dependencias.** DOC-010, DOC-013.
-- **Entregable.** Distinguir CRUD directo, Insertable/Changeset, seguimiento, save_changes, concurrencia y transacciones de escritura de grafos. Mostrar orden con líneas nuevas, edición parcial, desvinculación y eliminación.
-- **Aceptación.** Ejemplos ejecutables demuestran cuándo se envía SQL, cómo se propagan las claves y qué queda tras rollback. Indicar capacidades de claves compuestas y diferencias entre mapas y derive por operación.
+**Explain writes, tracking and graphs.** Depends on DOC-010 and DOC-013. Compare direct CRUD, insert and update payloads, tracking, `save_changes`, concurrency and graph transactions. Use an order with new lines to demonstrate key propagation, partial edits, unlinking, deletion and rollback. Identify when each operation sends SQL and which mappings and key shapes it supports.
 
 ### DOC-015
 
-**Documentar políticas y auditoría.**
-
-- **Dependencias.** DOC-010, DOC-013.
-- **Entregable.** Explicar declaración y activación de tenant, soft delete y auditoría. Organizar la referencia por lectura o escritura y mostrar cómo interactúan con joins, includes, tracking y SQL manual.
-- **Aceptación.** Una matriz de operaciones identifica quién suministra los predicados y valores. Los ejemplos verifican un destino oculto, una raíz visible y una escritura con auditoría.
+**Document policies and auditing.** Depends on DOC-010 and DOC-013. Explain how to declare and activate tenant, soft-delete and audit policies. For reads and writes, identify who supplies predicates and values. Verify a hidden target, a visible root and an audited write. Include joins, eager loading, tracking and raw SQL.
 
 ### DOC-016
 
-**Documentar conexión, transacciones y operación.**
-
-- **Dependencias.** DOC-009.
-- **Entregable.** Cubrir conexión directa y pool, features, ciclo de vida del contexto, timeouts, retry, tracing, consultas lentas, health y clasificación de errores. Indicar cómo observar SQL y parámetros según la configuración.
-- **Aceptación.** Un consumidor reproduce una transacción con commit y rollback. La guía distingue las opciones de conexión de las opciones por consulta y enlaza los errores frecuentes con un diagnóstico verificable.
+**Document connections, transactions and diagnostics.** Depends on DOC-009. Cover direct and pooled connections, features, context lifetime, timeouts, retries, tracing, slow queries, health and errors. Demonstrate commit and rollback, explain where SQL and parameters can be inspected, and tie common failures to reproducible checks.
 
 ### DOC-017
 
-**Reconstruir la guía de migraciones y CLI.**
-
-- **Dependencias.** DOC-009, DOC-010.
-- **Entregable.** Explicar snapshots, creación, revisión de SQL, aplicación, historial y downgrade. Documentar opciones y versiones del CLI, cambios destructivos y diferencias entre generar y ejecutar.
-- **Aceptación.** Desde una base desechable, reproducir alta, actualización y reversión; cotejar cada comando con la ayuda de la versión indicada y el estado resultante del esquema.
+**Rebuild the migration and CLI guide.** Depends on DOC-009 and DOC-010. Cover snapshots, migration generation, SQL review, execution, history, destructive changes and downgrade. Reproduce creation, update and rollback on a disposable database. Verify each command against the stated CLI version and resulting schema.
 
 ### DOC-018
 
-**Crear referencia por versión y guía de migración.**
-
-- **Dependencias.** DOC-006, DOC-011, DOC-013.
-- **Entregable.** Publicar una matriz de capacidades, features y límites con enlaces a etiquetas, changelog, rustdoc y pruebas. Documentar métodos sustituidos, compatibles y retirados con ejemplos antes/después.
-- **Aceptación.** Cada diferencia detectada en el inventario tiene versión o estado Unreleased y alternativa cuando exista. El lector puede averiguar qué código compila con su dependencia instalada.
+**Publish a version and upgrade reference.** Depends on DOC-006, DOC-011 and DOC-013. Build a feature and compatibility matrix with links to tags, changelog, rustdoc and tests. Give before-and-after examples for replaced methods and list retained aliases and removals. Assign each difference to a release or Unreleased and identify replacements where available.
 
 ### DOC-019
 
-**Migrar el contenido y preservar enlaces históricos.**
-
-- **Dependencias.** DOC-008, DOC-009 a DOC-018.
-- **Entregable.** Reducir el README a presentación e inicio del recorrido. Conectar las guías, READMEs de crates y ejemplos, rustdoc y documentos para contribuidores. Mover diseños y auditorías a un índice histórico.
-- **Aceptación.** Cada URL o ancla antigua del inventario tiene contenido vigente o una ruta explícita al reemplazo. El menú público no presenta una propuesta como capacidad disponible.
+**Migrate content and preserve historical links.** Depends on DOC-008 through DOC-018. Keep the root README as the entry point. Connect chapters, crate and example READMEs, rustdoc and contributor information. Index design proposals and audits separately. Each old URL or fragment in the inventory should lead to current content or its replacement.
 
 ### DOC-020
 
-**Automatizar la validación documental.**
-
-- **Dependencias.** DOC-008; ampliar al incorporar capítulos.
-- **Entregable.** Añadir a CI el build desde un checkout limpio y comprobaciones de menú, enlaces, anclas y páginas huérfanas. Asociar snippets a doctests, fixtures de compilación o pruebas SQL Server según el efecto que prometen.
-- **Aceptación.** Demostrar que un enlace roto y un ejemplo con una firma obsoleta hacen fallar el control correspondiente. Los recorridos publicado y main se prueban con la dependencia que anuncian.
+**Automate documentation checks.** Depends on DOC-008 and expands as chapters land. Build the guide in CI from a clean checkout. Check menu entries, links, fragments and orphan pages. Tie examples to doctests, compile fixtures or SQL Server tests as appropriate. Demonstrate failure on a broken link and on an obsolete signature. Test each walkthrough against its advertised dependency.
 
 ### DOC-021
 
-**Validar la guía completa y su distribución.**
-
-- **Dependencias.** DOC-019, DOC-020.
-- **Entregable.** Recorrer la guía en GitHub y en la vista web, revisar los flujos de inicio, navegación y actualización y documentar cómo se distribuye. Si se elige GitHub Pages, preparar su despliegue y la URL base del repositorio.
-- **Aceptación.** Verificar menú, enlaces profundos y recursos bajo la ruta real de publicación o vista previa. Registrar qué versión se validó y el enlace accesible al lector.
+**Validate the complete guide and its distribution.** Depends on DOC-019 and DOC-020. Walk through onboarding, navigation and upgrades on GitHub and the generated site. Document distribution. If GitHub Pages is selected, configure deployment and the repository base URL. Check resources and deep links under the actual preview or publication path and record the tested revision and reader URL.
 
 ### DOC-022
 
-**Integrar mantenimiento con PR y releases.**
-
-- **Dependencias.** DOC-018, DOC-020.
-- **Entregable.** Actualizar CONTRIBUTING y RELEASE con los pasos para mantener menú, ejemplos, matriz y changelog cuando cambien firmas, features, CLI o comportamiento. Identificar la fuente de cada dato que cambia con la versión.
-- **Aceptación.** Simular la sustitución de un método y el paso de Unreleased a una etiqueta: se identifican las páginas y pruebas afectadas y se conserva una referencia para usuarios de la versión anterior.
+**Integrate maintenance with pull requests and releases.** Depends on DOC-018 and DOC-020. Update contributor and release guidance for changes to signatures, features, CLI commands and behavior. Identify which source determines each versioned fact. Rehearse replacing a method and promoting Unreleased to a tag, checking affected pages, examples and references for users of the previous release.

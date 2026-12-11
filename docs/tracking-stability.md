@@ -83,7 +83,7 @@ A stable API must guarantee:
 - `save_changes()` is idempotent for `Unchanged` entities and for already
   synchronized tracked entries.
 
-The preferred direction for Etapa 21 is a context-owned registry. `Tracked<T>`
+The preferred direction for Stage 21 is a context-owned registry. `Tracked<T>`
 may remain a wrapper, but the unit of work must not depend on wrapper lifetime.
 
 ## Semver Guarantees
@@ -197,7 +197,7 @@ The final contract must be backed by tests for:
 - successful commit of multiple operations,
 - rollback after a mid-save error,
 - interaction with direct connections,
-- and the documented behavior for pooled contexts while Etapa 22 remains
+- and the documented behavior for pooled contexts while Stage 22 remains
   blocked.
 
 Partial persistence without documentation and tests is not acceptable.

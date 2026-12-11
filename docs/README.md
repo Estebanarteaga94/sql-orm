@@ -1,66 +1,80 @@
-# Guía de sql-orm
+<a id="guía-de-sql-orm"></a>
 
-sql-orm conecta modelos Rust con SQL Server. Una aplicación define sus entidades o sus mapas, registra los conjuntos en un contexto y construye consultas que se ejecutan al esperar un terminal como `.all().await?`.
+# sql-orm guide
 
-**Elige tu recorrido**
+sql-orm maps Rust models to SQL Server. Register entities or external mappings in a context, build a query on the corresponding set and await a terminal such as `.all().await?` to execute it.
 
-| Quiero… | Por dónde empezar |
+| I want to… | Start here |
 | --- | --- |
-| Crear una aplicación desde cero | [Instala la versión publicada](use-without-downloading.md) y [ejecuta tu primera migración y CRUD](quickstart.md). |
-| Usar modelos de dominio existentes | [Declara el mapa en infraestructura](mapeo-externo-de-entidades.md) y sigue el [ejemplo ejecutable](../examples/external-mapping/README.md). |
-| Cargar hijos en una consulta | [Elige la dirección de la relación](relationships.md) y [carga o filtra la colección](navigation.md). |
-| Guardar una orden con sus líneas | [Elige entre insertar de inmediato y guardar un grafo rastreado](relaciones-y-escritura-de-grafos.md). |
-| Aplicar cambios al esquema | [Genera la migración, revisa el SQL y aplica el cambio](migrations.md). |
+| Create an application | [Install the published release](use-without-downloading.md) and [run your first migration and CRUD operations](quickstart.md). |
+| Use an existing domain model | [Declare a mapping in infrastructure](mapeo-externo-de-entidades.md) and follow the [runnable example](../examples/external-mapping/README.md). |
+| Load related records | [Choose the relationship direction](relationships.md), then [load or filter a collection](navigation.md). |
+| Save an order and its lines | [Choose immediate insertion or a tracked graph](relaciones-y-escritura-de-grafos.md). |
+| Change the database schema | [Generate a migration, review the SQL and apply it](migrations.md). |
 
-El quickstart utiliza los paquetes `0.2.0-rc.2`. Las páginas que indican `main` describen el código de desarrollo. Consulta los [cambios posteriores a la etiqueta](../CHANGELOG.md#unreleased) antes de copiar un ejemplo a un proyecto con la versión publicada.
+The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the development branch. Check the [unreleased changes](../CHANGELOG.md#unreleased) when choosing an example for your version.
 
-## Empezar
+<a id="empezar"></a>
 
-- [Instalación desde otro proyecto](use-without-downloading.md)
-- [Primer proyecto con SQL Server](quickstart.md)
-- [Conceptos del ORM](core-concepts.md)
+## Get started
 
-## Modelar
+- [Installation](use-without-downloading.md)
+- [First project with SQL Server](quickstart.md)
+- [Core concepts](core-concepts.md)
 
-- [Configuración de entidades y contexto](configuracion.md)
-- [Entidades y esquema code-first](code-first.md)
-- [Mapeo externo de un dominio independiente](mapeo-externo-de-entidades.md)
-- [Claves foráneas y direcciones de una relación](relationships.md)
+<a id="modelar"></a>
 
-## Consultar
+## Modeling
 
-- [Constructor de consultas](query-builder.md)
-- [Proyecciones a DTO](projections.md)
-- [Agregaciones y grupos](aggregations.md)
-- [Carga de navegaciones](navigation.md)
-- [Consultas con query!](macro-consultas.md)
-- [SQL manual y comprobación de literales](raw-sql.md)
+- [Entity and context configuration](configuracion.md)
+- [Code-first models and schema](code-first.md)
+- [External domain mapping](mapeo-externo-de-entidades.md)
+- [Foreign keys and relationship directions](relationships.md)
 
-## Guardar
+<a id="consultar"></a>
 
-- [Seguimiento y unidad de trabajo](tracking-unit-of-work.md)
-- [Escritura de grafos](relaciones-y-escritura-de-grafos.md)
-- [Tenant, borrado lógico y auditoría](entity-policies.md)
+## Queries
 
-## Operar
+- [Query builder](query-builder.md)
+- [DTO projections](projections.md)
+- [Grouping and aggregation](aggregations.md)
+- [Loading navigations](navigation.md)
+- [Queries with query!](macro-consultas.md)
+- [Raw SQL and literal validation](raw-sql.md)
 
-- [Conexiones y transacciones](transactions.md)
-- [Migraciones y CLI](migrations.md)
+<a id="guardar"></a>
 
-## Referencia
+## Persistence
 
-- [API pública, CRUD y tipos operativos](api.md)
-- [Arquitectura y responsabilidades de los crates](architecture/overview.md)
-- [Alcance del seguimiento de cambios](tracking-stability.md)
+- [Change tracking and unit of work](tracking-unit-of-work.md)
+- [Writing entity graphs](relaciones-y-escritura-de-grafos.md)
+- [Tenancy, soft delete and auditing](entity-policies.md)
 
-## Diseño e historial
+<a id="operar"></a>
 
-- [Diseño del constructor](diseno-constructor-consultas.md)
-- [Extensiones de consultas](extensiones-consultas.md)
-- [Auditoría del repositorio](repository-audit.md)
-- [Auditoría de estabilidad](stability-audit.md)
-- [Revisión histórica de la documentación](revision-documentacion-orm.md)
-- [Plan de construcción de consultas](query-construction-tasks.md)
-- [Fichas de mejoras del ORM](tareas-mejoras-orm.md)
-- [Renovación de la guía](plan-guia-orm.md)
-- [Inventario editorial y evidencia por capítulo](inventario-guia.md)
+## Operations
+
+- [Connections and transactions](transactions.md)
+- [Migrations and CLI](migrations.md)
+
+<a id="referencia"></a>
+
+## Reference
+
+- [Public API and CRUD](api.md)
+- [Architecture and crate responsibilities](architecture/overview.md)
+- [Change tracking support](tracking-stability.md)
+
+<a id="diseño-e-historial"></a>
+
+## Design and history
+
+- [Query builder design](diseno-constructor-consultas.md)
+- [Query extensions](extensiones-consultas.md)
+- [Repository audit](repository-audit.md)
+- [Stability audit](stability-audit.md)
+- [Historical documentation review](revision-documentacion-orm.md)
+- [Query construction plan](query-construction-tasks.md)
+- [ORM improvement backlog](tareas-mejoras-orm.md)
+- [Public guide roadmap](plan-guia-orm.md)
+- [Chapter inventory and evidence](inventario-guia.md)

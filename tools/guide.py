@@ -46,7 +46,7 @@ class RepositoryLinks(Extension):
 def on_config(config):
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
     config.markdown_extensions.append(RepositoryLinks(set(tracked), config.repo_url.rstrip("/")))
-    menu = [{"Inicio": "README.md"}]
+    menu = [{"Home": "README.md"}]
     for line in (DOCS / "README.md").read_text().splitlines():
         if line.startswith("## "):
             section = []

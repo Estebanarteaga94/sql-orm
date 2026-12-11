@@ -1,6 +1,6 @@
 # Tracking Unit Of Work
 
-This document defines the target unit-of-work design for Etapa 21. It is the
+This document defines the target unit-of-work design for Stage 21. It is the
 implementation guide for replacing wrapper-lifetime persistence with a
 context-owned tracker.
 
@@ -10,7 +10,7 @@ does not claim that the runtime has already been stabilized.
 
 ## Editing included entities
 
-Use `query().include(...).first_tracked().await?` to register a root with the navigation paths actually read. The original values of the loaded rows are the baseline for `save_changes()`. A filtered collection can be edited or extended without loading its remaining rows. Reordering it produces zero writes. To delete a row, mark its tracked entry for deletion. A confirmed rollback restores pending edits for retry. [Usage and SQL Server coverage](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+Use `query().include(...).first_tracked().await?` to register a root with the navigation paths actually read. The original values of the loaded rows are the baseline for `save_changes()`. A filtered collection can be edited or extended without loading its remaining rows. Reordering it produces zero writes. To delete a row, mark its tracked entry for deletion. A confirmed rollback restores pending edits for retry. [Usage and SQL Server coverage](relaciones-y-escritura-de-grafos.md#create-or-edit-with-save_changes)
 
 ## Implementation Status
 
@@ -834,7 +834,7 @@ self-references remain outside this ordering guarantee in the current slice.
 The unit of work must be compatible with both direct connections and
 transaction contexts.
 
-The transaction slice of Etapa 21 is implemented for direct shared
+The transaction slice of Stage 21 is implemented for direct shared
 connections:
 
 - registry state is shared across context clones created by policy helpers and

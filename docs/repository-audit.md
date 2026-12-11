@@ -149,7 +149,7 @@ cargo audit
 
 ## Related Documents
 
-- [Revisión de la documentación pública del ORM](revision-documentacion-orm.md) — five findings on versioning, the quickstart, queries, policies, and persistence.
+- [Public documentation review](revision-documentacion-orm.md) — five findings on versioning, the quickstart, queries, policies, and persistence.
 - Core concepts: [core-concepts.md](core-concepts.md)
 - Public API guide: [api.md](api.md)
 - Quickstart: [quickstart.md](quickstart.md)

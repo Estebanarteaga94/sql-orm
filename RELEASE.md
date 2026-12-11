@@ -50,11 +50,11 @@ The macros crate has an optional dependency on the SQL Server compiler for
 
 - External mappings declare foreign keys independently of navigation fields. The SQL Server release suite checks required, optional and unique foreign keys. The snapshot test compares four navigation shapes and the mapped query tests materialize models from a separate domain crate. [External relationship tests](crates/sql-orm/tests/external_relationships.rs)
 
-- Immediate graph inserts propagate simple parent keys into mapped child inputs. The SQL Server release suite covers failure on the second child and rollback in an ambient transaction. [Insert mapping](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
+- Immediate graph inserts propagate simple parent keys into mapped child inputs. The SQL Server release suite covers failure on the second child and rollback in an ambient transaction. [Insert mapping](docs/relaciones-y-escritura-de-grafos.md#create-an-order-with-insert)
 
 - `first_tracked()` captures the included graph for editing through `save_changes()`. SQL Server coverage includes filtered dependents, reference changes, rowversion conflicts and rollback. [Integration test](crates/sql-orm/tests/stage21_graph_runtime.rs)
 
-- Tracked creation of native collections is covered by the SQL Server release suite, including empty collections, existing customer references and rollback followed by retry. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+- Tracked creation of native collections is covered by the SQL Server release suite, including empty collections, existing customer references and rollback followed by retry. [Tracked order example](docs/relaciones-y-escritura-de-grafos.md#create-or-edit-with-save_changes)
 
 - Explicitly tracked graphs now propagate generated parent keys in a single save. The release suite verifies tenant and audit policies, conflicting assignments and retry after rollback. [SQL Server graph fixture](crates/sql-orm/tests/stage21_graph_runtime.rs)
 

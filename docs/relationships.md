@@ -165,7 +165,7 @@ The existing methods remain available. Compatibility navigation joins use caller
 | Edit an existing line through its order | Load `Order::Lines` with `first_tracked().await?`, edit the loaded child and call `save_changes()`. A filtered include tracks the children actually loaded. |
 | Remove a relationship or delete a child | A nullable FK permits unlinking. A required FK needs a valid parent or an explicit delete. To delete a persisted line, mark it with `remove_tracked` and save. Removing an item from a vector alone does not request a SQL `DELETE`. |
 
-Ordinary `first` and `all` are read terminals. Graph writes require simple keys. `MappedDbSet::insert` writes the mapped root's scalar values. The tracked aggregate path handles its children. [Executable order example](../crates/sql-orm/examples/order_graph.rs) · [External graph writes and rollback](mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+Ordinary `first` and `all` are read terminals. Graph writes require simple keys. `MappedDbSet::insert` writes the mapped root's scalar values. The tracked aggregate path handles its children. [Executable order example](../crates/sql-orm/examples/order_graph.rs) · [External graph writes and rollback](mapeo-externo-de-entidades.md#track-and-write-external-graphs)
 
 ## Legacy String Syntax
 

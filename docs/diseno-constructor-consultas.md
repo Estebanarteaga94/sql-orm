@@ -1,8 +1,12 @@
-# Constructor de consultas: diseño y API en main
+<a id="constructor-de-consultas-diseño-y-api-en-main"></a>
 
-## Consultar hoy
+# Query builder design and the API on main
 
-Una orden puede tener líneas de varios productos. Esta consulta selecciona las órdenes que tienen al menos una línea del producto «shared» y carga **todas las líneas visibles** de cada orden seleccionada:
+<a id="consultar-hoy"></a>
+
+## Query on main
+
+An order can contain several products. Select orders that have at least one line for the shared product and load **all visible lines** on each qualifying order.
 
 ```rust
 let path = Order::Lines.then(Line::Product);
@@ -14,149 +18,163 @@ let orders = db.orders.query()
     .all().await?;
 ```
 
-Para seleccionar las órdenes sin coincidencias, usa `where_missing(path, predicado)?`. Una orden vacía cumple esa condición. Para conservar las órdenes y limitar **qué hijos se cargan**, usa `include_filtered(ruta, predicado)`. Una segunda llamada a `include` añade otra ruta desde la raíz. En un constructor ordinario, los predicados de relación devuelven `Result` en la llamada. Con `.composed()` puedes encadenarlos y consultar el error al inspeccionar o ejecutar. [Ejemplos de navegación](navigation.md) · [Contrato por constructor](query-builder.md#navigation-composition-on-main) · [Prueba en SQL Server](../crates/sql-orm/tests/stage20/nested_paths.rs)
+Use `where_missing(path, predicate)?` for orders with no match, including empty orders. Use `include_filtered` to retain orders and restrict which children are loaded. [Navigation composition](query-builder.md#navigation-composition-on-main) · [Navigation](navigation.md) · [Nested path tests](../crates/sql-orm/tests/stage20/nested_paths.rs)
 
-## Diseño original
+<a id="diseño-original"></a>
 
-Las secciones siguientes conservan los escenarios y alternativas que motivaron el constructor. Sus fragmentos ilustran la propuesta inicial. Para copiar una firma de la versión de desarrollo o consultar diferencias con rc.2, usa la [guía del constructor](query-builder.md). La [guía de la macro](macro-consultas.md) muestra el mismo caso con `query!`.
+## Original design
 
-## La regla de composición
+The remaining examples record the scenarios that motivated the design. For current signatures and rc.2 differences, use the [query builder guide](query-builder.md). The [macro proposal](macro-consultas.md) illustrates the same scenarios.
 
-`query()` inicia un plan diferido. Cada llamada indica qué filas interesan, qué relaciones cargar, cómo ordenar o qué forma devolver. Mientras el resultado siga siendo una entidad, añadir una relación debe conservar `filter`, `order_by`, `paginate`, `include`, `first` y `all`. La ejecución ocurre al esperar un terminal. Una cadena puede necesitar varias sentencias SQL y aun así tener un solo punto de ejecución para la aplicación.
+<a id="la-regla-de-composición"></a>
 
-Por ejemplo, en un catálogo de biblioteca, un libro tiene una editorial, muchos ejemplares y muchas reseñas. Cada ejemplar pertenece a una sede. Esta consulta pide un solo libro con su editorial y sus ejemplares:
+## Composition rule
+
+`query()` starts a deferred plan. Each call selects rows, relationships, ordering or a result shape. Adding a relationship to an entity query should preserve filters, ordering, pagination, includes and both terminals. Awaiting the terminal executes the plan, which can require multiple SQL statements.
+
+In a library catalog, a book has a publisher, copies and reviews. Each copy belongs to a branch. Request a single book with its publisher and copies.
 
 ```rust
-let libro = db.libros.query()
-    .filter(Libro::id.eq(id))
-    .include(Libro::editorial)
-    .include(Libro::ejemplares)
+let book = db.books.query()
+    .filter(Book::id.eq(id))
+    .include(Book::publisher)
+    .include(Book::copies)
     .first()
-    .await?; // Option<Libro>
+    .await?; // Option<Book>
 ```
 
-Un libro con doce ejemplares ocupa una posición y conserva los doce. Un libro sin ejemplares produce `Some(libro)` con la colección cargada y vacía. Una clave inexistente produce `None`. En la API anterior al selector tipado, `include_many::<Ejemplar>("ejemplares")?` devolvía un tipo que solo ofrecía `all()` como terminal. El consumidor tenía que extraer la primera raíz del vector. La propuesta conserva la cardinalidad que pidió el consumidor. [Constructor actual](../crates/sql-orm/src/dbset_query.rs)
+A book with twelve copies occupies one root position and retains all twelve. A book with no copies returns an entity with an empty collection. A missing key returns `None`. The older named collection loader offered only `all()`, forcing callers to take the first element of a vector. [Current implementation](../crates/sql-orm/src/dbset_query.rs)
 
-## Qué operaciones conserva cada resultado
+<a id="qué-operaciones-conserva-cada-resultado"></a>
 
-| Resultado del plan | Operaciones que deben seguir disponibles | Terminales y significado |
+## Operations by result shape
+
+| Result | Available composition | Terminal meaning |
 | --- | --- | --- |
-| Entidad raíz, con cero o más relaciones | Filtros, joins, orden, página e includes independientes o anidados | `all() → Vec<E>` y `first() → Option<E>`. La unidad de paginación del grafo es la raíz. |
-| Filas proyectadas a un DTO | Filtros y joins de los orígenes en ámbito, expresiones, orden y página | `select_as::<D>(...).all() → Vec<D>` y `first() → Option<D>`. Las columnas seleccionadas alimentan `FromRow`. |
-| Grupos | `filter` y joins sobre filas de entrada, `having` sobre grupos, proyección de claves y agregados, orden y página de grupos | `select_as::<D>(...).all()` o `first()` devuelven DTO de grupo. |
-| Escalar | Se elige sobre un plan de filas o una expresión agregada | `exists()`, `count()`, `count_distinct(col)`, `sum/avg/min/max` terminan la consulta. Para proyectar varios agregados se construye un único DTO. |
-| Valor ya materializado | Métodos normales de Rust; carga explícita si se decide hacer otra lectura | Un acceso a un campo de navegación nunca inicia E/S implícita. |
+| Root entity or graph | Filters, joins, ordering, pagination and direct or nested includes | `all()` returns a vector and `first()` an optional root. A graph page counts roots. |
+| DTO | In-scope joins, filters, expressions, ordering and pagination | `select_as::<D>(...)` supplies selected columns to `FromRow`. |
+| Group | Input filters and joins, group predicates, keys, aggregates, ordering and pagination | Each materialized DTO represents one group. |
+| Scalar | Choose a row plan or aggregate expression | Existence, counts and scalar aggregates terminate the query. Project multiple aggregates into one DTO. |
+| Materialized value | Ordinary Rust methods and explicit loading | Reading a navigation field performs no implicit I/O. |
 
-**Cambiar de forma requiere una decisión visible.** Una proyección parcial devuelve un DTO. Cargar un grafo y proyectar a la vez un DTO plano son instrucciones incompatibles en esta versión del diseño: se rechazan en cualquier orden y el diagnóstico indica usar un join y una proyección para obtener campos relacionados. Un grupo solo puede proyectar claves o agregados. Las operaciones incompatibles deben fallar al compilar Rust cuando el tipo lo permita, o al validar el plan antes de ejecutar. Ninguna llamada puede descartar trabajo anterior en silencio.
+A partial projection selects a DTO. Reject graph loading with a flat DTO in either order and explain how to join related fields. A group projects keys and aggregates. Incompatible operations must surface an error before sending SQL.
 
-**Elegir el terminal.** `find(id)` sigue siendo el atajo de `DbSet` para una clave simple. Si se han configurado relaciones o filtros, la ruta general es `filter(...).first()`. `first` devuelve como máximo una raíz y no comprueba unicidad. Si se añade `single()`, deberá distinguir cero, una y varias raíces y detectar el segundo resultado antes de cargar las colecciones. En reportes el resultado de `first` sería el primer grupo o DTO; no se aplican reglas de identidad de entidad a filas planas.
+`find(id)` remains a shortcut on the set. Use `filter(...).first()` when filters or includes are already present. First limits roots without verifying uniqueness. A proposed single-result check would distinguish zero, one and multiple roots before loading children. On reports, terminals count projected rows or groups.
 
-### Repetición, orden y reutilización
+<a id="repetición-orden-y-reutilización"></a>
 
-- Dos `filter` se combinan con `AND`. `and`, `or` y `not` conservan la agrupación explícita. Dos `having` se combinan de la misma forma en su propio ámbito.
-- Cada `order_by` añade un nivel de desempate. `include` acumula rutas; repetir una ruta idéntica se deduplica. Si dos configuraciones de la misma ruta son incompatibles, el diagnóstico identifica la ruta.
-- Una lista o tupla selecciona varias columnas o claves de agrupación a la vez. En el diseño nuevo, una segunda proyección completa se rechaza. Para una selección dinámica se construye la lista antes de `select_as` y se comprueba que satisface el DTO. La API legada conserva su comportamiento de reemplazo.
-- `take` y `paginate` fijan la ventana de resultados. En el diseño nuevo, configurar dos ventanas en el mismo ámbito es ambiguo y se rechaza. `first` sobre una página conserva su desplazamiento. Aplicar `group_by` o `distinct` tras paginar exige declarar si la página pertenece a un resultado intermedio mediante una subconsulta; mientras esa composición esté pendiente, se devuelve un error.
-- Una función puede recibir y devolver el constructor sin conexión adicional. Los filtros opcionales usan Rust ordinario. Un plan reutilizado para un listado y un total produce dos ejecuciones explícitas; se puede clonar la base antes de consumirla.
+### Repetition, ordering and reuse
+
+- Combine repeated filters with AND and preserve explicit predicate grouping. Combine successive HAVING predicates within group scope.
+- Append ordering criteria. Accumulate includes, deduplicate identical paths and diagnose incompatible settings on one path.
+- Select multiple columns or keys in a single list or tuple. Reject repeated full projections in the composed design. Build dynamic columns before selection and validate the DTO. Preserve legacy replacement behavior where documented.
+- Allow one window per scope. First on a page retains its offset. Grouping or applying distinct to an intermediate page requires an explicit scope or an error.
+- Pass or clone a deferred builder to share filters between a listing and a count. Each terminal executes its own query.
 
 ```rust
-let mut base = db.libros.query();
-if let Some(texto) = busqueda {
-    base = base.filter(Libro::titulo.contains(texto));
+let mut base = db.books.query();
+if let Some(text) = search {
+    base = base.filter(Book::title.contains(text));
 }
 let total = base.clone().count().await?;
-let pagina = base.include(Libro::ejemplares)
-    .order_by(Libro::titulo.asc())
-    .order_by(Libro::id.asc())
-    .paginate(PageRequest::new(numero, 20))
+let page = base.include(Book::copies)
+    .order_by(Book::title.asc())
+    .order_by(Book::id.asc())
+    .paginate(PageRequest::new(number, 20))
     .all().await?;
 ```
 
-## Relaciones, filtros y páginas
+<a id="relaciones-filtros-y-páginas"></a>
 
-El derive de entidad expondría símbolos de relación que conservan origen, destino y cardinalidad. `Libro::ejemplares` permite inferir FK y destino. Una ruta como `Libro::ejemplares.then(Ejemplar::sede)` mantiene explícita la navegación hija. Dos FK hacia la misma tabla se distinguen por la relación declarada. Una relación muchos a muchos puede recorrerse a través de una entidad de enlace explícita. La persistencia y el tracking del grafo siguen sus propios contratos.
+## Relationships, filters and pages
 
-**Filtrar al padre y cargar los hijos son operaciones distintas.** Para devolver libros con al menos un ejemplar disponible y mostrar *todos* sus ejemplares:
+A typed descriptor preserves source, target and cardinality. A nested path continues from the previous target. Distinguish multiple foreign keys to one table by their declared relationship. Model a many-to-many path through an explicit link entity.
+
+Select books with at least one available copy and load **all** their visible copies.
 
 ```rust
-let libros = db.libros.query()
-    .where_has(Libro::ejemplares, Ejemplar::disponible.eq(true))
-    .include(Libro::ejemplares.then(Ejemplar::sede))
-    .include(Libro::resenas)
-    .order_by(Libro::id.asc())
-    .paginate(PageRequest::new(numero, 20))
+let books = db.books.query()
+    .where_has(Book::copies, Copy::available.eq(true))
+    .include(Book::copies.then(Copy::branch))
+    .include(Book::reviews)
+    .order_by(Book::id.asc())
+    .paginate(PageRequest::new(number, 20))
     .all().await?;
 ```
 
-`where_has` representa un `EXISTS` correlacionado y conserva la cardinalidad de la raíz. Si se quieren *solo* los ejemplares disponibles como filas del resultado, se consulta `Ejemplar` con su filtro o se proyecta un DTO. Una colección deliberadamente parcial necesita un contrato propio que la distinga de una colección completamente cargada.
+A correlated EXISTS selects roots without multiplying them. To return available copies as rows, query copies directly or project a DTO. A partially loaded collection needs an explicit filtering contract.
 
-**Plan de ejecución propuesto.** Elegir las identidades de la página aplicando políticas, filtros y orden estable con desempate único. Un join a una relación singular puede traerla con la raíz. Para las colecciones, cargar por lotes de claves visibles, asociar por PK/FK y preservar el orden de las raíces. Un join de carga también es válido si conserva las raíces completas. Dos colecciones hermanas no deben multiplicarse entre sí. Una página vacía no consulta hijos. Los lotes respetan el presupuesto de parámetros de cada sentencia; una página normal con una colección puede necesitar dos lecturas, una página grande puede necesitar más. El costo depende de las rutas y los lotes, nunca de una lectura por padre. Si falla una carga, la operación devuelve error antes de entregar un grafo parcial.
+Apply policies, predicates and stable ordering before selecting root identities. A single reference can load with the root. Load collections in batches and associate by PK/FK while preserving root order. Joined loads must retain complete roots. Independent sibling collections should avoid a cartesian product.
 
-`first` acota la selección de raíces en SQL y carga después sus relaciones. En consultas sin orden explícito, `first` simple conserva la posibilidad de obtener una coincidencia sin garantía sobre cuál. Para paginar se exige orden; el ORM puede completar el desempate con la PK cuando la identidad está disponible. Para DTO distintos y grupos, el consumidor debe proporcionar las claves de desempate aplicables. Una carga en varias sentencias debe reutilizar la transacción activa. Si se necesita una vista consistente durante escrituras concurrentes, se debe elegir una transacción con aislamiento adecuado.
+Limit root selection before loading children for first. Without an explicit order, a simple first can return any match. Pagination needs deterministic ordering. Use the root PK as a tie-breaker where available, and specify a unique order for distinct DTOs and groups.
 
-## Consultas planas, joins y reportes
+<a id="consultas-planas-joins-y-reportes"></a>
 
-Un join cambia los orígenes disponibles para filtros y proyecciones. Un include carga una relación en el objeto de salida. La API debe admitir joins internos y externos, alias explícitos en autojoins y columnas con nombre repetido. En un `LEFT JOIN` los campos opcionales del lado derecho se representan como `Option<T>`. Una referencia a una tabla ausente o a un alias fuera de ámbito falla antes de enviar SQL.
+## Flat queries, joins and reports
 
-Si un join explícito multiplica filas, una proyección plana conserva esas filas. Una página de entidades con un grafo debe elegir identidades distintas de la raíz antes de recortar. Si se intenta ordenar esas raíces por una columna de una colección que puede tener varios valores por raíz, se exige definir el criterio, por ejemplo el máximo por raíz, o elegir una proyección plana.
+Joins expose sources for filters and projections. Includes populate model fields. Support inner and outer joins, explicit self-join aliases and repeated physical column names. Use `Option<T>` for optional right-hand values. Diagnose missing sources and aliases before execution.
+
+A flat result retains rows multiplied by a join. A graph page selects distinct roots before cutting the page. Ordering roots by a collection needs a single value per root, such as a maximum, or a flat projection.
 
 ```rust
-let fichas = db.libros.query()
-    .left_join(Libro::editorial)
-    .select_as::<FichaLibro>((
-        Libro::id,
-        Libro::titulo,
-        Editorial::nombre.as_("editorial"),
+let summaries = db.books.query()
+    .left_join(Book::publisher)
+    .select_as::<BookSummary>((
+        Book::id,
+        Book::title,
+        Publisher::name.as_("publisher"),
     ))
-    .order_by(Libro::titulo.asc())
+    .order_by(Book::title.asc())
     .all().await?;
 ```
 
-`FichaLibro` declara `id`, `titulo` y `editorial: Option<String>`. Las proyecciones admiten columnas, expresiones aritméticas y funciones tipadas como `lower()`. Los nombres de salida son únicos. Para un autojoin se propone un símbolo de origen por alias, reutilizado tanto en el `ON` como en la proyección; una columna ambigua requiere indicar su origen.
+The book summary has an ID, title and optional publisher name. Support columns, arithmetic and typed functions such as `lower()`. Output names must be unique. Use the same source alias in ON and the projection, and qualify ambiguous columns.
 
-Para un reporte de préstamos por sede, el usuario escribe la suma una vez. La misma expresión se puede proyectar y ordenar sin reconstruir nodos internos:
+A grouped loan report can reuse the same sum in the result and ordering.
 
 ```rust
-let dias = Prestamo::dias.sum_expr();
-let filas = db.prestamos.query()
-    .group_by(Prestamo::sede_id)
-    .filter(Prestamo::dias.gt(0))
-    .having(count_rows().gte(minimo))
-    .order_by(dias.clone().desc())
-    .select_as::<ResumenSede>((
-        Prestamo::sede_id,
-        count_rows().as_("prestamos"),
-        dias.as_("dias"),
+let days = Loan::days.sum_expr();
+let rows = db.loans.query()
+    .group_by(Loan::branch_id)
+    .filter(Loan::days.gt(0))
+    .having(count_rows().gte(minimum))
+    .order_by(days.clone().desc())
+    .select_as::<BranchSummary>((
+        Loan::branch_id,
+        count_rows().as_("loans"),
+        days.as_("days"),
     ))
     .all().await?;
 ```
 
-`filter` sigue significando `WHERE` aunque se escriba después de `group_by`. `having` traduce a `HAVING`. El orden de la llamada por sí solo no crea una subconsulta. Una proyección, un orden o una página previa que perdería su significado al agrupar exige reexpresión en su ámbito o una subconsulta. El tipo de cada expresión debe respetar el tipo SQL compilado. Un DTO cuenta con el tipo que devuelve `COUNT` o con una conversión explícita. En una entrada vacía, `COUNT(*)` vale cero; `SUM/AVG/MIN/MAX` pueden devolver `NULL` y requieren campos opcionales. Para `count()` se conserva el contrato de la fachada, que devuelve `i64`.
+A row filter always means WHERE, including after grouping. HAVING applies to groups. Method order alone does not introduce a subquery. If grouping would discard a projection, ordering or page, express it in the intended scope. Match DTO types and nullability to SQL Server's aggregate output.
 
-| Intención | Contrato objetivo |
+| Intent | Design contract |
 | --- | --- |
-| Saber si existe una fila o una relación | `exists()` devuelve un booleano. `where_has` o un predicado de subconsulta conserva un constructor componible. |
-| Contar antes de paginar | `count()` cuenta filas coincidentes de los joins explícitos antes de la ventana, como hoy. Los includes de carga no inflan el conteo. Para contar libros únicos tras un join a colección, usar `count_distinct(Libro::id)`. |
-| Deduplicar y comparar conjuntos | `distinct` se aplica a la proyección. `IN` y `NOT IN` usan parámetros, con lista vacía equivalente a falso y verdadero respectivamente. Los elementos nulos requieren una condición explícita. |
-| Expresar ausencia o comparar valores | `is_null/is_not_null` y comparación con nulo literal tienen semántica SQL de nulidad. Una comparación columna a columna conserva la lógica ternaria. Valores prestados como `&str` se aceptan donde el tipo de campo lo permita. |
-| Cálculos agregados | Reutilizar expresiones en `SELECT`, `HAVING` y orden; admitir varios agregados en un DTO sin agrupación, aritmética y comparación entre agregados según tipo, nulabilidad y reglas de SQL Server. |
-| Consultar el resultado de otra consulta | Un ámbito explícito distingue contar una página, filtrar grupos ya proyectados o correlacionar un alias exterior. CTE, ventanas, `CASE` y `UNION` requieren diseños posteriores del AST y del alcance de columnas. Mientras tanto existe [SQL parametrizado](raw-sql.md). |
+| Membership, existence and distinct rows | Parameterize values, scope correlated references and preserve root cardinality. |
+| Typed predicates | Use compatible equality, ordering and text operators. Preserve null semantics and allow borrowed text on compatible fields. |
+| Aggregate calculations | Reuse expressions in projection, HAVING and ordering. Support multiple scalar aggregates and comparisons with SQL-compatible types. |
+| Query a query's result | Use an explicit scope for counting a page, filtering projected groups or referencing an outer alias. CTEs, window functions, CASE and UNION require further AST design. [Parameterized SQL](raw-sql.md) |
 
-## Políticas, validación y compatibilidad
+<a id="políticas-validación-y-compatibilidad"></a>
 
-- **Tenant y borrado lógico.** Conservar las políticas obligatorias de la raíz incluso si usa alias. Aplicar las políticas del destino en includes, filtros de existencia y lotes. En una navegación opcional, filtrar el destino en el `ON` conserva la raíz. Cada relación de una ruta anidada debe validar su ámbito. Un join manual legado mantiene sus reglas documentadas; un join tipado por navegación nuevo debe declarar y probar el filtrado del destino. Un include o join de carga no registra automáticamente objetos en tracking.
-- **Momento del error.** El derive comprueba campos y relaciones estáticas. El compilador de Rust resuelve tipos de origen/destino y operandos cuando el símbolo los conserva. El plan valida alias dinámicos, límites, operaciones incompatibles y tenant antes de E/S. El terminal devuelve un solo `Result` para la ruta tipada normal; los errores de conexión o materialización llegan allí también.
-- **Límites verificables.** En paginación numerada, conservar la equivalencia existente de página 0 y 1 para la primera página; rechazar tamaño cero y desbordamientos al calcular el desplazamiento o convertir a los tipos de SQL Server. En relaciones con PK/FK compuestas, exigir soporte de identidad y asociación para todas las columnas o un error explícito antes de ejecutar.
-- **Escapes y escrituras.** SQL manual conserva sus parámetros, su mapeo y su contrato de políticas explícitas. `insert/update/delete`, tracking y `save_changes` siguen siendo operaciones explícitas de escritura. El constructor descrito aquí se dedica a lecturas.
-- **Evolución.** Añadir primero `first` y composición a los builders existentes resuelve casos reales sin romper firmas. Rust no permite sobrecargar por argumento las formas `include::<T>("nombre")?` e `include(Relacion)` con retornos distintos. Para una versión compatible, introducir la forma tipada con otro nombre (por ejemplo `with`); reservar `include(Relacion)` para una revisión mayor o una fachada nueva explícita. Aplicar la misma precaución a joins y `group_by(...) ?`. Preservar las reglas existentes de `select` y ventanas en la fachada legada y documentar una migración con ejemplos equivalentes.
+## Policies, validation and compatibility
 
-## Entrega y criterios de aceptación
+- Keep tenant and soft-delete predicates on the root and apply destination policies at the correct relationship scope, including ON for optional loads. Manual joins retain caller-managed target policies. Ordinary includes do not enable tracking.
+- Check static fields and operand types at compile time. Validate dynamic aliases, limits, incompatible shapes and tenant context before I/O. Terminals propagate execution and materialization errors.
+- Preserve first-page behavior for page numbers zero and one. Reject a zero size or overflowing offset. Support every component of a composite relationship key or fail before execution.
+- Raw SQL retains explicit binds, mapping and policies. Mutations and `save_changes` remain explicit writes.
+- The original migration plan considered an additive `with` method because Rust cannot overload the named and typed include signatures. The [current migration table](query-builder.md#migrating-relation-names) shows the shipped names.
 
-| Incremento | Evidencia que debe existir antes de anunciar soporte |
+<a id="entrega-y-criterios-de-aceptación"></a>
+
+## Delivery and acceptance criteria
+
+| Increment | Evidence |
 | --- | --- |
-| Composición de lectura | Fixtures públicos para `filter → include → first`, `include → filter → paginate → all` y filtros opcionales. Pruebas negativas con campo ajeno, operando incompatible y proyección parcial como entidad. Relacionado con QRY-001 a QRY-007. |
-| Relaciones y cardinalidad | SQL Server real con 0, 1 y varias raíces, sin hijos y con más hijos que el tamaño de página. Dos relaciones independientes, filas ocultas por política, alias de raíz, presupuesto de parámetros, páginas consecutivas sin pérdidas ni duplicados y conteo de sentencias por lote. Una ruta anidada requiere prueba independiente. QRY-008 a QRY-013 y QRY-017. |
-| Reportes y composición | Fixture de DTO, snapshots de SQL y parámetros, y prueba SQL Server para join externo, nulos, `DISTINCT`, `EXISTS`, grupos vacíos, `WHERE` después de agrupar, `HAVING` y orden por expresión. QRY-008 a QRY-010 y QRY-014 a QRY-016. |
-| Macro opcional | Cada ejemplo tiene pareja fluida con la misma forma de resultado, plan de carga, SQL, parámetros y diagnóstico equivalente. La [propuesta de macro](macro-consultas.md) especifica su validación. |
+| Read composition | Compile filter/include/first, include/filter/page/all and optional filters. Reject foreign fields, incompatible operands and partial entity projections. QRY-001 through QRY-007. |
+| Relationships and cardinality | Exercise absent roots, empty collections, many children, multiple relationships, hidden targets, aliases, bind limits, consecutive pages and batch counts on SQL Server. Verify nested paths separately. QRY-008 through QRY-013 and QRY-017. |
+| Reports | Check SQL, binds, DTO rows, outer joins, nulls, DISTINCT, EXISTS, empty groups, WHERE after grouping, HAVING and computed ordering. QRY-008 through QRY-010 and QRY-014 through QRY-016. |
+| Optional macro | Compare each example's result shape, load plan, SQL, binds and diagnostics with its fluent counterpart. [Macro design](macro-consultas.md) |
 
-Las [fichas de implementación](query-construction-tasks.md) conservan sus dependencias. La [referencia de relaciones](relationships.md) documenta las firmas entregadas y la migración de las llamadas anteriores.
+The [implementation plan](query-construction-tasks.md) records dependencies. The [relationship reference](relationships.md) documents shipped signatures and migration paths.

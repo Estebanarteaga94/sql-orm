@@ -353,7 +353,7 @@ let orders = db.orders.query()
     .all().await?;
 ```
 
-A reference can use `Option<T>` and a collection can use `Vec<T>`. A declared navigation provides the typed selector for `include`; chain `then` for a nested path. A structured foreign key without a navigation still supports existence filters and inferred joins. [Navigation fields and queries](docs/navigation.md) · [External relationships](docs/mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales)
+A reference can use `Option<T>` and a collection can use `Vec<T>`. A declared navigation provides the typed selector for `include`; chain `then` for a nested path. A structured foreign key without a navigation still supports existence filters and inferred joins. [Navigation fields and queries](docs/navigation.md) · [External relationships](docs/mapeo-externo-de-entidades.md#relationships-with-optional-navigation-fields)
 
 To filter or project through a relationship, use `inner_join_relation` or `left_join_relation` with either a structured FK or a navigation. To load the lines of an order you already have, use `db.entry(&mut order).load(Order::Lines).await?`. On a derived set this works with a plain order or its tracked handle. [Relationship method migration table](docs/relationships.md#migrating-existing-calls)
 
@@ -365,7 +365,7 @@ For writes, choose the operation by when you want SQL to run:
 | Stage a new aggregate in the context | Call `db.orders.add_tracked(order)`, then `db.save_changes().await?`. The context propagates the generated parent key to new children. |
 | Edit a loaded child | Load the relevant path with `include(...).first_tracked().await?`, edit the child through the returned handle and call `save_changes()`. |
 
-The order example implements all three paths. For external maps, `MappedDbSet::insert` writes a single model; use `add_tracked` with writable maps for a new aggregate. [Order example](crates/sql-orm/examples/order_graph.rs) · [External graph writes](docs/mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+The order example implements all three paths. For external maps, `MappedDbSet::insert` writes a single model; use `add_tracked` with writable maps for a new aggregate. [Order example](crates/sql-orm/examples/order_graph.rs) · [External graph writes](docs/mapeo-externo-de-entidades.md#track-and-write-external-graphs)
 
 ---
 
@@ -631,7 +631,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 
 ## Documentation
 
-[Guía del ORM en español](docs/README.md) · Browse installation, modeling, queries, writes, operations and API reference by topic.
+[ORM guide](docs/README.md) · Browse installation, modeling, queries, writes, operations and API reference by topic.
 
 | Resource | Description |
 |---|---|
@@ -645,7 +645,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | [Code-first guide](docs/code-first.md) | Repository guide for entities, derives, `DbContext`, and metadata |
 | [Public API](docs/api.md) | Repository guide for the public surface exported from the root crate |
 | [Query builder](docs/query-builder.md) | Repository guide for filters, ordering, pagination, joins, includes, and projections |
-| [Query API design](docs/diseno-constructor-consultas.md) and [query macro design](docs/macro-consultas.md) | Current fluent and macro examples on main, followed by the original design and acceptance cases (in Spanish) |
+| [Query API design](docs/diseno-constructor-consultas.md) and [query macro design](docs/macro-consultas.md) | Current fluent and macro examples on main, followed by the original design and acceptance cases |
 | [Typed aggregations](docs/aggregations.md) | Current scalar/grouped aggregate API, result types and composition limits |
 | [Query correction tasks](docs/query-construction-tasks.md) | Agent-ready fixes and extensions with dependencies and acceptance criteria |
 | [Navigation properties](docs/navigation.md) | Repository guide for `belongs_to`, `has_one`, `has_many`, includes, and limits |

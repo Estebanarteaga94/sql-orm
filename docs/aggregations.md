@@ -2,6 +2,31 @@
 
 On main, queries support scalar aggregates, `count_distinct` on one expression, grouped DTOs and aggregate comparisons in `having`. For a grouped report, select group keys and aggregate values into a DTO. [SQL Server integration tests](../crates/sql-orm/tests/stage24_public_aggregations.rs)
 
+## Grouped report on main
+
+To page customers by spend, filter the input orders, group them by customer and use `having` for the minimum group total:
+
+```rust
+#[derive(FromRow)]
+struct CustomerSpend {
+    customer_id: i64,
+    spend: Option<i64>,
+}
+
+let f = AggregateOrder::fields();
+let spend = f.total_cents.sum_expr();
+let page = db.orders.query().composed()
+    .group_by(f.customer_id)
+    .select_as::<CustomerSpend>((f.customer_id, spend.as_("spend")))
+    .filter(f.active.eq(true))
+    .having(spend.clone().gte(SqlValue::I64(1500)))
+    .order_by(spend.desc())
+    .paginate(PageRequest::new(2, 1));
+let rows = page.all().await?;
+```
+
+The active orders total 3,000 cents for customer 10 and 1,500 for customer 20. Customer 30's order is inactive and is excluded before grouping. Both remaining groups meet the bound of 1,500; page two, of size one, returns customer 20 with `Some(1500)`. Add a unique group key as a second ordering criterion when totals can tie. On a composed DTO query, `inspect(QueryTerminal::All)` checks the SQL and parameter types without executing it. [Executable report and seed data](../crates/sql-orm/tests/stage24_public_aggregations.rs)
+
 ## Goals
 
 - Keep the public API on the root `sql-orm` crate.
@@ -315,8 +340,8 @@ combine two aggregate results with an operator.
 - Root `tenant` and `soft_delete` filters are applied before aggregation.
 - Joins configured before `count`, `exists`, scalar aggregates or `group_by`
   are preserved in the aggregate query AST.
-- Navigation aliases are supported only through the existing explicit helpers
-  such as `try_left_join_navigation(relation.aliased("alias"))`, followed by
+- Use an inferred relationship join
+  such as `left_join_relation(relation.aliased("alias"))`, followed by
   aliased columns like `T::column.aliased("alias")` in `group_by`,
   `select_aggregate`, `having`, `order_by` or scalar aggregate expressions.
 - `group_by` over an aliased column does not infer a join. If the alias was not

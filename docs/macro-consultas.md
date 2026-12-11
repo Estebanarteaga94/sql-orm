@@ -1,8 +1,12 @@
-# Consultas con `query!`: uso en main y diseño original
+<a id="consultas-con-query-uso-en-main-y-diseño-original"></a>
 
-## Filtrar órdenes por un producto
+# Query macros on main and the original design
 
-`query!` está disponible en la rama de desarrollo. En este ejemplo, `where exists` selecciona la orden, `include` carga sus líneas, los productos y los pagos, y `page` cuenta órdenes. El terminal se elige después del bloque.
+<a id="filtrar-órdenes-por-un-producto"></a>
+
+## Find orders containing a product
+
+On main, `where exists` selects qualifying orders, `include` loads their lines, products and payments, and `page` counts orders. Choose the terminal after the macro block.
 
 ```rust
 let orders = query! {
@@ -15,121 +19,137 @@ let orders = query! {
 .all().await?;
 ```
 
-El resultado puede incluir líneas de otros productos en la misma orden. La prueba del ORM compara esta consulta con su equivalente fluido y comprueba el número de lecturas. Para expresar ausencia en una ruta anidada, usa `where_missing` en el constructor fluido. Para asociar un filtro a un tramo de carga, usa `include_filtered`. [Comparación ejecutable](../crates/sql-orm/tests/stage20/nested_paths.rs) · [Equivalente fluido](diseno-constructor-consultas.md#consultar-hoy)
+Each returned order can also contain lines for other products. The [SQL Server fixture](../crates/sql-orm/tests/stage20/nested_paths.rs) compares the fluent and macro queries and counts database reads. Use the [fluent builder](diseno-constructor-consultas.md#query-on-main) and its `where_missing` method for absence on a nested path.
 
-## Diseño original
+<a id="diseño-original"></a>
 
-Las secciones siguientes conservan la gramática propuesta, ejemplos conceptuales y criterios de aceptación. La sintaxis comprobada para la rama de desarrollo se puede consultar en los [ejemplos de la macro](../README.md#query-builder).
+## Original design
 
-## Consulta de una entidad con relaciones
+The following sections preserve the proposed grammar, conceptual examples and acceptance criteria. For the syntax shipped on main, see the [tested macro examples](../README.md#query-builder).
+
+<a id="consulta-de-una-entidad-con-relaciones"></a>
+
+## Query an entity and its relationships
 
 ```rust
-let libro = query! {
-    from l: Libro in (db.libros.query());
+let book = query! {
+    from l: Book in (db.books.query());
     where l.id == @id;
-    include l.editorial, l.ejemplares;
+    include l.publisher, l.copies;
 }
 .first().await?;
 ```
 
-La expansión conceptual es Rust ordinario. `l` identifica el origen en la macro; los campos y relaciones se resuelven contra los símbolos generados para `Libro`:
+The proposed expansion is ordinary Rust. The macro alias identifies the source, and the fields and relationships resolve against the generated book selectors.
 
 ```rust
-let libro = db.libros.query()
-    .filter(Libro::id.eq(id))
-    .include(Libro::editorial)
-    .include(Libro::ejemplares)
+let book = db.books.query()
+    .filter(Book::id.eq(id))
+    .include(Book::publisher)
+    .include(Book::copies)
     .first().await?;
 ```
 
-En ambos casos el resultado es `Result<Option<Libro>, OrmError>` antes de aplicar `?`. El terminal limita las raíces; cada libro conserva su colección completa. Una ruta hija se escribe `include l.ejemplares.sede`. Una ruta inválida debe señalar el segmento concreto, por ejemplo `sede` si el modelo de ejemplar carece de esa relación.
+Before applying `?`, both forms return a result containing an optional book. The terminal limits roots and each returned book retains its full collection. A child path can continue from a copy to its branch. An invalid path should highlight the failing segment.
 
-## Colecciones, condiciones dinámicas y páginas
+<a id="colecciones-condiciones-dinámicas-y-páginas"></a>
+
+## Collections, dynamic filters and pages
 
 ```rust
-let mut base = db.libros.query();
-if let Some(prefijo) = prefijo {
-    base = base.filter(Libro::titulo.starts_with(prefijo));
+let mut base = db.books.query();
+if let Some(prefix) = prefix {
+    base = base.filter(Book::title.starts_with(prefix));
 }
 
-let libros = query! {
-    from l: Libro in (base);
-    where exists l.ejemplares as e (e.disponible == true);
-    include l.ejemplares.sede, l.resenas;
+let books = query! {
+    from l: Book in (base);
+    where exists l.copies as e (e.available == true);
+    include l.copies.branch, l.reviews;
     order by l.id asc;
-    page @numero size 20;
+    page @number size 20;
 }
 .all().await?;
 ```
 
-El bloque toma el constructor que ya tiene el filtro opcional. `exists` expande a `where_has(Libro::ejemplares, Ejemplar::disponible.eq(true))`. Las rutas se traducen a includes y `page` a `paginate(PageRequest::new(numero, 20))`. El plan elige la página de libros que tienen ejemplares disponibles y carga todos sus ejemplares visibles. Tanto el Rust anterior al bloque como el terminal posterior forman parte de la misma consulta diferida.
+The macro accepts a builder with an existing optional filter. Existence lowers to a relationship predicate, paths to includes, and the page clause to `paginate(PageRequest::new(number, 20))`. Loading strategy and root pagination follow the same plan as a fluent query.
 
-## Join y proyección a un DTO
+<a id="join-y-proyección-a-un-dto"></a>
+
+## Join and project into a DTO
 
 ```rust
-let fichas = query! {
-    from l: Libro in (db.libros.query());
-    left join l.editorial as ed;
-    select FichaLibro { id: l.id, titulo: l.titulo, editorial: ed.nombre };
-    order by l.titulo asc;
+let summaries = query! {
+    from l: Book in (db.books.query());
+    left join l.publisher as ed;
+    select BookSummary { id: l.id, title: l.title, publisher: ed.name };
+    order by l.title asc;
 }
 .all().await?;
 ```
 
-`ed` conserva la identidad del origen aunque el mismo modelo aparezca en dos joins. Los identificadores de `FichaLibro { ... }` asignan nombres de salida SQL para `FromRow`. La expansión equivale al `left_join` y `select_as::<FichaLibro>` de la [consulta fluida](diseno-constructor-consultas.md#consultas-planas-joins-y-reportes). El campo `editorial` debe admitir `NULL`. Para contratos `FromRow` escritos a mano se valida el mapeo en ejecución; el macro por sí solo no puede inspeccionar la definición de un DTO situado en otro crate.
+An alias distinguishes a joined source even when the same model appears twice. DTO field names become SQL output aliases for `FromRow`. The expansion corresponds to the [fluent join and projection](diseno-constructor-consultas.md#flat-queries-joins-and-reports).
 
-## Reporte con agrupación
+<a id="reporte-con-agrupación"></a>
+
+## Build a grouped report
 
 ```rust
-let filas = query! {
-    from p: Prestamo in (db.prestamos.query());
-    where p.dias > 0;
-    group by p.sede_id;
-    having count_rows() >= @minimo;
-    select ResumenSede {
-        sede_id: p.sede_id,
-        prestamos: count_rows(),
-        dias: sum(p.dias),
+let rows = query! {
+    from p: Loan in (db.loans.query());
+    where p.days > 0;
+    group by p.branch_id;
+    having count_rows() >= @minimum;
+    select BranchSummary {
+        branch_id: p.branch_id,
+        loans: count_rows(),
+        days: sum(p.days),
     };
-    order by sum(p.dias) desc;
+    order by sum(p.days) desc;
 }
 .all().await?;
 ```
 
-`sum(p.dias)` representa una expresión agregada reutilizable en proyección y orden. La expansión usa `group_by`, `having` y `select_as`, con los mismos tipos y reglas que el [reporte fluido](diseno-constructor-consultas.md#consultas-planas-joins-y-reportes). El compilador del ORM conserva la responsabilidad de generar `GROUP BY`, `HAVING` y `ORDER BY` y de asignar parámetros.
+The sum is one aggregate expression reusable in the projection and ordering. Expansion uses the same grouping, HAVING and DTO rules as the [fluent report](diseno-constructor-consultas.md#flat-queries-joins-and-reports). The ORM compiler generates SQL and assigns parameters.
 
-## Gramática inicial y parámetros
+<a id="gramática-inicial-y-parámetros"></a>
 
-| Construcción | Significado |
+## Proposed grammar and parameters
+
+| Construct | Meaning |
 | --- | --- |
-| `from alias: Modelo in (expr_rust);` | Una raíz obligatoria. Se evalúa la expresión una vez; el tipo del constructor debe coincidir con el modelo. |
-| `where predicado;`, `having predicado;` | Cada aparición se combina con `AND` dentro de su ámbito. Se admiten paréntesis, `&&`, `||`, `!` y comparaciones. Precedencia de mayor a menor: paréntesis, negación, comparación, conjunción, disyunción. |
-| `@nombre`, `@{expr_rust}` | Un valor Rust ligado como parámetro. Cada aparición evalúa su expresión una vez. Literales de datos también se parametrizan. Para una expresión con efectos que se deba compartir, calcular el valor en Rust antes del bloque. |
-| `x is null`, `x is not null`, `x in @valores` | Mismos nodos y reglas de nulos/listas que el constructor. Campos, tablas, alias y direcciones de orden son símbolos estructurales. Para elegirlos dinámicamente se selecciona entre expresiones tipadas en Rust. |
-| `where exists a.rel as b (predicado);` | Filtra raíces por existencia. `b` solo existe dentro del predicado. |
-| `include a.ruta, a.otra;` | Acumula cargas por relación. Los puntos recorren metadatos. No hacen E/S durante la expansión ni durante la construcción del plan. |
-| `inner join a.rel as b;`, `left join a.rel as b;` | Añade un origen visible desde la declaración del alias. La primera versión abreviaría joins por navegación. Para un `ON` arbitrario se usa el constructor tipado y se pasa el plan en `from`; la exposición de sus alias previos a la macro requerirá un vínculo explícito. |
-| `group by expr, ...;`, `select Dto { campo: expr, ... };`, `distinct;` | Selecciona grupos o filas DTO, con nombres de salida únicos. `count_rows`, `sum`, `avg`, `min` y `max` usan el contrato del AST correspondiente. |
-| `order by expr asc, expr desc;`, `take valor;`, `page valor size valor;` | Añade criterios de orden y configura una ventana. La macro comparte la validación de límites, desempates y ventanas incompatibles del constructor. |
+| `from alias: Model in (expression);` | One required root. Evaluate the Rust expression once and check its builder type. |
+| `where predicate;`, `having predicate;` | Combine successive predicates in their scope with AND. Support parentheses, negation, comparisons, conjunction and disjunction, in descending precedence. |
+| `@name`, `@{expression}` | Bind Rust values and data literals. Evaluate once per occurrence. Compute a shared side effect before the block. |
+| `x is null`, `x is not null`, `x in @values` | Use the builder's null and membership rules. Choose dynamic structural elements, such as columns or ordering, from typed Rust expressions. |
+| `where exists a.rel as b (predicate);` | Filter roots. The target alias is local to the predicate. |
+| `include a.path, a.other;` | Accumulate relationship loads. Dotted paths traverse metadata. Expansion and plan construction perform no I/O. |
+| `inner join a.rel as b;`, `left join a.rel as b;` | Introduce a source alias. For a custom ON predicate, pass a prebuilt query as the root. Exposing its aliases to the macro requires an explicit binding. |
+| `group by expr, ...;`, `select Dto { field: expr, ... };`, `distinct;` | Select groups or DTO rows with unique output names. Aggregate operations share the AST contract. |
+| `order by expr asc, expr desc;`, `take value;`, `page number size count;` | Append ordering and request a result window. Use the builder's rules for limits, tie-breakers and incompatible windows. |
 
-Cada cláusula termina en `;`. Los nombres deben estar en ámbito antes de usarlos. Las cláusulas de filtros, orden e includes admiten composición conforme al tipo de resultado. En la primera entrega se habilitaría únicamente la gramática cuyo plan ya soporte el ORM. CTE, ventanas, operaciones de conjuntos y SQL manual conservan rutas independientes hasta que exista un AST revisado.
+End each clause with a semicolon and declare names before use. Filter, ordering and include clauses compose according to the result shape. The original plan enabled grammar incrementally as the corresponding fluent operations became available.
 
-## Implementación y diagnósticos
+<a id="implementación-y-diagnósticos"></a>
 
-1. El derive `Entity` publica descriptores de columnas y navegaciones con origen y destino. La macro de consulta usa esos descriptores y la fachada pública. Esto permite que el compilador de Rust detecte campos inexistentes y tipos incompatibles aunque los modelos provengan de otro crate.
-2. `sql-orm-macros` analiza los tokens con `syn` y genera llamadas Rust con `quote`. Conserva los spans para subrayar la cláusula o campo erróneo. La fachada `sql-orm` reexportaría `query!`. La expansión debe resolver la ruta de la fachada incluso cuando el consumidor renombre la dependencia e introducir nombres temporales higiénicos.
-3. El análisis de la macro detecta errores sintácticos, alias no declarados en el bloque o duplicados, dos ventanas y combinaciones de forma evidentes. Los tipos Rust y el validador común cubren el resto. Por ejemplo, `include l.ejemplares` junto a `select FichaLibro { ... }` debe explicar cómo obtener campos relacionados mediante join.
-4. La expansión crea expresiones y planes de la fachada. Los valores viajan por el mecanismo existente de parámetros. Las políticas de tenant, borrado lógico, ejecución transaccional, estrategia de carga y materialización se aplican por el mismo camino que en consultas escritas a mano. Mantener un único compilador SQL evita diferencias entre ambas sintaxis.
+## Implementation and diagnostics
 
-## Pruebas de equivalencia para aceptar la macro
+1. Use the derive's typed field and navigation descriptors to check source, target and operand types.
+2. Parse tokens with `syn`, emit Rust with `quote` and preserve source spans. Resolve the facade when the consumer renames the dependency and use hygienic temporary names.
+3. Diagnose invalid syntax, duplicate or unknown aliases, incompatible windows and obvious result-shape conflicts. Leave Rust type errors and dynamic combinations to the common validators. A graph-to-DTO diagnostic should point readers to a join.
+4. Generate facade expressions and plans. Use existing parameter binding, tenant and soft-delete policies, transactions, loading and materialization. Both interfaces share the SQL compiler.
 
-| Caso | Verificación |
+<a id="pruebas-de-equivalencia-para-aceptar-la-macro"></a>
+
+## Equivalence tests
+
+| Case | Expected evidence |
 | --- | --- |
-| Libro por clave, con editorial y ejemplares | Mismo tipo de resultado y mismas raíces, incluidos libro ausente, libro sin hijos y libro con doce hijos. |
-| Página con dos colecciones y una ruta anidada | Comparar plan, SQL y parámetros por sentencia, número de lecturas por lote y grafo final con la consulta fluida. Incluir una página vacía y destinos ocultos por políticas. |
-| DTO con join externo y reporte por sede | Comparar alias, nulabilidad, tipos de agregados y filas. Verificar parámetros del filtro y del `HAVING` en su orden final. |
-| Parámetros y composición mixta | Un valor con comillas sigue ligado. Una expresión contada con un contador de prueba se evalúa una vez por aparición. Un filtro previo al bloque y otro añadido después se conservan. |
-| Errores | Fixtures `trybuild` para atributo de relación equivocado, alias duplicado o desconocido, operando incompatible y mezcla de grafo con DTO. Casos dinámicos producen el mismo `OrmError` antes del driver. |
-| Consumo desde otro crate | Compilar con la dependencia renombrada, modelos en un módulo distinto y nombres locales iguales a los temporales de expansión. |
+| Book by key with a publisher and copies | Compare result types and roots for a missing book, a book with no copies and one with twelve. |
+| Page with sibling collections and a nested path | Compare plans, statement SQL and binds, batch reads and graphs, including empty pages and policy-hidden targets. |
+| Outer-join DTO and grouped branch report | Check aliases, nullability, aggregate types, rows and final parameter order for filters and HAVING. |
+| Parameters and mixed composition | A quoted value stays bound. Count evaluations per occurrence and retain fluent filters before and after the macro. |
+| Errors | Compile fixtures for invalid relationships, duplicate or missing aliases, incompatible operands and graph/DTO mixing. Compare dynamic errors before execution. |
+| External consumer | Compile with a renamed dependency, models in a separate module and local names resembling macro temporaries. |
 
-**Orden propuesto.** Primero estabilizar el constructor y su plan. Después introducir `query!` para filtros, includes y terminales externos; ampliar a joins, DTO y agrupaciones cuando sus equivalentes fluidos superen las pruebas de contrato. Ambas formas deben poder mezclarse en un mismo repositorio y conservar la misma semántica.
+The original delivery plan stabilized the builder first, added filters and includes next, and extended joins, DTOs and grouping after their fluent equivalents passed contract tests. Both forms must compose with the same semantics.

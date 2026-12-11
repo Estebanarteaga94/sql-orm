@@ -94,12 +94,16 @@ A useful PR should include:
 - notes about any remaining limits or risks.
 
 
-## Vista previa de la guía
+<a id="vista-previa-de-la-guía"></a>
 
-Desde la raíz del repositorio, usa Python con [uv](https://docs.astral.sh/uv/) para ejecutar:
+## Preview the guide
+
+Write all project documentation in English, including navigation labels, tutorials, API references, design notes and release guidance. Keep Rust identifiers and expected program output consistent with the source.
+
+From the repository root, use [uv](https://docs.astral.sh/uv/) to start the local preview:
 
 ```sh
 uvx --with mkdocs-material==9.6.21 --from mkdocs==1.6.1 mkdocs serve
 ```
 
-Abre la dirección local que muestra el comando. Sustituye `serve` por `build` para generar la guía en `target/guia/`. La [portada en Git](docs/README.md) define también el menú del sitio: cada sección de nivel dos contiene enlaces a sus capítulos. Añade las páginas nuevas al índice de Git y al menú para incluirlas en la vista previa. La compilación estricta comprueba los enlaces internos y sus anclas.
+Open the local address printed by the command. Replace `serve` with `build` to render the guide under `target/guia/`. The [guide home page](docs/README.md) also defines the site menu. Each level-two section lists its chapters. Add new pages to Git and to the menu so they appear in the preview. The strict build checks internal links and anchors.

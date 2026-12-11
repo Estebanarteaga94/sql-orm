@@ -1,8 +1,12 @@
 # Typed Projections
 
-Typed projections are the Stage 18 public query-builder feature. They let a query select specific columns or expressions from SQL Server and materialize them into DTOs that implement `FromRow`, without breaking the existing full-entity materialization path through `all()` and `first()`.
+A projection selects specific columns or expressions from SQL Server and maps them to a DTO that implements `FromRow`.
 
 See also [Core concepts](core-concepts.md).
+
+For example, use `Department::id.aliased("dept").as_("department")` when projecting an employee and its department after a left join. The table alias `dept` selects the joined source. The output alias `department` identifies the DTO field, whose type is `Option<i64>` because a department may be absent. [Compiled consumer](../crates/sql-orm/tests/ui/relationship_methods_valid.rs)
+
+A projection can also filter and paginate. The SQL snapshot for active users whose name contains “a” binds `true`, `"%a%"`, offset `10`, and page size `10` as `@P1` through `@P4`. The integration test also reads the projected aliases from SQL Server. [SQL, bindings and DTO assertions](../crates/sql-orm/tests/stage18_public_projections.rs)
 
 ## Public Surface
 

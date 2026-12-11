@@ -127,7 +127,7 @@ Root queries apply the configured tenant and soft-delete filters. Batched loads 
 | Create an order with new lines | Stage the populated order with `add_tracked` and call `save_changes()`. For immediate insertion with a derived input, annotate its child inputs with `#[orm(relation = Order::Lines)]` and call `insert`. |
 | Delete an existing child | Mark the child with `remove_tracked` and save. Removing an element from a native vector alone leaves the database row intact. |
 
-Graph writes use simple keys. Tracked wrapper mutations support dependent inserts, FK moves and unlinking an optional relationship by setting its FK to SQL `NULL`. A required relationship needs a valid parent or an explicit dependent delete. Model many-to-many membership with a join entity and write its rows explicitly. For external maps, `insert` writes the mapped root's scalar values and the tracked aggregate path handles children. [Executable order example](../crates/sql-orm/examples/order_graph.rs) · [External graph tracking](mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+Graph writes use simple keys. Tracked wrapper mutations support dependent inserts, FK moves and unlinking an optional relationship by setting its FK to SQL `NULL`. A required relationship needs a valid parent or an explicit dependent delete. Model many-to-many membership with a join entity and write its rows explicitly. For external maps, `insert` writes the mapped root's scalar values and the tracked aggregate path handles children. [Executable order example](../crates/sql-orm/examples/order_graph.rs) · [External graph tracking](mapeo-externo-de-entidades.md#track-and-write-external-graphs)
 
 ## Validation
 

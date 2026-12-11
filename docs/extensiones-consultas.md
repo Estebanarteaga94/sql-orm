@@ -1,142 +1,155 @@
-# Extensiones del constructor de consultas
+<a id="extensiones-del-constructor-de-consultas"></a>
 
-## Decisión de alcance
+# Query builder extensions
 
-QRY-017 evaluó seis capacidades. Los campos tipados y los includes anidados ya están en `main`. `CASE`, las CTE, las ventanas y `UNION` siguen como propuestas para el constructor fluido. Los nombres de tipos y métodos que aparecen como propuestas sirven para evaluar la API. La guía del constructor describe lo que se puede usar hoy. [Constructor actual](query-builder.md) · [Contrato de compatibilidad](../crates/sql-orm/src/query_contract.md)
+<a id="decisión-de-alcance"></a>
 
-| Capacidad | Punto de partida de la revisión | Decisión de la revisión |
+## Scope decision
+
+[QRY-017](query-construction-tasks.md#qry-017) evaluated six capabilities. Main includes typed fields and nested includes. CASE expressions, CTEs, SQL window functions and UNION remain fluent API proposals. Proposed names illustrate the design. [Current builder](query-builder.md) · [Compatibility contract](../crates/sql-orm/src/query_contract.md)
+
+| Capability | Starting point | Decision |
 | --- | --- | --- |
-| Columnas con tipo de campo | `EntityColumn<E>` identifica la entidad. El compilador del ORM comprueba operandos con la metadata disponible. | Primero, API-002. Los errores de campo pueden señalarse en Rust y los símbolos se reutilizan en relaciones y macros. |
-| Includes anidados | QRY-011–013 cargan colecciones por lotes, paginan raíces y combinan relaciones independientes. | Después de API-002 y API-003, mediante API-004. Resuelve el salto de un hijo a su propia relación dentro de la misma consulta. |
-| `CASE` | Las expresiones ya admiten operadores y funciones conocidas; QRY-016 permite componer agregados. | Diferir. Es el primer candidato para reportes que realmente necesiten clasificación condicional. |
-| CTE | Las subconsultas de existencia y pertenencia ya tienen ámbito propio. | Diferir hasta necesitar una fuente proyectada reutilizable por nombre. |
-| Ventanas | Se pueden ordenar y paginar filas y grupos. | Diferir hasta necesitar un ranking o acumulado dentro de cada partición. |
-| `UNION` | Una consulta ya puede proyectar un DTO y aplicar `DISTINCT`. | Diferir hasta necesitar combinar dos proyecciones compatibles en un único resultado paginado. |
+| Field-typed columns | Entity columns identified their entity and the compiler checked operands against metadata. | Prioritize typed selectors in API-002 and reuse them for macros and relationships. |
+| Nested includes | QRY-011 through QRY-013 provided batch loading, root pagination and sibling includes. | Deliver child-to-grandchild traversal in API-004 after typed direct includes. |
+| CASE | The AST supports expressions and aggregate composition. | Defer conditional classification until required by a report. |
+| CTE | Existence and membership subqueries already introduce scopes. | Defer until a report needs a named projected source. |
+| Window functions | Rows and groups can be ordered and paginated. | Defer partitioned ranking and running totals. |
+| UNION | Queries can already project DTOs and use DISTINCT. | Defer combining compatible projections into one paginated set. |
 
-Las regresiones de P1 y los casos de P2 se verificaron localmente con SQL Server 2022 Developer. La prueba de navegación recuperó colecciones completas después de paginar las raíces y la de reportes validó las comparaciones entre agregados. API-002 ya expone campos y relaciones tipados en el checkout de desarrollo. API-004 amplía la carga directa con rutas anidadas y joins por navegación. Las cuatro extensiones SQL quedan como diseños diferidos. [Dependencias y seguimiento de la etapa](query-construction-tasks.md#qry-017) · [Fichas de la fachada](tareas-mejoras-orm.md#api-002)
+SQL Server 2022 Developer tests covered P1 regressions, complete collections after root pagination and aggregate comparisons. [API-002](tareas-mejoras-orm.md#api-002) provides typed fields and relationships. API-004 adds nested paths and navigation joins. The four SQL extensions below have separate acceptance criteria.
 
-## Columnas con tipo de campo
+<a id="columnas-con-tipo-de-campo"></a>
 
-En el checkout de desarrollo, `#[derive(Entity)]` genera un descriptor `Field<E, T>` para cada columna y un `Relation<Origen, Destino, Cardinalidad>` para cada navegación. Con `sql_orm::prelude::*`, ambos están disponibles en `Entidad::fields()`. Si ya existe una columna llamada `fields`, se accede mediante `<Entidad as EntityFields>::fields()`.
+## Field-typed columns
 
-Por ejemplo, para buscar facturas por importe y por nombre del cliente se puede encadenar el mismo constructor hasta la ejecución. El argumento `nombre` puede ser un `&str`. El derive toma el nombre SQL y la clave foránea de los campos declarados en las entidades.
+Derive generates `Field<E, T>` columns and `Relation<Source, Target, Cardinality>` navigations. Import the prelude and use `Entity::fields()`. A model with a conflicting field name can qualify the trait as `<Entity as EntityFields>::fields()`.
+
+This example filters invoices by amount and customer name on one builder. A borrowed string works for the name. Derive resolves physical columns and foreign keys.
 
 ```rust,ignore
-let factura = Invoice::fields();
-let cliente = Customer::fields();
-let filas = db.invoices.query()
-    .filter(factura.amount.gt(importe_minimo))
-    .where_has_relation(factura.customer, cliente.name.starts_with(nombre))?
-    .order_by(factura.id.asc())
+let invoice = Invoice::fields();
+let customer = Customer::fields();
+let rows = db.invoices.query()
+    .filter(invoice.amount.gt(minimum_amount))
+    .where_has_relation(invoice.customer, customer.name.starts_with(name))?
+    .order_by(invoice.id.asc())
     .all().await?;
 ```
 
-`where_has_relation` infiere el destino y también está disponible después de incluir una o varias relaciones. `aliased("c")` conserva el tipo del campo. Los campos `Option<T>` admiten `is_null()`, `is_not_null()` y comparaciones con `None` o con un valor de tipo `T`. Los símbolos existentes como `Invoice::id` se pueden usar en la misma cadena.
+`where_has_relation` infers its target even after includes. An aliased field retains its type. Optional fields support null tests and comparison with `None` or a value of the inner type. Existing selectors such as `Invoice::id` compose in the same chain.
 
-| Entrega de API-002 | Criterio verificable |
+| API-002 area | Acceptance |
 | --- | --- |
-| AST y metadata | Convertir el descriptor validado a los `ColumnRef`, `Expr` y parámetros actuales. Dos campos con el mismo tipo Rust conservan sus respectivos nombres SQL. |
-| Compilador | Mantener las comprobaciones de ámbito, aridad y metadata para expresiones dinámicas y joins. Un filtro tipado y su equivalente actual producen el mismo SQL, tipo de parámetro y orden de binds. |
-| API y derive | Generar símbolos sin colisionar con campos renombrados ni con los símbolos actuales. En `trybuild`, aceptar `&str` para texto, rechazar comparaciones incompatibles y comprobar el tratamiento explícito de `Option<T>` y nulos. Compilar también un consumidor legado. |
-| Runtime | Comparar filas consultadas por ambas APIs sobre una raíz con alias, dos tenants, campos nulos y una fila con borrado lógico. Ambas pasan por la ruta de políticas de la raíz. |
+| AST and metadata | Lower selectors to existing column references, expressions and binds. Preserve distinct SQL column names for fields of the same Rust type. |
+| Compiler | Preserve scope, arity and metadata validation for dynamic expressions and joins. Compare SQL, bind types and order across equivalent queries. |
+| API and derive | Handle renamed fields and existing symbols. Compile borrowed text and a legacy consumer, and reject invalid types. Check optional fields and nulls. |
+| Runtime | Compare rows across both APIs with a root alias, two tenants, nulls and soft-deleted rows. Both paths use root policies. |
 
-## Includes anidados
+<a id="includes-anidados"></a>
 
-En el checkout de desarrollo, `.include(Order::fields().items)` carga una relación directa y permite seguir con `filter`, `order_by`, `paginate` y `first/all`. Para cargar dos relaciones de la misma raíz se encadenan dos llamadas a `include`. El ORM lee primero las raíces y hace una consulta por relación y lote de claves. Repetir un descriptor reutiliza la carga. Una raíz ausente produce `None` y una colección sin coincidencias se materializa vacía. La carga por lotes requiere una clave primaria de raíz de una columna.
+## Nested includes
 
-Se puede clonar la consulta con sus filtros para ejecutar `count()` antes de paginar. El total conserva la cardinalidad de los joins explícitos. Si un join produce varias filas por pedido, `count_distinct(Order::fields().id)` cuenta los pedidos únicos. La página usa la clave primaria para resolver empates de orden. [Ejemplo compilado de filtro opcional, total y página](../crates/sql-orm/src/query_contract.md#current-consumer-compile-checked)
+Include a direct relationship and continue with filters, ordering, pagination or a terminal. Add another include for a sibling branch. The ORM reads roots first, then reads children per relationship and batch of keys. Repeated descriptors reuse the load. A missing root produces `None` and an unmatched collection is empty.
 
-**Caso.** Obtener una página de pedidos con todos sus ítems visibles, el producto opcional de cada ítem y los pagos del pedido. El constructor compone descriptores de relación en una ruta con origen, destino y cardinalidad por tramo. La entrada tipada es `.query().include(ruta)`. Una relación directa también admite `.joined()` para cargarla mediante un join.
+Clone the filtered query to count before pagination. Explicit joins can multiply rows. Use `count_distinct(Order::fields().id)` for unique orders. A graph page counts root identities.
 
-La ruta indica que `product` parte de un ítem. El filtro de existencia selecciona los pedidos, y la carga de ítems conserva también los ítems visibles que no cumplen ese filtro.
+A page of orders can load visible items, the optional product on each item and sibling payments. Each path carries its source, target and cardinality. Use `include` for a branch and `then` for another hop.
+
+The product hop starts at the item. The existence predicate qualifies orders without trimming the visible items that are loaded.
 
 ```rust,ignore
-let pedido = Order::fields();
+let order = Order::fields();
 let item = Item::fields();
-let pedidos = db.orders.query()
-    .where_has_relation(pedido.items, item.quantity.gt(5_i64))?
-    .include(pedido.items.then(item.product))
-    .include(pedido.payments)
+let orders = db.orders.query()
+    .where_has_relation(order.items, item.quantity.gt(5_i64))?
+    .include(order.items.then(item.product))
+    .include(order.payments)
     .order_by(Order::id.asc())
     .paginate(page)
     .all().await?;
 ```
 
-También se puede reutilizar una ruta completa en `where_has_path(pedido.items.then(item.product), Product::fields().name.eq(nombre))?`. El predicado selecciona los pedidos y todas las colecciones visibles se cargan en lotes por nivel. Si se quiere restringir el producto cargado, `filter_included` después de `with(ruta)` actúa sobre el último tramo de esa ruta.
+Reuse a complete path in an existence query. Batched loads follow the path one level at a time. Use `include_filtered` to limit the children on the selected edge. [Navigation guide](navigation.md)
 
-Para proyectar filas con un join, `left_join_relation(ruta)?` e `inner_join_relation(ruta)?` aplican las políticas de cada destino en el `ON`. Cada tabla unida recibe el nombre de su navegación como alias. Se puede fijar un alias por tramo mediante `.aliased("supervisor")` y usarlo en los campos del filtro o de la proyección. En `where_has_path`, los campos del destino se usan directamente salvo que se haya elegido un alias. En autorrelaciones hay que identificar con alias las fuentes repetidas.
+For a flat projection, `left_join_relation` and `inner_join_relation` apply each target's policies in ON. The default alias comes from its navigation. Specify aliases per segment when necessary and use those aliases on projected columns.
 
-| Entrega de API-004 | Criterio verificable |
+| API-004 area | Acceptance |
 | --- | --- |
-| Plan de carga | Representar las rutas como un árbol de tramos. `items` e `items.product` comparten la lectura de ítems. Rutas idénticas se cargan una vez; configuraciones incompatibles del mismo tramo producen un error que identifica la ruta. |
-| Compilador | Seleccionar primero la página de raíces y generar por nivel lotes acotados a las claves visibles del nivel anterior. Usar alias distintos en autorrelaciones y aplicar tenant y borrado lógico en cada destino. Conservar la semántica explícita de los joins manuales. |
-| API | Validar que cada relación parte del destino anterior. Distinguir el predicado que califica pedidos por existencia del filtro que restringe la colección cargada. Probar una relación del origen equivocado y dos caminos distintos hacia el mismo tipo. |
-| Runtime | Página de un pedido con doce ítems y dos pagos, un producto compartido y otro ausente. Comprobar colecciones completas, ausencia de filas de otro tenant, reutilización de snapshots y una lectura por lote y tramo. Un nivel vacío omite la siguiente lectura; un lote fallido devuelve error. Ejecutar también dentro de una transacción. |
+| Metadata and planning | Resolve each hop's FK and alias. Reject mismatched origins. Deduplicate shared paths and preserve sibling branches. |
+| SQL | Keep existence correlated to the proper parent. Apply target policies at each hop and respect parameter budgets. |
+| Runtime | Verify roots, empty and optional targets, shared children, distinct tenants and policy-hidden rows. Run loads on the context transaction and propagate batch failure without returning a partial graph. |
 
-El primer alcance propuesto conserva la restricción del cargador por lotes a claves simples. Cada camino tiene una longitud explícita y finita. [Carga de relaciones actual](navigation.md) · [Ficha API-004](tareas-mejoras-orm.md#api-004)
+The initial batch loader uses single-column keys and finite, explicit paths. [Navigation](navigation.md) · [API-004](tareas-mejoras-orm.md#api-004)
 
-## Consultas a DTO y reportes agrupados
+<a id="consultas-a-dto-y-reportes-agrupados"></a>
 
-En el checkout de desarrollo, `select_as::<D>(campos)` fija el tipo de salida. Después de seleccionar se pueden encadenar filtros, joins, orden y página. `all()` devuelve `Vec<D>` y `first()` devuelve `Option<D>`. En un `LEFT JOIN`, el DTO declara `Option<T>` para los campos del destino que puede faltar. `as_("nombre")` da a la columna de salida el nombre que lee `FromRow`.
+## DTO queries and grouped reports
 
-Este reporte suma el gasto de cada cliente y ordena los clientes por esa misma suma. El filtro de facturas activas va a `WHERE` y el mínimo de gasto va a `HAVING`. La página se aplica a los grupos resultantes.
+`select_as::<D>(columns)` selects the output type. Filters, joins, ordering and pagination compose after selection. The terminals return `Vec<D>` or `Option<D>`. Use optional DTO fields for unmatched values on the right of a LEFT JOIN.
+
+Sum each customer's spend and reuse the sum to order the groups. The active-invoice filter belongs in WHERE and the spend threshold in HAVING. Pagination applies to groups.
 
 ```rust,ignore
-let factura = Invoice::fields();
-let gasto = factura.amount_cents.sum_expr();
-let filas = db.invoices.query().composed()
-    .group_by(factura.customer_id)
-    .filter(factura.active.eq(true))
-    .having(gasto.clone().gte(SqlValue::I64(1500)))
-    .select_as::<CustomerSpend>((factura.customer_id, gasto.as_("spend")))
-    .order_by(gasto.desc())
-    .order_by(AggregateExpr::group_key(factura.customer_id).asc())
+let invoice = Invoice::fields();
+let spend = invoice.amount_cents.sum_expr();
+let rows = db.invoices.query().composed()
+    .group_by(invoice.customer_id)
+    .filter(invoice.active.eq(true))
+    .having(spend.clone().gte(SqlValue::I64(1500)))
+    .select_as::<CustomerSpend>((invoice.customer_id, spend.as_("spend")))
+    .order_by(spend.desc())
+    .order_by(AggregateExpr::group_key(invoice.customer_id).asc())
     .paginate(PageRequest::new(1, 20))
     .all().await?;
 ```
 
-`CustomerSpend` declara `spend: Option<i64>` para una suma sobre `BIGINT`. Para un total sin grupos se usa `composed().select_aggregate_as::<D>(...)`. Si agrupar descartaría una proyección, un orden o una ventana de filas, el terminal devuelve un error antes de ejecutar SQL. [Ejemplos compilados del ORM](../crates/sql-orm/src/query_contract.md#current-consumer-compile-checked)
+`CustomerSpend` uses `spend: Option<i64>` for a BIGINT sum. For an ungrouped total, use `composed().select_aggregate_as::<D>(...)`. If grouping would discard a projection, ordering or row window, the terminal fails before execution. [Compiled consumer examples](../crates/sql-orm/src/query_contract.md#current-consumer-compile-checked)
 
 ## CASE
 
-**Caso.** Etiquetar cada factura como vencida, pendiente o pagada en la proyección del listado. La primera propuesta cubre `CASE WHEN` sobre filas. El orden de las ramas decide el resultado.
+**Proposed use case.** Project an invoice status as overdue, pending or paid. The first scope is row-level CASE WHEN with ordered branches.
 
-| Entrega diferida | Diseño y aceptación |
+| Area | Design and acceptance |
 | --- | --- |
-| AST | Añadir a una futura versión de `Expr` un nodo con pares ordenados de predicado y resultado, y un resultado alternativo opcional. Exigir al menos una rama y tipos de resultado compatibles. |
-| Compilador | Compilar ramas dentro del ámbito de la fila, con los valores de negocio parametrizados en orden textual. Probar alias fuera de ámbito y resultados incompatibles. |
-| API | Exponer una expresión proyectable con alias para DTO. Mantener separadas las expresiones de fila y de agregado. Registrar la migración de los consumidores que hacen `match` exhaustivo del enum público antes de añadir la variante. |
-| Runtime | Con dos condiciones verdaderas gana la primera. Con predicado desconocido por NULL se prueba la siguiente. Sin coincidencia ni alternativa se obtiene NULL. Contrastar valores y tipos de DTO con filas visibles y ocultas por políticas. |
+| AST | Require at least one ordered predicate/result pair and compatible result types. Allow an optional fallback. |
+| Compiler | Compile branches in row scope and bind business values in text order. Reject unknown aliases and incompatible outputs. |
+| API | Allow an aliased DTO expression and distinguish row and aggregate expressions. Account for exhaustive matches on the public enum. |
+| Runtime | The first true condition wins. Unknown conditions continue to the next branch. Return NULL if there is no match or fallback. Verify DTO types and policy visibility. |
 
 ## CTE
 
-**Caso.** Calcular totales por cliente una vez en la definición de un reporte y referenciarlos por nombre en la consulta exterior. La primera propuesta admite CTE de lectura, sin recursión. El nombre representa una definición lógica y no implica materialización en SQL Server.
+**Proposed use case.** Name a customer-spend result and reuse it in a report. The first scope is a read-only, nonrecursive CTE. A named definition does not guarantee physical materialization.
 
-| Entrega diferida | Diseño y aceptación |
+| Area | Design and acceptance |
 | --- | --- |
-| AST | Modelar definiciones ordenadas con nombre, proyección exportada y consulta final. Una fuente CTE expone solo sus columnas proyectadas. |
-| Compilador | Emitir un solo `WITH`, validar nombres duplicados, referencias adelantadas y ciclos; numerar parámetros de las definiciones y después los del consumidor. |
-| API | Proponer una fuente de proyección componible que deje intacto el uso de `SelectQuery::from_entity`. Una referencia al resultado exportado produce filas de DTO. |
-| Runtime | Un reporte con dos referencias a la misma definición devuelve los totales esperados. Probar definición vacía, nombres de columna repetidos y dos tenants. Cada lectura de entidad aplica sus políticas dentro de la definición; la referencia exterior trabaja con las columnas exportadas. |
+| AST | Model ordered definitions, exported columns and a final query. Restrict consumers to exported columns. |
+| Compiler | Emit one WITH. Validate duplicate names, forward references and cycles. Number definition parameters before consumer parameters. |
+| API | Add composable projected sources while preserving `SelectQuery::from_entity`. Materialize the exported rows into DTOs. |
+| Runtime | Reference one definition twice. Test empty inputs, duplicate column names and two tenants. Apply entity policies inside each definition. |
 
-## Funciones de ventana
+<a id="funciones-de-ventana"></a>
 
-**Caso.** Mostrar las dos últimas facturas de cada cliente conservando las columnas de cada factura. Proponer primero `ROW_NUMBER()` con partición y orden explícitos. Los marcos para acumulados y otras funciones tendrían una ficha posterior.
+## Window functions
 
-| Entrega diferida | Diseño y aceptación |
+**Proposed use case.** Return each customer's two latest invoices while preserving invoice columns. Start with ROW_NUMBER and explicit partitioning and ordering. Running totals and frame specifications require separate work.
+
+| Area | Design and acceptance |
 | --- | --- |
-| AST | Modelar función, expresiones de partición y criterios de orden en una expresión de proyección. Separar el orden de la ventana del orden final. |
-| Compilador | Emitir `ROW_NUMBER() OVER (PARTITION BY … ORDER BY …)`. Rechazar el uso directo en `WHERE` o `HAVING` del mismo nivel. Para filtrar el ranking se necesita un ámbito exterior, por ejemplo la CTE propuesta. |
-| API | Proyectar el ranking en un DTO como `i64`. Reutilizar los criterios de orden existentes. El consumidor especifica una clave de desempate cuando requiere resultados repetibles. |
-| Runtime | Dos clientes con facturas de la misma fecha, desempate por PK y una factura oculta. Verificar ranking consecutivo por cliente sobre filas visibles y las dos primeras de cada uno. Paginar el resultado exterior después de filtrar el ranking. |
+| AST | Model the function, partition expressions and ordering independently of the final result order. |
+| Compiler | Emit ROW_NUMBER with OVER. Reject direct use in WHERE or HAVING at the same level. Filter ranks in an outer scope. |
+| API | Project ranks as `i64` using existing sort expressions. Let callers supply a unique tie-breaker. |
+| Runtime | Test two customers, duplicate dates, a primary-key tie-breaker and a hidden invoice. Rank visible rows per customer, filter, then paginate the outer result. |
 
-## UNION y UNION ALL
+<a id="union-y-union-all"></a>
 
-**Caso.** Mostrar movimientos de ingresos y egresos en un DTO común y paginar la lista completa. La propuesta distingue la conservación de duplicados en `UNION ALL` y su eliminación en `UNION`.
+## UNION and UNION ALL
 
-| Entrega diferida | Diseño y aceptación |
+**Proposed use case.** Combine income and expense rows into a shared DTO and paginate the whole report. UNION ALL retains duplicates and UNION removes them.
+
+| Area | Design and acceptance |
 | --- | --- |
-| AST | Introducir un nodo de operación de conjuntos con dos consultas proyectadas y una política de duplicados explícita. Validar aridad, orden y tipos de las columnas; derivar nulabilidad de ambas ramas. |
-| Compilador | Emitir cada rama con su ámbito propio y un único recorrido de parámetros. Resolver el orden exterior sobre la proyección común, cuyos nombres proceden de la primera rama; aplicar la página al conjunto. |
-| API | Proponer composición de consultas que materializan DTO compatibles. Conservar los terminales de las consultas individuales. La primera entrega cubre resultados planos. |
-| Runtime | Con ramas `[A, B]` y `[B, C]`, esperar cuatro filas con `ALL` y tres con eliminación de duplicados. Probar rama vacía, NULL, tipos incompatibles y numeración de binds. Aplicar tenant y borrado lógico dentro de cada rama antes de combinar; verificar la página final con orden determinista. |
+| AST | Combine two projections with an explicit duplicate policy. Check arity, order and types. Derive nullability from both branches. |
+| Compiler | Preserve branch scopes and a single bind sequence. Use first-branch output names for outer ordering. Apply pagination to the whole set. |
+| API | Compose compatible flat DTO queries and preserve each branch's terminals. |
+| Runtime | For [A, B] and [B, C], expect four rows with ALL and three with duplicate removal. Test empty inputs, NULLs, invalid types and bind order. Apply policies per branch, then verify deterministic final pagination. |

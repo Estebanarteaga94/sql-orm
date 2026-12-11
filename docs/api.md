@@ -177,7 +177,7 @@ The main data-access API is:
 `DbSet<T>` exposes CRUD and query operations:
 
 - `find(key).await`
-- `insert(model).await` accepts a flat input or an input with typed dependent collections. [Order and lines example](relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
+- `insert(model).await` accepts a flat input or an input with typed dependent collections. [Order and lines example](relaciones-y-escritura-de-grafos.md#create-an-order-with-insert)
 - `update(key, changeset).await`
 - `delete(key).await`
 - `query()`
@@ -310,13 +310,7 @@ navigation join helpers, `select_aggregate`, `try_select_aggregate`,
 See [aggregations](aggregations.md) for signatures and result types.
 
 `count` preserves joins and counts joined rows. Scalar aggregates and
-`exists/any` ignore projection, ordering and pagination. `first` terminals
-currently do not introduce a SQL limit, and `take/limit` require an explicit
-order. Partial selections must use `_as` materialization, although the type
-system does not yet enforce that rule. The
-[query guide](query-builder.md) records the full composition matrix and known
-validation gaps; [Etapa 30](query-construction-tasks.md)
-tracks their correction.
+`exists/any` ignore projection, ordering and pagination. On main, `first` requests at most one result in SQL and preserves a page offset. A plain entity projection must supply all mapped root columns. For a partial selection, use `select_as::<D>(columns).first()` or `select(columns).first_as::<D>()`. [Version-specific read guarantees](query-builder.md#read-guarantees-by-version)
 
 A direct relationship can request a left join with `include(relation.joined())`.
 For collections, `relation.joined().max_joined_rows(n)` customizes the default
@@ -380,7 +374,7 @@ primary key is already tracked in the context. This is snapshot replacement,
 not graph tracking: newly materialized related rows are not registered
 automatically.
 
-For editing a loaded graph, `include(...).first_tracked()` returns a tracked root. The context records which navigation paths were materialized and uses their original values during `save_changes()`. [Filtered collection example](relaciones-y-escritura-de-grafos.md#crear-o-editar-con-save_changes)
+For editing a loaded graph, `include(...).first_tracked()` returns a tracked root. The context records which navigation paths were materialized and uses their original values during `save_changes()`. [Filtered collection example](relaciones-y-escritura-de-grafos.md#create-or-edit-with-save_changes)
 
 Navigation includes are not projection builders. After `include(...)`, the returned builder does not expose `select(...)`,
 `all_as::<T>()` or `first_as::<T>()`; use plain `DbSetQuery` with explicit
