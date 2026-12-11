@@ -43,10 +43,13 @@ A `DbContext` gives your application a typed set for each table. On `main`, you 
 - [Entity Policies](#entity-policies)
 - [Raw SQL](#raw-sql)
 - [Migrations](#migrations)
+- [Transactions and Pooling](#transactions-and-pooling)
 - [Architecture](#architecture)
 - [Current Limits](#current-limits)
 - [Documentation](#documentation)
+- [Examples](#examples)
 - [Local Validation](#local-validation)
+- [Project Documents](#project-documents)
 
 ---
 
@@ -57,6 +60,7 @@ A `DbContext` gives your application a typed set for each table. On `main`, you 
 | Code-first models | Rust structs define database metadata, schema snapshots, and migrations |
 | SQL Server-first | Designed specifically for SQL Server syntax, parameters, DDL, and `rowversion` |
 | Typed queries | Build filters, ordering, pagination, joins, includes, and projections safely |
+| External mapping on main | Keep domain structs in a separate crate and configure their columns, relationships and policies in infrastructure |
 | Derive-based API | Use `Entity`, `Insertable`, `Changeset`, `DbContext`, and `FromRow` |
 | Safe raw SQL | Execute manual SQL using parameters and typed result mapping |
 | Migrations | Generate reviewable SQL from Rust metadata snapshots |
@@ -120,7 +124,7 @@ use sql_orm::prelude::*;
 Install the migration CLI from crates.io when you need migration commands:
 
 ```bash
-cargo install sql-orm-cli
+cargo install sql-orm-cli --version '=0.2.0-rc.2' --locked
 ```
 
 <details>
@@ -148,7 +152,7 @@ All workspace crates are published on crates.io. Application code should normall
 | Crate | crates.io | API docs | Purpose |
 |---|---|---|---|
 | `sql-orm` | [package](https://crates.io/crates/sql-orm) | [docs](https://docs.rs/sql-orm) | Public facade for applications |
-| `sql-orm-cli` | [package](https://crates.io/crates/sql-orm-cli) | [docs](https://docs.rs/sql-orm-cli) | Migration and database commands |
+| `sql-orm-cli` | [package](https://crates.io/crates/sql-orm-cli) | [docs](https://docs.rs/sql-orm-cli) | Migration and database commands, plus external SQL catalog export and drift checks on main |
 | `sql-orm-core` | [package](https://crates.io/crates/sql-orm-core) | [docs](https://docs.rs/sql-orm-core) | Contracts, metadata, SQL values, errors, and neutral rows |
 | `sql-orm-macros` | [package](https://crates.io/crates/sql-orm-macros) | [docs](https://docs.rs/sql-orm-macros) | Derives and metadata generation |
 | `sql-orm-query` | [package](https://crates.io/crates/sql-orm-query) | [docs](https://docs.rs/sql-orm-query) | Query AST and query-builder primitives |
@@ -302,6 +306,8 @@ let summaries = db
 
 <details>
 <summary>Projection support</summary>
+
+On main, `select_as::<UserSummary>((User::id, User::email.as_("email_address"))).all().await?` binds the DTO type when selecting columns. [Typed projections](docs/projections.md)
 
 DTO projections can use:
 
@@ -609,11 +615,11 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | `save_changes()` | Persists staged entity changes and supported simple-key graph operations on main |
 | Composite primary keys | DbSet, Active Record and explicit tracking support named composite keys. Graph mutations require simple keys. [Examples](docs/api.md#composite-keys-in-dbset-crud) |
 | Tracking ownership | Pending `Added`, `Modified`, and `Deleted` work is registry-owned after wrapper drop/consume; detached loaded identities can reattach to registry snapshots; one live tracked handle per persisted identity is allowed per context |
-| Relationship graph persistence | In rc.2, persist dependents explicitly. The development branch adds tracked dependent inserts, FK moves and optional removal via `SET NULL` for simple foreign keys. See [when writes occur](docs/api.md#when-writes-occur). |
+| Relationship graph persistence | On main, insert a derived aggregate with a relationship-aware input, stage an aggregate with `add_tracked`, or edit loaded children through `first_tracked`. Graph writes require simple keys. See [when writes occur](docs/api.md#when-writes-occur). |
 | Many-to-many navigation | Use an explicit join entity |
 | Lazy loading | No automatic I/O from field access |
 | `include(relation)` | The development branch loads children in key batches and preserves root order. [Split collection guide](docs/query-builder.md#split-collection-loading). |
-| Query construction | Type/null/projection/alias and pagination validation gaps remain; see [current behavior](docs/query-builder.md) and [Etapa 30 tasks](docs/query-construction-tasks.md) |
+| Query construction | Typed fields check operands at compilation. The builder validates alias scope and pagination before executing SQL. Use explicit SQL for window functions, CTEs and set unions. [Query builder](docs/query-builder.md) · [Extension scope](docs/extensiones-consultas.md) |
 | Raw SQL filters | Tenant and soft-delete filters must be written manually |
 | `database downgrade` | Available through explicit `--target`; requires local checksums and executable `down.sql` |
 | `migration.rs` | Deferred |
@@ -665,15 +671,11 @@ Run standard checks:
 ```bash
 cargo fmt --all --check
 cargo check --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets --all-features
+cargo test --locked --workspace --all-features
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 ```
 
-Tests against a real SQL Server instance require:
-
-```bash
-export SQL_ORM_TEST_CONNECTION_STRING="Server=localhost;Database=tempdb;User Id=sa;Password=Password123;TrustServerCertificate=True;Encrypt=False"
-```
+With `SQL_ORM_TEST_CONNECTION_STRING` set to a disposable SQL Server database, run `bash .github/scripts/test-sqlserver.sh`. The script checks each expected integration case by name. The external mapping consumer uses a separate empty database supplied in `DATABASE_URL`. [Consumer setup](examples/external-mapping/README.md) · [Verified CI run](https://github.com/Estebanarteaga94/sql-orm/actions/runs/48722418078)
 
 ---
 

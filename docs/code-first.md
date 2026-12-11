@@ -150,7 +150,7 @@ can fill missing audit-owned values at runtime through `AuditProvider`,
 ## Limits
 
 - SQL Server is the only backend.
-- Public CRUD and Active Record are oriented around simple primary keys.
+- Derived entities support named composite keys for CRUD and Active Record. Graph writes require simple keys. [Composite-key examples](api.md#composite-keys-in-dbset-crud)
 - Audit policy columns are not Rust fields and do not generate entity column symbols.
 - Audit runtime auto-fill covers the main `DbSet`, Active Record and
   `save_changes()` insert/update paths when audited entities have missing

@@ -12,7 +12,7 @@ The projection surface is available on `DbSetQuery<E>`:
 - `all_as::<T>()`
 - `first_as::<T>()`
 
-`all()` and `first()` still mean “materialize the full entity `E`”. Partial selections must use the `_as` methods.
+On a plain `DbSetQuery<E>`, `all()` and `first()` materialize the full entity. For a partial selection, use `select_as::<Dto>(columns).all()` or the existing `select(columns).all_as::<Dto>()`.
 
 An explicit entity projection must include every persisted column of the root
 table under its mapped SQL name, including nullable columns. For example,
@@ -247,13 +247,15 @@ returns an error at the include call.
 
 Manual `impl FromRow` is still available for DTOs that need custom decoding logic.
 
-## Not in This Cut
+## Projection shape on main
+
+Choose `select_as::<Dto>(columns)` to carry the result type through the builder and finish with `all()` or `first()`. Existing callers can still use `select(columns).all_as::<Dto>()`. Includes load an entity graph. For a DTO containing fields from two tables, join the source and explicitly project its columns. [Builder implementation](../crates/sql-orm/src/dbset_query/composed.rs)
+
+## Limits
 
 - Automatic table aliases.
 - Navigation-property projection.
 - Automatic query projection generation from DTO definitions.
-- A future projected-query type could expose only DTO terminals after partial selections. Introducing it requires a migration plan for callers that currently obtain `DbSetQuery<E>` from `select`.
-- Ordering ordinary queries by arbitrary computed expressions (QRY-014).
 
 Self-joins are supported with explicit table aliases. Scalar and grouped
 aggregations are implemented in the separate [aggregation API](aggregations.md).

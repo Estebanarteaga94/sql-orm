@@ -1,139 +1,22 @@
-# Stability Audit
+# Stability audit
 
-This audit records the public surfaces that remain deferred, blocked, or
-explicitly unavailable as of the `0.2.0-rc.2` pre-release on 2026-05-22.
-It is based on `README.md`, `CHANGELOG.md`, `docs/context.md`,
-`docs/core-concepts.md`, `docs/api.md`, and public rustdoc in the root crate.
+## Audit result
 
-The master plan requested as `plan_orm_sqlserver_tiberius_code_first.md` is not
-present at the repository root. The active plan file is
-`docs/plan_orm_sqlserver_tiberius_code_first.md`.
+The `0.2.0-rc.2` quickstart uses the published crates for derived entities, CRUD and migrations. The release also supports explicit single-key tracking. The table below describes the ORM on `main`. Its external mapping and graph APIs are available from a checkout or the Git revision in the README. [Published quickstart](quickstart.md) · [Installation](../README.md#installation) · [Unreleased changes](../CHANGELOG.md#unreleased)
 
-The query-construction section below was refreshed on 2026-10-17 against
-local source. Older runtime evidence retains its original dates and scope.
-
-## Audit Result
-
-The public surfaces that were previously marked as experimental were promoted
-into the `0.2.0-rc.2` pre-release after Etapa 21 validation:
-
-- `Tracked<T>`
-- `EntityState`
-- `DbSet::find_tracked(...)`
-- `DbSet::add_tracked(...)`
-- `DbSet::remove_tracked(...)`
-- `DbContext::save_changes()`
-
-These APIs are implemented, tested, and exported from the public crate for
-explicit single-primary-key tracking. The current implementation keeps pending
-`Added`, `Modified` and `Deleted` work in registry-owned snapshots after a
-wrapper is dropped or consumed, marks `Modified` on mutable access before later
-structural no-op detection, supports persistence through the existing simple-PK
-CRUD routes. Includes can reuse tracked snapshots. Loading a relationship leaves
-previously untracked entities unregistered. After rc.2, explicit mutations on
-tracked wrappers gained support for simple-FK dependent inserts, FK moves and
-optional removals. [Persistence examples](api.md#when-writes-occur)
-
-The development navigation fixture ran against SQL Server 2022 Developer and verified batched child reads, empty collections and complete collections for ordered root pages (QRY-011–013).
-
-## Deferred Or Blocked Surfaces
-
-These surfaces are documented as unavailable or blocked, not experimental:
-
-| Surface | Current status | Next backlog stage |
+| Area | Supported on main | Boundary |
 | --- | --- | --- |
-| Direct many-to-many navigation | Rejected; use an explicit join entity with ordinary foreign keys and supported navigation edges. | Future relationship-update design |
-| Automatic lazy loading | Not available; lazy wrappers are state containers and never issue SQL by themselves. | Future explicit async loader design |
-| Navigation graph tracking and relationship persistence | Simple-FK tracked relationship mutations are implemented and validated for dependent insert, FK move, optional `SET NULL`, required-removal rejection and assignment conflicts. Includes and explicit loads still do not register loaded graphs automatically. | Future relationship-update hardening |
-| Query construction correctness and composition | Type/null/pagination/projection/alias gaps remain; current methods and limitations are documented in the query guide. | Etapa 30, QRY-001 through QRY-017 |
-| `database downgrade` | Implemented in Etapa 23 as explicit-target script generation plus opt-in `--execute`; requires local `up.sql` checksum validation and executable `down.sql`. | Available with limits |
-| `migration.rs` | Deferred from the migration MVP; current artifacts are `up.sql`, `down.sql`, and `model_snapshot.json`. | Future migrations stage |
-| Composite primary key persistence | Metadata supports composite PKs, but public CRUD, Active Record, and tracking persistence remain centered on simple primary keys. | Future persistence hardening |
-| Automatic policy filters over manually joined entities | Not available; `soft_delete` and `tenant` automatic filters apply to root entities and selected include predicates, not arbitrary manual joins. | Future policy/query design |
+| Models and contexts | A context can register `DbSet<E>` and `MappedDbSet<M>` together. Both supply migration metadata. Reads through an external map return the domain type. | Infrastructure declares mapped fields. Private state requires accessible getters or a factory as appropriate. [Configuration](configuracion.md) |
+| CRUD and identity | Derived entities support named composite keys for lookups, writes and tracking. An external writable map can track edits to a loaded model. | Graph writes require simple keys. A second live tracked handle for the same persisted identity in the same context is rejected. [Composite-key examples](api.md#composite-keys-in-dbset-crud) |
+| Relationships | Structured FKs support existence filters and inferred joins. `include` loads a declared navigation and `then` continues along a typed path. `first_tracked` enables editing the loaded graph. | Ordinary `first` and `all` return data. To persist graph changes, choose a tracked terminal or an explicit write. Model many-to-many associations with a join entity. [Graph writes](relaciones-y-escritura-de-grafos.md) |
+| Queries and reports | Typed fields check operands in Rust. The builder validates SQL source scope, pagination and projection shape. `query!` supports entity graphs, joined DTOs and grouped reports. | Use a DTO projection for selected columns. Use explicit SQL for window functions, CTEs and set unions. [Query composition](query-builder.md) · [Aggregations](aggregations.md) |
+| Policies and raw SQL | Mapped reads and navigation loads apply configured tenant and soft-delete rules. `sql!` checks supported literal SELECT statements against a snapshot with the `static-sql` feature. | Manual joins and raw SQL require explicit predicates for related-table visibility. Snapshot validation checks the query against the supplied schema. [Policies by path](entity-policies.md#read-policies-by-query-path) · [Checked SQL](raw-sql.md#using-the-checked-sql-macro) |
+| Transactions and migrations | A pooled transaction pins one physical connection. The CLI exports and applies SQL migrations and supports an explicit downgrade target. | Pooling needs `pool-bb8`. Downgrade requires a valid checksum and executable `down.sql`. The generated migration artifacts are SQL and a JSON snapshot. [Transactions](transactions.md) · [Migrations](migrations.md) |
 
 ## Query Construction Review (2026-10-17)
 
-Source review covered `DbSetQuery` and its include/grouped builders,
-`sql-orm-query` ASTs, the SQL Server compiler and the Tiberius first-row path.
-Seven temporary regression probes against the local crates confirmed:
+The original review identified null comparisons, out-of-scope columns and invalid pagination as defects. On main, equality with `None` on a nullable typed field emits `IS NULL`, an unbound source fails scope validation, and invalid SQL Server pagination bounds fail before execution. The query guide compares the tagged and current behavior for the same Rust calls. [Read guarantees by version](query-builder.md#read-guarantees-by-version)
 
-| Probe | Observed current behavior | Pending task |
-| --- | --- | --- |
-| Numeric column compared with owned text, or used with `contains` | Accepted and compiled | QRY-007 |
-| Predicate referencing a table absent from `FROM`/joins | Compiled | QRY-004 |
-| `.eq(None::<i64>)` | Equality with a null parameter, not `IS NULL` | QRY-001 |
-| Limit without ordering | Compiler rejects missing `ORDER BY` | QRY-005 retains this explicit limit contract |
-| `u64::MAX` as a pagination limit | Converted to `-1` | QRY-002 |
-| Zero pagination limit | Emitted without validation | QRY-002 |
-| Allowlisted `LOWER` function with no arguments | Compiled as `LOWER()` | QRY-007 |
+## Verification
 
-The probes passed by asserting these existing behaviors; they do not show
-that the defects are fixed. A separate compile probe confirmed that partial
-`select(...).all()` is accepted by the public Rust API. The tests lived outside
-the repository; each implementation task must add permanent regression
-coverage. No database queries or performance measurements were run for this
-review. The root-policy alias issue and missing query shapes were established
-by source inspection, not by a new runtime test.
-
-The [query guide](query-builder.md), [aggregation guide](aggregations.md) and
-[agent backlog](query-construction-tasks.md) distinguish
-current behavior from target behavior. Updating documentation does not close
-the implementation tasks.
-
-## SQL Server Example Verification
-
-`examples/todo-app` was revalidated against real SQL Server on 2026-05-17 using
-local `tempdb`. The current recorded evidence covers fixture setup with
-`sqlcmd`, the ignored smoke test using `DATABASE_URL`, HTTP read endpoints, and
-the migration script apply path. Future release candidates should rerun the
-same flow before claiming fresh validation.
-
-## SQL Server Relationship Tracking Verification
-
-The relationship tracking runtime matrix was validated against real SQL Server
-on 2026-06-20 with `SQL_ORM_TEST_CONNECTION_STRING` configured only for the
-test process. The recorded command was
-`cargo test -p sql-orm --test stage21_graph_runtime`, and all four runtime
-tests passed. The covered scenarios were dependent insert from a tracked
-relationship mutation, FK move, optional removal as `SET NULL`,
-required-removal rejection and conflicting assignment rejection.
-
-## Rustdoc Findings
-
-Public rustdoc already marks the same stability boundaries:
-
-- `crates/sql-orm/src/tracking.rs` documents the explicit tracking contract
-  and its runtime limits.
-- `DbContext::transaction(...)` supports direct connections and, with
-  `pool-bb8`, contexts created from `from_pool(...)` by pinning one physical
-  pooled connection for the closure.
-- `include(relation)` selects batched reads for simple keys.
-
-No additional public rustdoc surface was found that presents the deferred
-items above as stable.
-
-## Documentation Consistency
-
-The 2026-10-17 documentation update corrected stale query claims and examples:
-
-- `count()` already preserves joins through `AggregateQuery`.
-- Scalar/grouped aggregations are implemented; their guide now uses fallible
-  `group_by(...)`, actual predicate constructors and matching DTO types.
-- Ordinary `take/limit` examples include ordering, and known correctness gaps
-  are explicit rather than presented as implemented safeguards.
-
-The broader documentation continues to record these release boundaries:
-
-- `README.md` lists the current limits and records real SQL Server validation
-  dates for `todo-app` and relationship tracking runtime coverage.
-- `CHANGELOG.md` separates the historical `0.1.0` release from the
-  `0.2.0-rc.2` pre-release surface and the post-RC hardening backlog.
-- `docs/api.md` and `docs/core-concepts.md` document deferred surfaces as
-  current limits without treating typed aggregations or explicit simple-PK
-  tracking as unavailable.
-- `docs/context.md` records that Etapa 21 stabilized explicit tracking for the
-  `0.2.0-rc.2` scope while leaving composite primary key tracking and broader
-  graph persistence outside the validated simple-FK slice in the roadmap.
-
-The remaining deferred items above should stay documented as limits until a
-future release explicitly designs, implements, and validates them.
+GitHub Actions ran the workspace checks and the SQL Server integration job on `ff3a7e0`. The job applies migrations on empty databases and runs named scenarios for graph loading, tracking, transactions, tenant visibility and grouped reports. The integration script fails if an expected case is missing or fails. [CI run](https://github.com/Estebanarteaga94/sql-orm/actions/runs/48722418078) · [SQL Server cases](../.github/scripts/test-sqlserver.sh)

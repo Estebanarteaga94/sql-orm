@@ -1,10 +1,10 @@
-# Extensiones propuestas para el constructor de consultas
+# Extensiones del constructor de consultas
 
 ## Decisión de alcance
 
-QRY-017 documenta seis capacidades futuras. Los nombres de tipos y métodos que aparecen como propuestas sirven para evaluar la API. La guía del constructor describe lo que se puede usar hoy. [Constructor actual](query-builder.md) · [Contrato de compatibilidad](../crates/sql-orm/src/query_contract.md)
+QRY-017 evaluó seis capacidades. Los campos tipados y los includes anidados ya están en `main`. `CASE`, las CTE, las ventanas y `UNION` siguen como propuestas para el constructor fluido. Los nombres de tipos y métodos que aparecen como propuestas sirven para evaluar la API. La guía del constructor describe lo que se puede usar hoy. [Constructor actual](query-builder.md) · [Contrato de compatibilidad](../crates/sql-orm/src/query_contract.md)
 
-| Capacidad | Punto de partida del ORM | Prioridad y motivo |
+| Capacidad | Punto de partida de la revisión | Decisión de la revisión |
 | --- | --- | --- |
 | Columnas con tipo de campo | `EntityColumn<E>` identifica la entidad. El compilador del ORM comprueba operandos con la metadata disponible. | Primero, API-002. Los errores de campo pueden señalarse en Rust y los símbolos se reutilizan en relaciones y macros. |
 | Includes anidados | QRY-011–013 cargan colecciones por lotes, paginan raíces y combinan relaciones independientes. | Después de API-002 y API-003, mediante API-004. Resuelve el salto de un hijo a su propia relación dentro de la misma consulta. |

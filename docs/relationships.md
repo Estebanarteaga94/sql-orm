@@ -343,8 +343,9 @@ field access performs I/O.
 
 ### Change Tracking Boundary
 
-Navigation loading and stable explicit `Tracked<T>` are intentionally connected
-only through the current context registry and the root entity for this cut:
+Choose the terminal according to what happens after the read. On main, `include(Order::Lines).first_tracked()` records the loaded path so `save_changes()` can persist edits to its children. This also works for writable external maps in the context. [Order example](../crates/sql-orm/examples/order_graph.rs) · [External graph tracking](mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+
+For ordinary reads and explicit wrapper loads:
 
 - `include(...)` materializes ordinary entity values;
   they do not automatically register the root or included entities in the

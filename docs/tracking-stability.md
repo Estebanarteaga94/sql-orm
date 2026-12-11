@@ -4,6 +4,8 @@ This document records the criteria used to stabilize `Tracked<T>`,
 `EntityState`, `find_tracked(...)`, `add_tracked(...)`, `remove_tracked(...)`
 and `save_changes()` in Stage 21.
 
+The following baseline describes the published rc.2 release. For the current implementation see the [stability audit](stability-audit.md).
+
 Stage 21 completed these criteria for explicit tracking of entities with
 simple primary keys. The remaining exclusions are documented limits, not
 experimental uncertainty.
@@ -232,15 +234,7 @@ runtime behavior.
 
 ## Primary Key Scope
 
-The current stable tracking cut keeps runtime tracking limited to simple
-primary keys with explicit `Compile` errors for composite-key routes. That
-limit is a supported exclusion, not undefined behavior.
-
-The future composite-key contract is defined in `docs/tracking-unit-of-work.md`.
-Any implementation must use ordered key values derived from
-`EntityMetadata.primary_key.columns`, named-key lookup input, predicates over
-all key columns, full duplicate identity comparison and runtime SQL Server
-coverage before removing the current guards.
+The published rc.2 stabilization applied to simple primary keys. On main, `find_tracked_by_key` accepts a named composite key and `save_changes()` persists scalar edits using the complete identity. Graph mutations still require simple keys. [Public API and examples](api.md#composite-keys-in-dbset-crud) · [SQL Server regression](../crates/sql-orm/tests/composite_crud.rs)
 
 ## Active Record Interaction
 

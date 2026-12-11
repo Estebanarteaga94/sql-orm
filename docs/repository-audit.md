@@ -1,8 +1,6 @@
 # Repository Audit
 
-This audit records the repository state for the `0.2.0-rc.2` pre-release. It is based on the workspace manifests, public crate exports, implementation modules, tests, examples and existing docs reviewed through 2026-05-22.
-
-The master plan requested as `plan_orm_sqlserver_tiberius_code_first.md` is not present at the repository root. The active plan file is `docs/plan_orm_sqlserver_tiberius_code_first.md`.
+This inventory describes the ORM on `main`. The [stability audit](stability-audit.md) summarizes the release boundary and links to the hosted checks.
 
 ## Workspace Crates
 
@@ -83,22 +81,22 @@ The following features are implemented in code and have tests or implementation 
 
 - Code-first entity metadata via `#[derive(Entity)]`, including table/schema names, primary keys, identity columns, nullability, length, defaults, explicit SQL type hints, precision/scale, indexes, unique indexes, computed columns, rowversion and rename hints.
 - Generated static column symbols such as `User::email` for typed predicates, ordering and projections.
-- Generated `FromRow` for entities.
+- Generated `FromRow` for derived entities and external row materialization through `#[entity_mapping]`.
 - Generated `Insertable` and `Changeset` models.
 - `DbContext` and typed `DbSet<T>` access from the public crate.
-- CRUD over simple primary keys: `find`, `insert`, `update`, `delete`.
+- Simple-key CRUD and named composite-key CRUD for derived entities. [Examples](api.md#composite-keys-in-dbset-crud)
 - Query builder over an AST with filters, logical predicate composition, ordering, pagination, limits, joins, counts, scalar aggregates and grouped aggregates.
 - SQL Server compiler for select, insert, update, delete, count, exists, scalar aggregates, grouped aggregates, joins, projection aliases, parameters and migration operations.
 - Tiberius execution adapter with connection-string parsing, parameter binding, row mapping, health checks, transactions, timeouts, tracing, slow-query options, retry options and optional pooling.
-- Raw SQL typed queries and commands through `raw<T>()` and `raw_exec()`.
+- Typed runtime SQL through `raw<T>()` and `raw_exec()`, plus offline literal SELECT validation through `sql!` with `static-sql`.
 - Typed projections through `select(...)`, `all_as::<T>()` and `first_as::<T>()`.
 - Typed scalar aggregations through `count()`, `exists()`, `any()`, `sum()`, `avg()`, `min()` and `max()`.
 - Grouped aggregate DTOs through `group_by(...).select_aggregate(...).all_as::<T>()`.
 - Active Record convenience methods built over `DbSet`.
-- Stable explicit change tracking with `Tracked<T>` and `save_changes()` for entities with simple primary keys.
+- Explicit tracking of scalar changes for simple and composite keys, including rollback. Writable external maps support tracked aggregates.
 - Optimistic concurrency conflict reporting through `OrmError::ConcurrencyConflict` for rowversion-aware routes.
 - Entity policies for audit metadata/schema, soft-delete runtime behavior and opt-in tenant filtering.
-- Navigation metadata, explicit navigation joins, eager loading for one `belongs_to` / `has_one`, join-based `has_many` loading and explicit collection loading.
+- Typed relationship paths with nested `then`, independent includes, batched reads and joined loading.
 - Migration snapshots, diff operations, SQL Server DDL generation, scaffold filesystem helpers, update scripts and explicit-target downgrade scripts.
 - `examples/todo-app` as a real external example crate with domain, context, HTTP wiring, snapshot exporter and migration artifacts.
 
@@ -106,16 +104,15 @@ The following features are implemented in code and have tests or implementation 
 
 These items exist only with explicit limits or partial scope:
 
-- Public CRUD, Active Record and tracking routes are oriented to simple primary keys. Composite primary keys exist in metadata but are not a complete public persistence workflow.
-- `save_changes()` and `Tracked<T>` are stable for explicit single-primary-key
-  tracking, but not a full EF-style unit of work.
+- Graph mutation requires simple foreign keys. Scalar composite-key operations use the named-key APIs.
+- Tracking is explicit. Select `first_tracked()` when edits to an included graph should participate in `save_changes()`.
 - `db.transaction(...)` supports contexts created from a pool under
   `pool-bb8` by pinning one physical connection for the whole closure.
 - `raw<T>()` and `raw_exec()` do not apply ORM filters for `tenant` or `soft_delete`. The caller must write those predicates manually.
 - Soft-delete automatic read filters apply to the root entity of `DbSetQuery<E>`, not to every manually joined entity.
 - Query aliases for multiple references to the same table are supported through explicit aliases. Fully automatic alias assignment is still not implemented.
 - Navigation properties expose metadata, explicit navigation joins, single-navigation includes, join-based and batched collection includes for simple keys, explicit collection loading and a validated simple-FK graph-persistence slice for tracked relationship mutations. Direct many-to-many, automatic lazy loading and composite relationship persistence remain limited or deferred.
-- Typed aggregations are implemented for scalar and grouped DTO queries. Window functions, rollups, cubes and distinct aggregates remain outside the current cut.
+- Typed aggregations are implemented for scalar and grouped DTO queries. Use `count_distinct` for a single expression. Window functions, rollups and cubes remain outside the grouped API.
 - Audit policy columns are not visible entity fields and do not generate column symbols. Audited entities expose audit-owned columns through `AuditEntity::audit_policy()`.
 - `AuditProvider` has a public runtime contract, is transported through contexts, and is applied to insert/update paths when audited entities have missing audit-owned values.
 - Migration rollback generation is available only when operation payloads are reversible. Some destructive operations still require manual `down.sql`.
@@ -129,20 +126,13 @@ The following should not be documented as available behavior:
 - Field-level access or generated symbols for policy-contributed audit columns such as `Todo::created_at`.
 - Direct many-to-many navigation, automatic lazy loading and graph persistence beyond the validated simple-FK tracking slice.
 - Fully automatic table alias assignment for self-joins or repeated table joins.
-- Window functions, rollups, cubes and distinct aggregate APIs.
-- Complete composite-primary-key persistence across all public CRUD, Active Record and tracking paths.
+- Window functions, rollups and cubes in the fluent report builder.
 - A Rust `migration.rs` migration API parallel to the current SQL/snapshot artifact flow.
 - Database backends other than SQL Server.
 
-## Documentation Implications
+## Application guides
 
-`docs/core-concepts.md` should describe the real implemented flow:
-
-`Entity -> EntityMetadata -> Query AST -> SQL Server SQL -> Tiberius execution -> Row -> Entity or DTO`
-
-It should avoid presenting planned-only behavior as shipped. Claims about direct many-to-many navigation, automatic lazy loading, graph persistence beyond the validated simple-FK slice, multi-database abstractions, advanced aggregate SQL shapes and composite primary key CRUD should be marked as unavailable unless a future implementation changes those limits.
-
-The public README can safely link to this audit and to `docs/core-concepts.md` once created, but should not duplicate the full inventory.
+Start with [configuration](configuracion.md) for a mixed context, [query composition](query-builder.md) for reads and [graph persistence](relaciones-y-escritura-de-grafos.md) for tracked edits and inserts.
 
 ## Dependency Audit
 

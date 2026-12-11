@@ -2,6 +2,8 @@
 
 You can consume `sql-orm` from another Rust project through crates.io. You do not need to manually clone this repository into the consuming project.
 
+The crates.io instructions below target the published rc.2 release. To use external maps, nested typed navigation paths or checked SQL from `main`, pin the Git revision and use its matching CLI. [Installation on main](../README.md#installation)
+
 ## crates.io
 
 ```toml
@@ -25,7 +27,7 @@ API documentation: <https://docs.rs/sql-orm>
 Install the migration CLI from crates.io:
 
 ```bash
-cargo install sql-orm-cli
+cargo install sql-orm-cli --version '=0.2.0-rc.2' --locked
 ```
 
 Published package: <https://crates.io/crates/sql-orm-cli>

@@ -21,7 +21,7 @@ This document describes the implemented mental model. For the repository invento
 The workspace is split by responsibility:
 
 - `sql-orm-core` defines contracts, metadata, SQL Server type mapping, neutral row/value types and shared errors.
-- `sql-orm-macros` generates metadata and trait implementations from derives.
+- `sql-orm-macros` generates metadata from derives and external configurations. It also expands `query!` and, with `static-sql`, checks supported literal SELECT queries.
 - `sql-orm-query` carries query AST types and builder primitives. It does not generate SQL strings.
 - `sql-orm-sqlserver` compiles query and migration structures into SQL Server syntax.
 - `sql-orm-tiberius` owns connection, execution, row adaptation, transactions and operational concerns over Tiberius.

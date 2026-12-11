@@ -189,8 +189,7 @@ The main data-access API is:
 Relevant limits:
 
 - Scalar lookups accept a single key. Use `find_by_key` or `find_tracked_by_key` for composite keys.
-- `save_changes()` and `Tracked<T>` are stable for explicit tracking with
-  simple primary keys.
+- The published rc.2 tracking contract covers simple keys. On main, named composite keys also support tracked scalar writes. Relationship mutations require simple keys.
 - Pending `Added`, `Modified` and `Deleted` tracking work is held by the
   context registry after the wrapper is dropped or consumed. Explicit
   `detach_tracked(...)`, `Tracked::detach()` and `clear_tracker()` still remove
@@ -452,7 +451,7 @@ Public policy-related contracts and derives include:
 
 Implemented behavior:
 
-- `audit = Audit` contributes metadata/schema columns only.
+- `audit = Audit` declares audit-owned columns. The write path resolves their values from the context as described below.
 - `#[derive(Entity)]` implements `AuditEntity`; `audit_policy()` returns the audit-owned columns for audited entities and `None` for entities without `audit`.
 - The runtime `AuditProvider` contract exists in the public crate, including operation, request values, context, and precedence rules for resolving `ColumnValue`s.
 - `#[derive(AuditFields)]` implements `AuditValues`, so the same audit policy struct can be passed as typed request values with `with_audit_values(Audit { ... })`.
@@ -479,7 +478,7 @@ Migration-related public helpers include:
 Advanced migration types are reexported through the `migrate` module for tooling.
 
 The CLI migration surface is documented in [Migrations](migrations.md). The
-current command set includes `migration add`, `migration list`, script-first
+migration command set includes `migration add`, `migration list`, script-first
 `database update`, `database update --execute`, script-first
 `database downgrade --target <MigrationId|0>`, and
 `database downgrade --target <MigrationId|0> --execute`.
@@ -534,3 +533,5 @@ These are useful for tests, tooling, snapshots, and advanced diagnostics. Normal
   read `migration.rs`; migrations without executable `down.sql` are treated as
   non-reversible.
 - `migration.rs` is not generated.
+
+On main the CLI also supports `catalog describe` and `catalog check` for external tables and views used by checked SQL. [Catalog commands](raw-sql.md#external-view-and-table-catalogs)

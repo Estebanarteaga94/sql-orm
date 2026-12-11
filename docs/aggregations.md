@@ -1,10 +1,6 @@
 # Typed Aggregations
 
-Status: implemented in the local `0.2.0-rc.2` source, reviewed on 2026-10-17.
-Scalar and grouped APIs, AST compilation, alias validation and runtime test
-fixtures exist. This documentation review did not rerun SQL Server tests.
-The API below describes existing methods; pending extensions are tracked in
-[Etapa 30](query-construction-tasks.md).
+On main, queries support scalar aggregates, `count_distinct` on one expression, grouped DTOs and aggregate comparisons in `having`. For a grouped report, select group keys and aggregate values into a DTO. [SQL Server integration tests](../crates/sql-orm/tests/stage24_public_aggregations.rs)
 
 ## Goals
 
