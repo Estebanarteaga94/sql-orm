@@ -432,7 +432,16 @@ Normal queries hide deleted rows by default.
 
 `#[orm(tenant = CurrentTenant)]` enables fail-closed tenant filters for opt-in entities.
 
-Reads and writes on the root entity apply tenant scoping automatically.
+Supply the active tenant when creating the context for a request. You can install audit and soft-delete providers on that same instance. Given the application's `CurrentTenant` and its providers, the generated methods compose as follows:
+
+```rust
+let db = AppDb::connect(url).await?
+    .with_tenant(current_tenant)
+    .with_audit_provider(audit_provider)
+    .with_soft_delete_provider(soft_delete_provider);
+```
+
+Each registered entity or external map opts in to the policies it needs. Context values affect reads and writes at runtime. The policy declarations supply the column definitions when generating migrations. [Complete request factory, provider types and overrides](docs/entity-policies.md#configure-policies-when-creating-a-context)
 
 > [!CAUTION]
 > Raw SQL and manual joins require explicit tenant and visibility predicates.
@@ -474,68 +483,67 @@ let result = db
 
 ## Migrations
 
-Generate migrations from your registered `DbContext`. The CLI runs the same exporter after each Rust model change, compares against the last migration and writes the snapshot and SQL files automatically. [Generate an initial and incremental migration](docs/migrations.md#generate-two-migrations-from-the-same-context)
+### Generate a migration from AppDb
 
-```mermaid
-sequenceDiagram
-    participant Dev as Developer
-    participant Model as Rust Entities
-    participant Snapshot as Model Snapshot
-    participant Diff as Migration Diff
-    participant SQL as up.sql / down.sql
-    participant DB as SQL Server
+Start with the `User` and `AppDb` from the [quick example](#quick-example). Registering `users: DbSet<User>` tells the ORM to include `sales.users` in this context's schema. The derive implements `MigrationModelSource` for `AppDb`. It collects keys, column types, nullability, indexes, foreign keys and declared policy columns from the registered models.
 
-    Dev->>Model: Change entities
-    Model->>Snapshot: Export metadata snapshot
-    Snapshot->>Diff: Compare previous/current model
-    Diff->>SQL: Generate migration SQL
-    Dev->>SQL: Review migration files
-    SQL->>DB: Apply database update
+**Once per context**, expose its metadata through a Cargo binary. The [quickstart exporter](examples/quickstart/src/bin/model_snapshot.rs) is the complete file. For another application, replace the import with your crate and context name.
+
+```rust
+// src/bin/model_snapshot.rs
+use orm_quickstart::AppDb;
+
+fn main() -> Result<(), sql_orm::core::OrmError> {
+    println!("{}", sql_orm::model_snapshot_json_from_source::<AppDb>()?);
+    Ok(())
+}
 ```
 
-Create a migration:
+From the directory that will own the application's `migrations/`, generate the initial schema:
 
-```bash
-sql-orm-cli migration add CreateUsers \
-  --manifest-path path/to/Cargo.toml \
-  --snapshot-bin model_snapshot
+```sh
+sql-orm-cli migration add CreateUsers --snapshot-bin model_snapshot
 ```
 
-Apply pending migrations:
+The CLI runs the exporter and writes three files under `migrations/<id>_createusers/`: `model_snapshot.json` captures the context schema, `up.sql` creates the database objects, and `down.sql` contains the reverse SQL when the change is reversible. Review and commit this directory with the Rust model. If the exporter is in a different project, pass its `--manifest-path path/to/Cargo.toml`.
 
-```bash
-sql-orm-cli database update --execute \
-  --connection-string "$DATABASE_URL"
+### Generate the next migration after a model change
+
+Add a field to the existing `User` struct:
+
+```rust
+#[orm(length = 100)]
+pub nickname: Option<String>,
 ```
 
-Generate a downgrade script to keep a known target migration applied:
+Keep the same context and exporter. Run the command again with a new migration name:
 
-```bash
-sql-orm-cli database downgrade --target <MigrationId> > database_downgrade.sql
+```sh
+sql-orm-cli migration add AddUserNickname --snapshot-bin model_snapshot
+sql-orm-cli migration list
 ```
 
-Execute that same rollback flow directly:
+The CLI compares the current `AppDb` metadata with the snapshot saved by `CreateUsers`. It creates a second migration directory, writes the new snapshot and generates this incremental `up.sql`:
 
-```bash
-sql-orm-cli database downgrade --target <MigrationId> --execute \
-  --connection-string "$DATABASE_URL"
+```sql
+ALTER TABLE [sales].[users] ADD [nickname] nvarchar(100) NULL;
 ```
 
-Use `--target 0` only when you explicitly want to roll back all local
-migrations. Downgrade requires local `up.sql` for checksum validation and an
-executable `down.sql` for every migration being rolled back; it does not infer
-reverse SQL from snapshots.
+### Review, apply and roll back
 
-Generated artifacts:
+```sh
+sql-orm-cli database update > update.sql
+sql-orm-cli database update --execute --connection-string "$DATABASE_URL"
+```
 
-| File | Purpose |
-|---|---|
-| `up.sql` | SQL applied when migrating forward |
-| `down.sql` | SQL used by `database downgrade` for reviewed or executed rollback |
-| `model_snapshot.json` | Captured model metadata after the migration |
+The first command generates the accumulated script offline. The second applies pending migrations and records their checksums in `dbo.__sql_orm_migrations`. To undo the nickname change, set `first_id` to the full ID printed by `migration list` for `CreateUsers`:
 
-> [!NOTE]
-> `migration.rs` is not part of the current MVP.
+```sh
+sql-orm-cli database downgrade --target "$first_id" > rollback.sql
+sql-orm-cli database downgrade --target "$first_id" --execute --connection-string "$DATABASE_URL"
+```
+
+The target migration stays applied. Use `--target 0` to roll back all applied migrations. Review each `down.sql` before deployment, especially for destructive changes that require a hand-authored rollback. [Complete walkthrough and history checks](docs/migrations.md) · [Behavior by CLI version](docs/migrations.md#which-workflow-applies-to-my-version)
 
 ---
 

@@ -63,6 +63,21 @@ ALTER TABLE [sales].[users] ADD [nickname] nvarchar(100) NULL;
 
 If the exporter belongs to another Cargo project, add `--manifest-path path/to/Cargo.toml`. The working directory still determines where the CLI reads and writes migrations. For tooling that already supplies snapshot JSON, `--model-snapshot <file>` is an alternative input. A bare `migration add <Name>` creates a scaffold with a default snapshot.
 
+## What the context contributes
+
+`#[derive(DbContext)]` implements `MigrationModelSource` for the context type. Each registered set contributes its mapped table and schema, columns, primary key, indexes and declared foreign keys. For example, an audit policy on a registered entity contributes its audit columns even when its Rust struct only has business fields. Setting the actor or tenant on a running context changes request values and leaves that schema definition intact. On main, a `MappedDbSet<EmployeeMap>` contributes the metadata from its infrastructure mapping alongside ordinary `DbSet` entries. [Context with both set types](../examples/external-mapping/src/lib.rs) · [Policy schema test](../crates/sql-orm/tests/external_policies.rs)
+
+You can inspect the exact model before creating any migration. From the consumer project run `cargo run --quiet --bin model_snapshot` to print it, or use `sql_orm::model_snapshot_from_source::<AppDb>()` in a Rust test to inspect the typed snapshot. The CLI invokes the exporter itself during `migration add`. An unchanged model produces no schema operations even if you give the migration a new name. [Snapshot API](../crates/sql-orm/src/lib.rs)
+
+## Which workflow applies to my version?
+
+| Source | Migration generation and rollback |
+| --- | --- |
+| Original pre-release scaffold | A bare `migration add <Name>` created templates. The original guide instructed users to write SQL and apply the accumulated script externally. This explains older checkout instructions. [Original guide](https://github.com/Estebanarteaga94/sql-orm/blob/954055e/docs/migrations.md) |
+| Published `0.1.0` | Already supported automatic generation with `--snapshot-bin`, an optional exporter manifest path and `database update --execute`. The packaged README described `down.sql` as a rollback artifact for manual review. [Package README](https://github.com/Estebanarteaga94/sql-orm/blob/0693811553fb10fb178e96fd8e5098f12cd04145/README.md#migrations) |
+| Published `0.2.0-rc.1` and `0.2.0-rc.2` | Kept the context exporter workflow. Both document generating and executing a downgrade to a migration ID or `0`. [rc.1 README](https://github.com/Estebanarteaga94/sql-orm/blob/086576a613eff9455378ed14af65e30a55a7930c/README.md#migrations) · [rc.2 README](https://github.com/Estebanarteaga94/sql-orm/blob/v0.2.0-rc.2/README.md#migrations) |
+| Development checkout | The same CLI workflow also handles a context containing external mappings. [Mixed context walkthrough](../examples/external-mapping/README.md) |
+
 ## Destructive changes
 
 The CLI rejects a destructive diff before writing its migration directory. Examples include dropping a table or column, narrowing a length, changing a column type, or making a column required without a default. Check whether a rename needs explicit rename metadata and whether existing rows need a data migration. Once the change is intentional, rerun the same `migration add` command with `--allow-destructive`, then review the resulting SQL.
