@@ -185,6 +185,8 @@ PK-002 verificada localmente en SQL Server Developer. Los casos cubren claves as
 
 ## Documentación de adopción
 
+La [renovación integral de la guía pública](plan-guia-orm.md) se sigue en DOC-006 a DOC-022. Incluye inventario de la API, menú, capítulos, validación automática y mantenimiento por versión.
+
 ### DOC-001
 
 **P1 · Corregir el historial y las garantías de persistencia.**
