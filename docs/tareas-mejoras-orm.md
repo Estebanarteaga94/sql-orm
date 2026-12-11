@@ -369,6 +369,8 @@ Implementada. La CLI genera la migración de un contexto mixto y la comparación
 - Registrar el vínculo una vez en el mapa dependiente. Resolver destino, PK y FK incluso cuando ninguna entidad tenga un campo de navegación. Registrar por separado los campos opcionales de ida y vuelta.
 - Criterio de aceptación. Comparar snapshots para las cuatro combinaciones: una sola FK y ningún diff al añadir solo la inversa. Verificar en SQL Server FK obligatoria, opcional y única para uno a uno. Distinguir dos FK a Department.
 
+- Implementada. La prueba `external_relationships` compara los cuatro snapshots, distingue dos FK al mismo destino y verifica en SQL Server nulabilidad, integridad referencial y unicidad.
+
 ### MAP-010
 
 **P2 · Consultar por FK sin navegación con derive y mapeo externo.**

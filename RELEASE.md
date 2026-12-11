@@ -46,6 +46,8 @@ The macros crate has an optional dependency on the SQL Server compiler for
 
 - The SQL Server release suite runs the order graph example and the explicit navigation regression cases alongside flat CRUD. [Runnable example](crates/sql-orm/examples/order_graph.rs)
 
+- External mappings declare foreign keys independently of navigation fields. The SQL Server release suite checks required, optional and unique foreign keys. The snapshot test compares four navigation shapes and the mapped query tests materialize models from a separate domain crate. [External relationship tests](crates/sql-orm/tests/external_relationships.rs)
+
 - Immediate graph inserts propagate simple parent keys into mapped child inputs. The SQL Server release suite covers failure on the second child and rollback in an ambient transaction. [Insert mapping](docs/relaciones-y-escritura-de-grafos.md#crear-una-orden-con-insert)
 
 - `first_tracked()` captures the included graph for editing through `save_changes()`. SQL Server coverage includes filtered dependents, reference changes, rowversion conflicts and rollback. [Integration test](crates/sql-orm/tests/stage21_graph_runtime.rs)
@@ -69,5 +71,4 @@ when the implementation and its acceptance tests land.
 
 | Capability | Release evidence |
 | --- | --- |
-| External entity maps | A separate domain crate compiles independently of the ORM, and the mapped query materializes its domain type. [External mapping design](docs/mapeo-externo-de-entidades.md) |
 | Queries over a foreign key without a navigation field | For both derive and external maps, verify `where_has`, `where_missing` and inferred joins. Compile tests must reject `include` and `then` in directions without a loadable field. [MAP-010 acceptance criteria](docs/tareas-mejoras-orm.md#map-010) |

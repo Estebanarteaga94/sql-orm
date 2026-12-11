@@ -55,6 +55,7 @@ pub struct EntityBuilder<Model> {
     table: &'static str,
     schema: &'static str,
     properties: Vec<ConfiguredProperty>,
+    relationships: &'static [MappedRelationship],
     // Same metadata order as the entity derive: audit, soft delete, tenant.
     policies: [Option<super::EntityPolicyMetadata>; 3],
     model: PhantomData<fn() -> Model>,
@@ -66,6 +67,7 @@ impl<Model> EntityBuilder<Model> {
             table,
             schema: "dbo",
             properties: Vec::new(),
+            relationships: &[],
             policies: [None; 3],
             model: PhantomData,
         }
@@ -79,6 +81,15 @@ impl<Model> EntityBuilder<Model> {
     }
     pub fn properties(&self) -> &[ConfiguredProperty] {
         &self.properties
+    }
+
+    pub fn relationships(&self) -> &'static [MappedRelationship] {
+        self.relationships
+    }
+
+    #[doc(hidden)]
+    pub fn set_relationships(&mut self, links: &'static [MappedRelationship]) {
+        self.relationships = links;
     }
 
     pub fn has_audit<P: super::EntityPolicy>(&mut self) -> &mut Self {
@@ -253,4 +264,75 @@ pub const fn mapping_columns_are_disjoint(groups: &[&[&str]]) -> bool {
         group += 1;
     }
     true
+}
+
+/// Static target information allows cyclic links without recursively initializing maps.
+pub trait MappedPrimaryKey: EntityMapping {
+    const MODEL_NAME: &'static str;
+    type Key: SqlTypeMapping;
+    const SCHEMA: &'static str;
+    const TABLE: &'static str;
+    const KEY_COLUMN: &'static str;
+}
+
+/// Rust types accepted by a reference to a mapped scalar key.
+#[doc(hidden)]
+pub trait ReferencesKey<K> {}
+impl<K> ReferencesKey<K> for K {}
+impl<K> ReferencesKey<K> for Option<K> {}
+
+/// Permitted singular field shapes, including an indirection for recursive models.
+#[doc(hidden)]
+pub trait MappedSingular<T> {}
+impl<T> MappedSingular<T> for Option<T> {}
+impl<T> MappedSingular<T> for Option<Box<T>> {}
+
+/// Navigation endpoints are optional and belong to the same database constraint.
+#[derive(Debug, Clone, Copy)]
+pub struct MappedRelationship {
+    pub foreign_key: super::ForeignKeyMetadata,
+    pub navigation: Option<super::NavigationMetadata>,
+    pub inverse: Option<super::NavigationMetadata>,
+}
+
+impl MappedRelationship {
+    #[doc(hidden)]
+    pub const fn new(
+        fk: super::ForeignKeyMetadata,
+        source: (&'static str, &'static str, &'static str),
+        target_name: &'static str,
+        navigation: Option<&'static str>,
+        inverse: Option<(&'static str, super::NavigationKind)>,
+    ) -> Self {
+        use super::{NavigationKind, NavigationMetadata};
+        Self {
+            foreign_key: fk,
+            navigation: match navigation {
+                Some(name) => Some(NavigationMetadata::new(
+                    name,
+                    NavigationKind::BelongsTo,
+                    target_name,
+                    fk.referenced_schema,
+                    fk.referenced_table,
+                    fk.columns,
+                    fk.referenced_columns,
+                    Some(fk.name),
+                )),
+                None => None,
+            },
+            inverse: match inverse {
+                Some((name, kind)) => Some(NavigationMetadata::new(
+                    name,
+                    kind,
+                    source.0,
+                    source.1,
+                    source.2,
+                    fk.referenced_columns,
+                    fk.columns,
+                    Some(fk.name),
+                )),
+                None => None,
+            },
+        }
+    }
 }

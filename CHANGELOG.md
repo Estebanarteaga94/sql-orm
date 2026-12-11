@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- External mappings can declare a foreign key with zero, one or two navigation fields. A unique foreign key supports one-to-one relationships. [External relationships](docs/mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales)
+
 - External entity configurations support `has_tenant`, `has_audit` and `has_soft_delete`. Snapshot exports include the policy columns, and mapped CRUD uses context values for them. [Configuration and migrations](docs/mapeo-externo-de-entidades.md#migraciones-y-políticas-de-mapas-externos)
 
 - External mappings can opt into `MappedDbSet::insert`, `update` and `delete` with `writable`. SQL Server returns generated keys and rowversions, and a rejected materialization rolls back the write. [Mapped writes](docs/mapeo-externo-de-entidades.md#escritura-de-modelos-externos)

@@ -48,3 +48,25 @@ impl EmployeeBadge {
         self.id
     }
 }
+
+// Four independent domain shapes mapped to the same two test tables.
+macro_rules! directory {
+    ($module:ident, { $($forward:tt)* }, { $($inverse:tt)* }) => {
+        pub mod $module {
+            pub struct Employee {
+                pub id: i64,
+                pub department_id: i64,
+                $($forward)*
+            }
+            #[derive(Default)]
+            pub struct Department {
+                pub id: i64,
+                $($inverse)*
+            }
+        }
+    };
+}
+directory!(scalar, {}, {});
+directory!(forward, {pub department: Option<Department>}, {});
+directory!(inverse, {}, {pub employees: Vec<Employee>});
+directory!(bidirectional, {pub department: Option<Department>}, {pub employees: Vec<Employee>});

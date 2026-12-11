@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-006 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+**MAP-001 a MAP-006 y MAP-009 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 ## Mapeo manual disponible
 
@@ -149,9 +149,7 @@ Para migrar un contexto mixto, el binario exportador imprime `model_snapshot_jso
 
 ## Relaciones con navegaciones opcionales
 
-En el mapeo externo propuesto, la clave foránea (FK) define el vínculo en la base de datos. Cada campo de navegación declara dónde puede materializar `include` una entidad o una colección. El dominio elige los recorridos que necesita.
-
-### Solo la clave foránea
+El mapa dependiente declara la clave foránea (FK) una vez. El mapa de destino determina la tabla y la clave primaria (PK) referenciadas. Por ejemplo, estos modelos de dominio permiten asignar un departamento a un empleado y filtrar los empleados por departamento.
 
 ```rust,ignore
 pub struct Employee {
@@ -161,61 +159,42 @@ pub struct Employee {
 
 pub struct Department {
     pub id: i64,
-    pub active: bool,
 }
 
-// En EmployeeMap, con Department::id configurada como PK en DepartmentMap.
-builder.belongs_to::<Department>()
+// Dentro de configure en EmployeeMap, tras registrar los campos escalares.
+builder.belongs_to::<DepartmentMap>()
     .foreign_key(Employee::department_id);
-```
 
-Con esos dos structs, una aplicación puede guardar el ID del departamento, filtrar por él y unir las tablas para una proyección. También puede usar el vínculo desde infraestructura como selector tipado en un predicado de existencia. MAP-010 propone compartir ese selector y su resolución por FK con los modelos que usan `#[derive(Entity)]`. En este ejemplo, `EmployeeMap::Department` identifica la relación declarada en el mapa. Si hay dos FK al mismo destino, el mapa debe permitir nombres distintos, por ejemplo `BillingDepartment` y `ShippingDepartment`.
-
-```rust,ignore
+// Consulta disponible con los símbolos del mapa en alcance.
 let empleados = db.employees.query()
     .filter(Employee::department_id.eq(departamento.id))
     .all().await?;
-
-let empleados_de_departamentos_activos = db.employees.query()
-    .where_has(EmployeeMap::Department, Department::active.eq(true))?
-    .all().await?;
 ```
 
-La segunda consulta selecciona empleados cuyo **departamento** está activo. Ambas devuelven empleados con sus campos escalares. Solicitar `include(EmployeeMap::Department)` debe fallar en compilación: el vínculo permite construir el predicado, pero el struct carece de un campo para recibir el departamento.
+La FK admite el tipo de la PK simple de destino o su variante opcional. Por ejemplo, con una PK de tipo `i64`, `department_id: Option<i64>` permite guardar un empleado sin departamento. Dos FK hacia el mismo mapa se distinguen por su columna local. El nombre SQL predeterminado es `fk_<tabla>_<columna>` y puede configurarse con `.name("fk_employee_billing_department")`.
 
-### Elegir qué dirección se puede cargar
+### Elegir qué dirección se podrá cargar
 
-Las cuatro opciones parten de la misma declaración `belongs_to::<Department>().foreign_key(Employee::department_id)`.
+| Campo añadido al dominio | Modificador en la declaración de la FK |
+| --- | --- |
+| Ninguno | Basta con `.foreign_key(Employee::department_id)` |
+| Solo `Employee.department: Option<Department>` | `.navigation(Employee::Department)` |
+| Solo `Department.employees: Vec<Employee>` | `.inverse_many(Department::Employees)` |
+| Ambos | Encadenar `.navigation(Employee::Department).inverse_many(Department::Employees)` |
 
-| Campos de navegación en el dominio | Añadir a la configuración de la FK | Cargas disponibles |
-| --- | --- | --- |
-| Ninguno | Ningún modificador | Consultas por FK, joins y existencia. |
-| Solo `Employee.department: Option<Department>` | `.navigation(Employee::Department)` | Desde empleados, `include(Employee::Department)`. |
-| Solo `Department.employees: Vec<Employee>` | `.inverse_many(Department::Employees)` | Desde departamentos, `include(Department::Employees)`. |
-| Ambos | Encadenar los dos modificadores | Cualquiera de las dos direcciones. |
+Las cuatro formas producen el mismo snapshot con una sola FK. El mapa dependiente expone ambas direcciones declaradas mediante `EntityMapping::relationships()`. Los selectores de navegación en la configuración deben corresponder a campos accesibles con el tipo indicado. Para dos referencias singulares recursivas se admite también `Option<Box<T>>`.
 
-Por ejemplo, para listar departamentos con su personal basta con **añadir la colección a Department**. En esta variante `Employee` conserva la definición anterior.
+Por ejemplo, si el dominio añade únicamente la colección `Department.employees`, la configuración completa de la relación queda así:
 
 ```rust,ignore
-pub struct Department {
-    pub id: i64,
-    pub active: bool,
-    pub employees: Vec<Employee>,
-}
-
-// En EmployeeMap
-builder.belongs_to::<Department>()
+builder.belongs_to::<DepartmentMap>()
     .foreign_key(Employee::department_id)
     .inverse_many(Department::Employees);
-
-let departamentos = db.departments.query()
-    .include(Department::Employees)
-    .all().await?;
 ```
 
-`Department::Employees` es el selector de infraestructura para la consulta. El resultado queda en `departamento.employees`. Cada salto de `then` requiere un campo de navegación en su propia dirección. Añadir o retirar la navegación inversa conserva la misma FK en el snapshot de migraciones.
+Al leer los escalares, el materializador generado inicializa una navegación directa opcional en `None`. En el mapa principal se puede usar `factory` para construir el departamento con `employees: Vec::new()`. Para una relación uno a uno, `.unique()` genera el índice único sobre la FK. Si el principal tiene además una referencia singular al dependiente, se declara con `.inverse_one(Department::Employee)` junto a `.unique()`.
 
-La nulabilidad de la FK depende de `department_id`: `i64` hace obligatoria la referencia y `Option<i64>` la hace opcional. Un campo de navegación singular puede usar `Option<Department>` para representar qué se cargó incluso con una FK obligatoria. Para un vínculo uno a uno, el mapa debe declarar la unicidad de la FK y la migración debe reflejarla.
+MAP-010 cubrirá los joins inferidos y los predicados de existencia por FK incluso sin campos de navegación. MAP-011 cubrirá `include` y `then` en mapas externos. Así, cargar empleados desde departamentos mediante `include(Department::Employees)` requerirá que el dominio tenga la colección y que el mapa declare esa inversa.
 
 ### Políticas y auditoría en ambos extremos
 

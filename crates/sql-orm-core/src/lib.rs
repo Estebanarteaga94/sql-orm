@@ -407,6 +407,11 @@ pub trait EntityMapping: Send + Sync + 'static {
 
     fn metadata() -> &'static EntityMetadata;
     fn from_row<R: Row>(row: &R) -> Result<Self::Model, OrmError>;
+
+    /// Links declared on the dependent mapping, including any inverse navigation.
+    fn relationships() -> &'static [MappedRelationship] {
+        &[]
+    }
 }
 
 /// Uses an entity's existing metadata and row materializer as a mapping.

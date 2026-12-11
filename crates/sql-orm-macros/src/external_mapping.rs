@@ -1,3 +1,4 @@
+mod relationship;
 use std::collections::HashSet;
 
 use proc_macro2::TokenStream;
@@ -250,11 +251,15 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         map_name.strip_suffix("Map").unwrap_or(&map_name)
     );
     let mut fields = Vec::new();
+    let mut links = Vec::new();
+    let mut table = LitStr::new(&model_name.to_string(), model_name.span());
+    let mut schema = LitStr::new("dbo", model_name.span());
     let mut policies = std::collections::BTreeMap::new();
     let mut names = HashSet::new();
     let mut columns = HashSet::new();
-    for stmt in &mut config.block.stmts {
-        let Stmt::Expr(expr, _) = stmt else {
+    let original = std::mem::take(&mut config.block.stmts);
+    for mut stmt in original {
+        let Stmt::Expr(expr, _) = &mut stmt else {
             return Err(Error::new_spanned(
                 stmt,
                 "expected a fluent configuration statement",
@@ -262,12 +267,15 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         };
         let chain = calls(expr, builder)?;
         let first = chain[0];
+        if first.method == "belongs_to" {
+            links.push(relationship::Link::parse(&chain, model_name)?);
+            continue;
+        }
         if first.method != "property" && first.method != "has_key" {
             for call in chain {
                 match call.method.to_string().as_str() {
-                    "to_table" | "has_schema" => {
-                        string(call)?;
-                    }
+                    "to_table" => table = string(call)?,
+                    "has_schema" => schema = string(call)?,
                     "has_audit" | "has_soft_delete" | "has_tenant" => {
                         let policy = call
                             .turbofish
@@ -298,6 +306,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
                     }
                 }
             }
+            config.block.stmts.push(stmt);
             continue;
         }
         let mut field = property(first, model_name)?;
@@ -315,6 +324,13 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         }
         *expr = syn::parse2(rewritten)?;
         fields.push(field);
+        config.block.stmts.push(stmt);
+    }
+    if !links.is_empty() {
+        config.block.stmts.insert(
+            0,
+            syn::parse_quote!(#builder.set_relationships(Self::__SQL_ORM_RELATIONSHIPS);),
+        );
     }
     if fields.is_empty() {
         return Err(Error::new_spanned(
@@ -385,6 +401,30 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         };
         quote!(const #name: ::sql_orm::MappedField<#map, #ty> = #init;)
     });
+    let relationship::Links {
+        checks,
+        declarations,
+        forward_fields,
+        forward_indices,
+        indexes,
+    } = relationship::Links::resolve(&links, &fields, &model, &table, &schema)?;
+    let fk_indices = 0..declarations.len();
+    let key_fields: Vec<_> = fields.iter().filter(|f| f.key).collect();
+    let primary_target = if let [field] = key_fields.as_slice() {
+        let ty = &field.ty;
+        let col = &field.column;
+        quote! {
+            impl ::sql_orm::core::MappedPrimaryKey for #map {
+                type Key = #ty;
+                const MODEL_NAME: &'static str = stringify!(#model_name);
+                const SCHEMA: &'static str = #schema;
+                const TABLE: &'static str = #table;
+                const KEY_COLUMN: &'static str = #col;
+            }
+        }
+    } else {
+        quote!()
+    };
     let keys = fields.iter().filter(|f| f.key).map(|f| &f.column);
     let defaults = fields.iter().map(|f| match &f.default {
         Some(s) => quote!(Some(#s)),
@@ -398,11 +438,16 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         quote!(#factory(#(#reads),*))
     } else {
         let names = fields.iter().map(|f| &f.name);
-        quote!(Ok(#model { #(#names: #reads),* }))
+        quote!(Ok(#model { #(#names: #reads,)* #(#forward_fields: None,)* }))
     };
     Ok(quote! {
         #item
         #write_impl
+        #primary_target
+        #(#checks)*
+        impl #map {
+            const __SQL_ORM_RELATIONSHIPS: &'static [::sql_orm::core::MappedRelationship] = &[#(#declarations),*];
+        }
         #policy_checks
         #tenant_bound
         #[allow(non_upper_case_globals)]
@@ -411,6 +456,9 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         impl ::sql_orm::MappingReadPolicies for #map { #soft_delete #tenant }
         impl ::sql_orm::EntityMapping for #map {
             type Model = #model;
+            fn relationships() -> &'static [::sql_orm::core::MappedRelationship] {
+                Self::__SQL_ORM_RELATIONSHIPS
+            }
             fn metadata() -> &'static ::sql_orm::EntityMetadata {
                 static META: ::std::sync::OnceLock<::sql_orm::EntityMetadata> = ::std::sync::OnceLock::new();
                 META.get_or_init(|| {
@@ -423,7 +471,9 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
                     let columns = COLUMNS.get_or_init(|| config.into_columns(&defaults));
                     ::sql_orm::EntityMetadata { rust_name: stringify!(#model_name), table, schema,
                         renamed_from: None, columns, primary_key: ::sql_orm::core::PrimaryKeyMetadata::new(None, &[#(#keys),*]),
-                        indexes: &[], foreign_keys: &[], navigations: &[] }
+                        indexes: const { &[#(#indexes),*] },
+                        foreign_keys: const { &[#(Self::__SQL_ORM_RELATIONSHIPS[#fk_indices].foreign_key),*] },
+                        navigations: const { &[#(Self::__SQL_ORM_RELATIONSHIPS[#forward_indices].navigation.unwrap()),*] } }
                 })
             }
             fn from_row<R: ::sql_orm::core::Row>(row: &R) -> ::core::result::Result<Self::Model, ::sql_orm::core::OrmError> { #result }
