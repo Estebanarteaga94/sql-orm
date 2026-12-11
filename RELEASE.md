@@ -8,9 +8,10 @@ Run these checks from the workspace root:
 
 ```bash
 cargo fmt --all --check
-cargo test --workspace --all-features
+cargo test --locked --workspace --all-features
 cargo package -p sql-orm-core
-cargo package -p sql-orm-macros
+bash .github/scripts/test-query-consumer.sh
+bash .github/scripts/test-static-catalog.sh
 ```
 
 Before the first dependent crate is published, `cargo package` / `cargo publish
@@ -22,10 +23,10 @@ rerun `cargo publish --dry-run` for each crate immediately before publishing it.
 
 ```bash
 cargo publish -p sql-orm-core
-cargo publish -p sql-orm-macros
 cargo publish -p sql-orm-query
 cargo publish -p sql-orm-migrate
 cargo publish -p sql-orm-sqlserver
+cargo publish -p sql-orm-macros
 cargo publish -p sql-orm-tiberius
 cargo publish -p sql-orm
 ```
@@ -38,8 +39,22 @@ cargo publish -p sql-orm-cli
 
 If crates.io index propagation is slow, wait briefly and retry the next crate.
 
+The macros crate has an optional dependency on the SQL Server compiler for
+`static-sql`. Include this edge when ordering publication of matching crate versions.
+
 ## Release Notes
 
 - SQL Server is the supported backend. In rc.1 and rc.2, explicit single-primary-key tracking and `save_changes()` are stable. Relationship mutations listed under Unreleased require a later commit.
 - For `pool-bb8`, verify commit and rollback on the pinned connection. [Transaction guarantees](docs/transactions.md#pool-support)
 - For the CLI, verify both the downgrade script and the explicit `--execute` path using a reversible migration and matching checksums. [Migration guide](docs/migrations.md)
+
+## Roadmap for future candidates
+
+The following designs are pending. Move individual capabilities into Unreleased
+when the implementation and its acceptance tests land.
+
+| Capability | Release evidence |
+| --- | --- |
+| External entity maps | A separate domain crate compiles independently of the ORM, and the mapped query materializes its domain type. [External mapping design](docs/mapeo-externo-de-entidades.md) |
+| Rust-native navigation fields and graph writes | SQL Server tests cover `Option` and `Vec` loading, graph insert, tracked edits and transaction rollback. [Relationship write design](docs/relaciones-y-escritura-de-grafos.md) |
+| Queries over a foreign key without a navigation field | For both derive and external maps, verify `where_has`, `where_missing` and inferred joins. Compile tests must reject `include` and `then` in directions without a loadable field. [MAP-010 acceptance criteria](docs/tareas-mejoras-orm.md#map-010) |

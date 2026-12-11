@@ -8,12 +8,20 @@ pre-release surfaces.
 
 ## Unreleased
 
-- **Breaking change.** Navigation APIs take generated relationship descriptors. Use
-  `query.include(User::fields().posts)` for a batched graph. For a joined reference or collection,
-  use `include(relation.joined())`. Both return the same graph builder.
-  Pass the same descriptors to navigation joins, related subqueries and explicit
-  collection loads. [Migration examples](docs/query-builder.md#migrating-relation-names).
-
+- **Breaking change.** Navigation APIs now take typed relationship descriptors.
+  Migrate string-based includes to `query.include(User::Posts)`. The generated
+  constant and `User::fields().posts` select the same navigation. Replace
+  `include_one(rel)?` and joined `include_many(rel)?` with
+  `include(rel.joined())`. For batched reads use `include(rel)`. All strategies
+  return the same graph builder. [Migration examples](docs/query-builder.md#migrating-relation-names)
+- Chain `include` for sibling navigations and `then` for nested paths. Windowed
+  collection reads page root identities before loading their children. On
+  derived models, a scalar FK already supports filters and explicit joins.
+  Inferred joins and `where_has` currently require a declared navigation.
+- `query!` composes typed entity reads, nested graphs and DTO or aggregate
+  projections. `inspect` exposes parameterized read plans before execution.
+  The optional `static-sql` feature provides `sql!` for checked SELECT literals.
+  [Query composition contract](crates/sql-orm/src/query_contract.md)
 - Explicit mutations of tracked relationships with a simple foreign key can move a dependent to a different parent, insert a new dependent, or clear an optional relationship with `SET NULL`. Saving rejects conflicting assignments and removal of a required relationship without an explicit delete. See the [FK move and conflict fixtures](https://github.com/Estebanarteaga94/mssql-orm/tree/024eca7/crates/sql-orm/tests), [dependent inserts](https://github.com/Estebanarteaga94/mssql-orm/commit/f9c06c0) and [nullable removals](https://github.com/Estebanarteaga94/mssql-orm/commit/451fe4a).
 - Query compilation checks pagination bounds (`93cf8ae`) and table/alias scope (`85dace9`). First-row terminals cap the SQL result where supported (`eb67db2`). Entity reads and includes validate explicit root projections before acquiring a connection (`a9f7e23`).
 - Collection includes enforce their joined-row limit during the driver read (`9aa3cd1`). A dedicated CI job defines SQL Server integration checks (`f51f8d2`).
