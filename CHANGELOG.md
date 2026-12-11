@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- External mappings can opt into `MappedDbSet::insert`, `update` and `delete` with `writable`. SQL Server returns generated keys and rowversions, and a rejected materialization rolls back the write. [Mapped writes](docs/mapeo-externo-de-entidades.md#escritura-de-modelos-externos)
+
 - A derived context can combine `MappedDbSet<M>` and `DbSet<E>`. Mapped queries return the domain model from `first()` and `all()`. [Mapped reads](docs/mapeo-externo-de-entidades.md#consultas-desde-dbcontext)
 
 - `#[entity_mapping(Model)]` generates typed column selectors, metadata and row materialization from an infrastructure configuration. Domain factories can validate private state. [External mapping](docs/mapeo-externo-de-entidades.md#mapeo-generado-disponible)

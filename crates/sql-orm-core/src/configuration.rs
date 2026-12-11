@@ -176,3 +176,15 @@ macro_rules! identity_options {
 }
 
 identity_options!(i32, i64);
+
+impl PropertyBuilder<'_, Vec<u8>> {
+    pub fn is_rowversion(&mut self) -> &mut Self {
+        let column = &mut self.property.column;
+        column.sql_type = super::SqlServerType::RowVersion;
+        column.rowversion = true;
+        column.insertable = false;
+        column.updatable = false;
+        column.max_length = None;
+        self
+    }
+}

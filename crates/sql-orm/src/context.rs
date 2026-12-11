@@ -424,6 +424,46 @@ impl SharedConnection {
         }
     }
 
+    /// Keep a fallible materializer or a graph write in the same atomic scope as its SQL.
+    pub(crate) async fn atomic_write<T>(
+        &self,
+        write: impl AsyncFnOnce(
+            &SharedConnection,
+            &mut MssqlConnection<TokioConnectionStream>,
+        ) -> Result<T, OrmError>,
+    ) -> Result<T, OrmError> {
+        if !self.is_transaction_active() {
+            return self
+                .run_transaction(|tx| async move {
+                    let mut connection = tx.lock().await?;
+                    write(&tx, &mut connection).await
+                })
+                .await;
+        }
+        static NEXT_SAVEPOINT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let savepoint = format!(
+            "orm_write_{:016x}",
+            NEXT_SAVEPOINT.fetch_add(1, Ordering::Relaxed)
+        );
+        let mut connection = self.lock().await?;
+        connection
+            .execute(sql_orm_query::CompiledQuery::new(
+                format!("SAVE TRANSACTION {savepoint}"),
+                vec![],
+            ))
+            .await?;
+        let result = write(self, &mut connection).await;
+        if result.is_err() {
+            connection
+                .execute(sql_orm_query::CompiledQuery::new(
+                    format!("IF XACT_STATE() = 1 ROLLBACK TRANSACTION {savepoint}"),
+                    vec![],
+                ))
+                .await?;
+        }
+        result
+    }
+
     #[doc(hidden)]
     pub async fn run_transaction<F, Fut, T>(&self, operation: F) -> Result<T, OrmError>
     where
@@ -1683,7 +1723,7 @@ impl<E: Entity> DbSet<E> {
     /// `true` when a row was affected.
     pub async fn delete<K>(&self, key: K) -> Result<bool, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: SoftDeleteEntity + TenantScopedEntity,
         K: SqlTypeMapping,
     {
         self.delete_by_sql_value(key.to_sql_value(), None).await
@@ -1695,7 +1735,7 @@ impl<E: Entity> DbSet<E> {
         key: impl IntoIterator<Item = ColumnValue>,
     ) -> Result<bool, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: SoftDeleteEntity + TenantScopedEntity,
     {
         self.delete_matching(self.named_key_predicate(key)?, None)
             .await
@@ -1707,7 +1747,7 @@ impl<E: Entity> DbSet<E> {
         concurrency_token: Option<SqlValue>,
     ) -> Result<bool, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: SoftDeleteEntity + TenantScopedEntity,
     {
         self.delete_matching(self.primary_key_predicate_value(key)?, concurrency_token)
             .await
@@ -1719,7 +1759,7 @@ impl<E: Entity> DbSet<E> {
         concurrency_token: Option<SqlValue>,
     ) -> Result<bool, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: SoftDeleteEntity + TenantScopedEntity,
     {
         let shared_connection = self.require_connection()?;
         let soft_delete_provider = shared_connection.soft_delete_provider();
@@ -1736,10 +1776,8 @@ impl<E: Entity> DbSet<E> {
 
         drop(connection);
 
-        if !deleted && concurrency_token.is_some() && self.exists_matching(key).await? {
-            return Err(OrmError::concurrency_conflict());
-        }
-
+        self.check_write_conflict(deleted, concurrency_token.is_some(), key)
+            .await?;
         Ok(deleted)
     }
 
@@ -1749,20 +1787,18 @@ impl<E: Entity> DbSet<E> {
         concurrency_token: Option<SqlValue>,
     ) -> Result<bool, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: SoftDeleteEntity + TenantScopedEntity,
     {
         self.delete_by_sql_value(key, concurrency_token).await
     }
 
     pub(crate) async fn exists_matching(&self, key: Predicate) -> Result<bool, OrmError>
     where
-        E: FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
+        E: SoftDeleteEntity + TenantScopedEntity,
     {
-        Ok(self
-            .query_with_internal_visibility(SelectQuery::from_entity::<E>().filter(key))
-            .first()
-            .await?
-            .is_some())
+        self.query_with_internal_visibility(SelectQuery::from_entity::<E>().filter(key))
+            .exists()
+            .await
     }
 
     pub(crate) async fn insert_entity_values(
@@ -1811,21 +1847,43 @@ impl<E: Entity> DbSet<E> {
     where
         E: AuditEntity + FromRow + Send + SoftDeleteEntity + TenantScopedEntity,
     {
-        let compiled = SqlServerCompiler::compile_update(&self.update_query_audited(
-            key.clone(),
-            changes,
-            concurrency_token.clone(),
-        )?)?;
+        let versioned = concurrency_token.is_some();
+        let compiled = self.compile_update_values(key.clone(), changes, concurrency_token)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         let updated = connection.fetch_one(compiled).await?;
         drop(connection);
 
-        if updated.is_none() && concurrency_token.is_some() && self.exists_matching(key).await? {
+        self.check_write_conflict(updated.is_some(), versioned, key)
+            .await?;
+        Ok(updated)
+    }
+
+    pub(crate) async fn check_write_conflict(
+        &self,
+        matched: bool,
+        versioned: bool,
+        key: Predicate,
+    ) -> Result<(), OrmError>
+    where
+        E: SoftDeleteEntity + TenantScopedEntity,
+    {
+        if !matched && versioned && self.exists_matching(key).await? {
             return Err(OrmError::concurrency_conflict());
         }
+        Ok(())
+    }
 
-        Ok(updated)
+    pub(crate) fn compile_update_values(
+        &self,
+        key: Predicate,
+        changes: Vec<ColumnValue>,
+        token: Option<SqlValue>,
+    ) -> Result<sql_orm_query::CompiledQuery, OrmError>
+    where
+        E: AuditEntity + TenantScopedEntity,
+    {
+        SqlServerCompiler::compile_update(&self.update_query_audited(key, changes, token)?)
     }
 
     /// Returns the shared connection handle backing this set.
@@ -2771,7 +2829,7 @@ impl<E: Entity> DbSet<E> {
         Ok(key_equality::<E>(primary_key[0], key))
     }
 
-    fn named_key_predicate(
+    pub(crate) fn named_key_predicate(
         &self,
         key: impl IntoIterator<Item = ColumnValue>,
     ) -> Result<Predicate, OrmError> {

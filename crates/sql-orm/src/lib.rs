@@ -12,7 +12,7 @@ mod added_graph;
 mod audit_runtime;
 mod context;
 mod mapped_set;
-pub use mapped_set::{MappedDbSet, MappingReadPolicies};
+pub use mapped_set::{MappedDbSet, MappingReadPolicies, WritableMapping};
 mod insert_graph;
 pub use insert_graph::InsertInput;
 #[doc(hidden)]

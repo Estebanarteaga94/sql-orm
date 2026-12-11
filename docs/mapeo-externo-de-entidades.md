@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-004 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+**MAP-001 a MAP-005 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 ## Mapeo manual disponible
 
@@ -97,9 +97,41 @@ let empleados: Vec<Employee> = db.employees.query()
     .all().await?;
 ```
 
-El repositorio recibe `Vec<Employee>` con `all()` y `Option<Employee>` con `first()`. Una búsqueda sin coincidencias devuelve un vector vacío o `None`, respectivamente. El contexto admite tanto conjuntos externos como campos `DbSet<Entidad>` con derive. Ambos usan el mismo constructor y comparten la transacción. El acceso de escritura mediante un mapa externo corresponde a MAP-005. [Prueba en SQL Server](../crates/sql-orm/tests/external_configuration.rs)
+El repositorio recibe `Vec<Employee>` con `all()` y `Option<Employee>` con `first()`. Una búsqueda sin coincidencias devuelve un vector vacío o `None`, respectivamente. El contexto admite tanto conjuntos externos como campos `DbSet<Entidad>` con derive. Ambos usan el mismo constructor y comparten la transacción. Un mapa que declara `writable` también admite las escrituras descritas a continuación. [Prueba en SQL Server](../crates/sql-orm/tests/external_configuration.rs)
 
 El atributo `entity_mapping` implementa el contrato de políticas de lectura para el mapa generado. Un mapa escrito a mano declara también `impl sql_orm::MappingReadPolicies for EmployeeMap {}` cuando su tabla carece de políticas. El adaptador `DerivedMapping<E>` delega las políticas de lectura en la entidad original.
+
+## Escritura de modelos externos
+
+En infraestructura, añade `writable` al atributo del mapa. Así se generan los accesos para extraer los valores de un modelo prestado. Los campos públicos que se escriben necesitan admitir `Clone` o declarar un `getter` que devuelva el valor. El dominio sigue teniendo su propio constructor. Un ejemplo con la clave de la credencial, su etiqueta y una versión generada por SQL Server:
+
+```rust,ignore
+#[entity_mapping(EmployeeBadge, writable, factory = restore)]
+impl EntityConfiguration<EmployeeBadge> for BadgeMap {
+    fn configure(b: &mut EntityBuilder<EmployeeBadge>) {
+        b.to_table("sql_orm_map005_badges");
+        b.has_key::<i64>(EmployeeBadge::id).getter(EmployeeBadge::id)
+            .column_name("badge_id").is_identity();
+        b.property::<String>(EmployeeBadge::label).column_name("badge_label");
+        b.property::<Vec<u8>>(EmployeeBadge::version).is_rowversion();
+    }
+}
+```
+
+Con `badges: MappedDbSet<BadgeMap>` en el contexto, el consumidor trabaja con el modelo de dominio durante todo el ciclo.
+
+```rust,ignore
+let mut badge = db.badges.insert(&nueva).await?;
+badge.label = "Recepción".into();
+if let Some(actualizada) = db.badges.update(&badge).await? {
+    db.badges.delete(actualizada.id()).await?;
+}
+```
+
+- `insert(&modelo)` envía las columnas insertables y devuelve el modelo reconstruido desde `OUTPUT INSERTED`, con la identidad y la versión asignadas por SQL Server. Los campos insertables con un valor predeterminado reciben el valor del modelo.
+- `update(&modelo)` toma la clave del modelo y envía **todas las columnas actualizables**. Con `is_rowversion()`, conserva la versión recibida al leer o insertar hasta llamar a `update`. Para la siguiente edición utiliza el modelo devuelto. Una versión obsoleta produce `OrmError::ConcurrencyConflict` si la fila aún existe. Una fila ausente produce `Ok(None)`.
+- `delete(clave)` devuelve si afectó a una fila. Esta operación usa la clave simple y prescinde de la comprobación de versión.
+- Si la fábrica rechaza la fila devuelta por un insert o un update, el ORM revierte esa escritura. Dentro de `db.transaction(...)` utiliza un punto de guardado. Un rollback del contexto revierte todas las escrituras del bloque, incluidas las que ya devolvieron un modelo. [Prueba de integración](../crates/sql-orm/tests/external_crud.rs)
 
 ## Relaciones con navegaciones opcionales
 

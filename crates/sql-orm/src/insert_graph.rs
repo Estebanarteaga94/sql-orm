@@ -4,11 +4,9 @@ use crate::core::{ColumnValue, Entity, FromRow, Insertable, OrmError, Relation, 
 use crate::{
     AuditEntity, DbSet, EntityPrimaryKey, IncludeCollection, SharedConnection, TenantScopedEntity,
 };
-use sql_orm_query::CompiledQuery;
 use sql_orm_tiberius::{MssqlConnection, TokioConnectionStream};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 type Connection = MssqlConnection<TokioConnectionStream>;
 type WriteFuture<'a> = Pin<Box<dyn Future<Output = Result<(), OrmError>> + Send + 'a>>;
@@ -129,38 +127,8 @@ impl<E: AuditEntity + FromRow + TenantScopedEntity> InsertPlan<E> {
             return set.insert_entity_values(self.values).await;
         }
         let shared = set.require_connection()?;
-        if shared.is_transaction_active() {
-            // Hold the pinned connection across the savepoint and every dependent write.
-            // A caller may handle this insert's error and still commit unrelated work.
-            static NEXT_SAVEPOINT: AtomicU64 = AtomicU64::new(1);
-            let savepoint = format!(
-                "orm_graph_{:016x}",
-                NEXT_SAVEPOINT.fetch_add(1, Ordering::Relaxed)
-            );
-            let mut connection = shared.lock().await?;
-            connection
-                .execute(CompiledQuery::new(
-                    format!("SAVE TRANSACTION {savepoint}"),
-                    vec![],
-                ))
-                .await?;
-            let result = self.write(set, &shared, &mut connection).await;
-            if result.is_err() {
-                connection
-                    .execute(CompiledQuery::new(
-                        format!("IF XACT_STATE() = 1 ROLLBACK TRANSACTION {savepoint}"),
-                        vec![],
-                    ))
-                    .await?;
-            }
-            result
-        } else {
-            shared
-                .run_transaction(|tx| async move {
-                    let mut connection = tx.lock().await?;
-                    self.write(set, &tx, &mut connection).await
-                })
-                .await
-        }
+        shared
+            .atomic_write(async move |tx, connection| self.write(set, tx, connection).await)
+            .await
     }
 }

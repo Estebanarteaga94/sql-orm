@@ -11,23 +11,36 @@ use syn::{
 pub struct Arguments {
     model: Path,
     factory: Option<Path>,
+    writable: bool,
 }
 
 impl Parse for Arguments {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let model = input.parse()?;
-        let factory = if input.is_empty() {
-            None
-        } else {
+        let mut factory = None;
+        let mut writable = false;
+        while !input.is_empty() {
             input.parse::<Token![,]>()?;
             let key: Ident = input.parse()?;
-            if key != "factory" {
-                return Err(Error::new(key.span(), "expected factory = path"));
+            match key.to_string().as_str() {
+                "factory" if factory.is_none() => {
+                    input.parse::<Token![=]>()?;
+                    factory = Some(input.parse()?);
+                }
+                "writable" if !writable => writable = true,
+                _ => {
+                    return Err(Error::new(
+                        key.span(),
+                        "expected a single writable or factory = path option",
+                    ));
+                }
             }
-            input.parse::<Token![=]>()?;
-            Some(input.parse()?)
-        };
-        Ok(Self { model, factory })
+        }
+        Ok(Self {
+            model,
+            factory,
+            writable,
+        })
     }
 }
 
@@ -38,6 +51,7 @@ struct Property {
     getter: Option<Path>,
     default: Option<LitStr>,
     key: bool,
+    rowversion: bool,
 }
 
 fn literal(call: &ExprMethodCall) -> Result<&Lit> {
@@ -109,6 +123,7 @@ fn property(call: &ExprMethodCall, model: &Ident) -> Result<Property> {
         column,
         getter: None,
         default: None,
+        rowversion: false,
         key: call.method == "has_key",
     })
 }
@@ -160,6 +175,10 @@ fn configure_field(
                     quote!(#expr.has_default(#lit))
                 };
             }
+            "is_rowversion" if args.is_empty() => {
+                field.rowversion = true;
+                expr = quote!(#expr.is_rowversion());
+            }
             "is_identity" if args.is_empty() => expr = quote!(#expr.is_identity()),
             "has_max_length" if matches!(literal(call)?, Lit::Int(_)) => {
                 expr = quote!(#expr.has_max_length(#args))
@@ -171,6 +190,14 @@ fn configure_field(
                 ));
             }
         }
+    }
+    if field.rowversion
+        && (field.key || seen.contains("has_max_length") || seen.contains("has_default"))
+    {
+        return Err(Error::new_spanned(
+            &field.name,
+            "a rowversion cannot be a mapped key or have a length or default",
+        ));
     }
     Ok(expr)
 }
@@ -271,6 +298,32 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
             "expected at least one mapped field",
         ));
     }
+    if fields.iter().filter(|f| f.rowversion).count() > 1 {
+        return Err(Error::new_spanned(
+            &config.sig,
+            "only one rowversion is supported per table",
+        ));
+    }
+    let write_impl = args.writable.then(|| {
+        let values = fields.iter().map(|f| {
+            let (name, ty, col) = (&f.name, &f.ty, &f.column);
+            let value = match &f.getter {
+                Some(getter) => quote!(#getter(record)),
+                None => quote!(::core::clone::Clone::clone(&record.#name)),
+            };
+            quote!(#col => Ok(<#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(#value)))
+        });
+        quote! {
+            impl ::sql_orm::WritableMapping for #map {
+                fn column_value(record: &Self::Model, column: &'static str) -> ::core::result::Result<::sql_orm::core::SqlValue, ::sql_orm::core::OrmError> {
+                    match column {
+                        #(#values,)*
+                        _ => Err(::sql_orm::core::OrmError::mapping(format!("unknown mapped column `{column}`"))),
+                    }
+                }
+            }
+        }
+    });
     let symbols = fields.iter().map(|f| {
         let (name, ty, col) = (&f.name, &f.ty, &f.column);
         let rust_name = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
@@ -300,6 +353,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
     };
     Ok(quote! {
         #item
+        #write_impl
         #[allow(non_upper_case_globals)]
         pub trait #fields_trait { #(#symbols)* }
         impl #fields_trait for #model {}

@@ -333,6 +333,8 @@ Implementada. El consumidor compila con dominio e infraestructura separados. El 
 - Traducir claves y valores del mapa a las rutas existentes de insert, update y delete. Reconstituir el modelo con los valores que devuelve SQL Server.
 - Criterio de aceptación. Insertar y recuperar identity, actualizar un campo, comprobar un conflicto de rowversion y borrar por clave simple. Validar rollback dentro de la transacción del contexto.
 
+Implementada con `#[entity_mapping(Model, writable)]`. La integración contrasta valores devueltos y persistidos, conflicto de versión, fila ausente, borrado por clave y rollback externo. También cubre el rechazo de la fábrica posterior a la sentencia SQL. [Uso de la API](mapeo-externo-de-entidades.md#escritura-de-modelos-externos) · [Prueba de SQL Server](../crates/sql-orm/tests/external_crud.rs)
+
 ### MAP-006
 
 **P2 · Incluir mapas externos en migraciones y políticas.**

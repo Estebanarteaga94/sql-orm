@@ -1,8 +1,9 @@
-//! Read sets for domain models mapped by infrastructure.
+//! Context sets for domain models mapped by infrastructure.
 use crate::{
     DbSet, DbSetQuery, SharedConnection, SoftDeleteEntity, TenantScopedEntity,
     TrackingRegistryHandle,
 };
+use sql_orm_core::{ColumnMetadata, ColumnValue, OrmError, SqlTypeMapping, SqlValue};
 use sql_orm_core::{
     DerivedMapping, EntityMapping, EntityMetadata, EntityPolicyMetadata, FromRow, MappingSource,
 };
@@ -70,5 +71,86 @@ impl<M: MappingReadPolicies> MappedDbSet<M> {
     #[doc(hidden)]
     pub fn tracking_registry(&self) -> TrackingRegistryHandle {
         self.0.tracking_registry()
+    }
+}
+
+/// Scalar values supplied by a domain model, keyed by physical column name.
+pub trait WritableMapping: MappingReadPolicies {
+    fn column_value(model: &Self::Model, column: &'static str) -> Result<SqlValue, OrmError>;
+    fn audit_policy() -> Option<EntityPolicyMetadata> {
+        None
+    }
+}
+
+impl<M: WritableMapping> crate::AuditEntity for MappingSource<M> {
+    fn audit_policy() -> Option<EntityPolicyMetadata> {
+        M::audit_policy()
+    }
+}
+
+impl<M: WritableMapping> MappedDbSet<M> {
+    fn values(
+        model: &M::Model,
+        include: impl Fn(&ColumnMetadata) -> bool,
+    ) -> Result<Vec<ColumnValue>, OrmError> {
+        M::metadata()
+            .columns
+            .iter()
+            .filter(|c| include(c))
+            .map(|c| {
+                Ok(ColumnValue::new(
+                    c.column_name,
+                    M::column_value(model, c.column_name)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// Insert the mapped writable columns and return the server-generated values.
+    pub async fn insert(&self, model: &M::Model) -> Result<M::Model, OrmError> {
+        let values = Self::values(model, |c| c.insertable)?;
+        let compiled = self.0.compile_insert_values(values)?;
+        self.shared_connection()
+            .atomic_write(async move |_, connection| {
+                connection
+                    .fetch_one_with(compiled, |row| M::from_row(&row))
+                    .await?
+                    .ok_or_else(|| OrmError::mapping("insert query did not return a row"))
+            })
+            .await
+    }
+
+    /// Update all writable columns by model key, checking its original rowversion if configured.
+    pub async fn update(&self, model: &M::Model) -> Result<Option<M::Model>, OrmError> {
+        let key = self
+            .0
+            .named_key_predicate(Self::values(model, |c| c.primary_key)?)?;
+        let token = M::metadata()
+            .rowversion_column()
+            .map(|c| M::column_value(model, c.column_name))
+            .transpose()?;
+        let versioned = token.is_some();
+        let compiled = self.0.compile_update_values(
+            key.clone(),
+            Self::values(model, |c| c.updatable)?,
+            token,
+        )?;
+        let updated = self
+            .shared_connection()
+            .atomic_write(async move |_, connection| {
+                connection
+                    .fetch_one_with(compiled, |row| M::from_row(&row))
+                    .await
+            })
+            .await?;
+        self.0
+            .check_write_conflict(updated.is_some(), versioned, key)
+            .await?;
+        Ok(updated)
+    }
+
+    /// Delete by simple primary key using the normal delete policy.
+    pub async fn delete<K: SqlTypeMapping>(&self, key: K) -> Result<bool, OrmError> {
+        self.0.delete(key).await
     }
 }
