@@ -1,5 +1,8 @@
 # Relationships and Joins
 
+The [graph persistence design](relaciones-y-escritura-de-grafos.md) describes typed navigation, proposed Rust-native relationship fields, and creating or editing orders with their lines.
+
+
 In `sql-orm`, a relationship declared with `foreign_key` produces relational metadata, migration snapshots, diffs, and SQL Server DDL. Queries remain explicit: declaring a foreign key does not make joins implicit, and navigation loading must be requested through the public query APIs.
 
 See also [Core concepts](core-concepts.md) and

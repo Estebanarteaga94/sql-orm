@@ -194,3 +194,63 @@ La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contrac
 - Dependencias: ninguna.
 - Entregable: Ilustrar nulos, orden/límite y primera fila con Rust y SQL efectivo. Documentar por separado raíz, navegación incluida, join manual y raw SQL en una tabla con un caso de tenant y borrado lógico.
 - Aceptación: Cada ejemplo remite a una prueba de comportamiento de la versión documentada. Mostrar el filtro del destino en `ON`, la raíz preservada y qué predicados escribe el consumidor en join manual y raw SQL.
+
+## Relaciones nativas y escritura de grafos
+
+[Diseño y ejemplos para crear y editar una orden](relaciones-y-escritura-de-grafos.md). Las siguientes fichas están pendientes.
+
+### REL-001
+
+**P1 · Mapear navegaciones Option y Vec en el derive.**
+
+- Requiere API-002.
+- Inferir el destino y la cardinalidad en campos anotados. Generar un único descriptor para la constante y fields(). Una columna Option sin atributo de navegación conserva su mapeo escalar.
+- Criterio de aceptación. trybuild compila belongs_to y has_one con Option, has_many con Vec, dos FK al mismo destino y modelos con wrappers. Rechaza una colección en belongs_to y una FK incompatible señalando el campo.
+
+### REL-002
+
+**P2 · Cargar relaciones nativas desde el constructor existente.**
+
+- Requiere REL-001, API-004.
+- Extender los setters generados y la materialización compartida para referencias y colecciones nativas.
+- Criterio de aceptación. En SQL Server comparar filas y planes con wrappers para include directo, joined y tres saltos de then. Cubrir destino ausente, colección vacía, páginas con hijos completos y filtro de tenant.
+
+### REL-003
+
+**P1 · Planificar la escritura de padres e hijos con claves generadas.**
+
+- Requiere Seguimiento actual de relaciones con FK simple.
+- Ampliar el planificador existente para entradas de grafo y reutilizar el CRUD de cada entidad. Propagar claves tras cada inserción y reconciliar identidades solo tras el éxito de la unidad de trabajo.
+- Criterio de aceptación. Validar orden y propagación con clave identity, hijo repetido y FK contradictorias. Comprobar rollback, políticas de tenant y auditoría y transacción ambiente sin commit prematuro.
+
+### REL-004
+
+**P2 · Registrar una orden nueva con sus líneas en add_tracked.**
+
+- Requiere REL-001, REL-003.
+- Reconocer líneas nuevas en una raíz Added y enviarlas al plan común durante save_changes. Distinguir referencias existentes de dependientes nuevos.
+- Criterio de aceptación. Registrar solo la orden con cero o dos líneas. Comprobar IDs y FK después del guardado, cliente existente intacto y cero escrituras en un segundo guardado.
+
+### REL-005
+
+**P2 · Editar grafos cargados con seguimiento.**
+
+- Requiere REL-002, REL-003.
+- Ofrecer first_tracked sobre consultas con include. Conservar identidades y valores originales por ruta para detectar altas y modificaciones en Option y Vec y reconciliarlas con las mutaciones explícitas de los wrappers.
+- Criterio de aceptación. Cargar dos de diez líneas, editar una y añadir otra. Verificar un UPDATE, un INSERT y las ocho restantes intactas. Cubrir reordenamiento, navegación omitida, cambio de referencia, desvinculación opcional, FK obligatoria, borrado explícito y conflicto de rowversion.
+
+### REL-006
+
+**P2 · Insertar la orden y sus líneas con DbSet::insert.**
+
+- Requiere REL-001, REL-003.
+- Definir el mapeo de NewOrder y NewLine sobre las relaciones declaradas. Ejecutar inmediatamente el plan y devolver el grafo materializado con claves y valores generados por el servidor.
+- Criterio de aceptación. El consumidor llama una vez a insert sin suministrar order_id en NewLine. Verificar listas vacías y múltiples, entrada plana previa y error al insertar la segunda línea sin filas parciales.
+
+### REL-007
+
+**P2 · Validar y publicar ejemplos de lectura y escritura de grafos.**
+
+- Requiere REL-004, REL-005, REL-006.
+- Compilar ejemplos de consumidor y documentar el alcance efectivo de ambas rutas de escritura junto con la carga filtrada y las operaciones explícitas de eliminación.
+- Criterio de aceptación. Ejecutar en SQL Server creación inmediata y diferida, edición, fallo intermedio, reintento tras rollback confirmado y rollback externo. Contrastar filas persistidas, identidades devueltas y estado del tracker. Ejecutar regresiones de wrappers y CRUD plano.

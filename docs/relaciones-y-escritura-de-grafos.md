@@ -1,0 +1,114 @@
+# Relaciones y escritura de órdenes con sus líneas
+
+## Qué permite el ORM hoy
+
+En el checkout de desarrollo, una orden declara la columna que guarda la clave y el campo por el que se navega. La relación inversa es opcional. Estos son los campos relevantes de una relación pedido–cliente con la sintaxis actual de `#[derive(Entity)]`.
+
+```rust,ignore
+// En Order
+#[orm(foreign_key(entity = Customer, column = id))]
+customer_id: i64,
+#[orm(belongs_to(Customer, foreign_key = customer_id))]
+customer: Navigation<Customer>,
+
+// En Customer
+#[orm(has_many(Order, foreign_key = customer_id))]
+orders: Collection<Order>,
+```
+
+Con el prelude importado, la macro genera `Order::Customer` a partir del nombre del campo. Si un pedido tiene `billing_customer` y `shipping_customer`, genera dos constantes distintas aunque ambas apunten a `Customer`. `Order::fields().customer` reutiliza el mismo descriptor. Cuando el nombre normalizado es reservado o ambiguo, la relación sigue accesible por `fields()`. [Guía del constructor](query-builder.md#migrating-relation-names)
+
+```rust,ignore
+let pedidos = db.orders.query()
+    .include(Order::Customer)
+    .include(Order::Lines.then(Line::Product).then(Product::Children))
+    .all().await?;
+```
+
+Cada `then` parte del destino anterior y Rust comprueba la continuidad de la ruta. Los `include` sucesivos cargan ramas de la misma raíz. El descriptor simple solicita carga por lotes. Una relación directa admite `.joined()` y una colección admite, por ejemplo, `Order::Lines.joined().max_joined_rows(500)`. Las páginas seleccionan primero las raíces para cargar sus colecciones completas. Se discutieron una clausura como `include(|o| o.customer)` y cambiar la estrategia predeterminada de las referencias. La sintaxis elegida fue la constante asociada y el comportamiento predeterminado sigue siendo por lotes. [Prueba de navegación anidada](../crates/sql-orm/tests/stage20/nested_paths.rs)
+
+Hoy `db.orders.insert(entrada).await?` devuelve la orden insertada. Para crear también las líneas con la API inmediata, se utiliza `db.transaction(...)`, se inserta la raíz con el contexto transaccional y se pasa el ID devuelto a cada inserción de línea dentro de esa transacción. La vía con seguimiento ya admite inserciones dependientes, movimientos de FK y desvinculaciones opcionales mediante operaciones explícitas sobre wrappers con FK simple. [Implementación de insert](../crates/sql-orm/src/context.rs) · [Contrato del seguimiento actual](tracking-unit-of-work.md#relationship-change-semantics)
+
+## Modelo propuesto con tipos de Rust
+
+Los ejemplos restantes describen la API objetivo. La macro inferiría el destino de la navegación a partir del tipo del campo y conservaría la FK explícita para resolver relaciones distintas entre las mismas entidades.
+
+```rust,ignore
+#[derive(Entity, Debug, Clone)]
+struct Order {
+    #[orm(primary_key)]
+    #[orm(identity)]
+    id: i64,
+    #[orm(foreign_key(entity = Customer, column = id))]
+    customer_id: i64,
+    #[orm(belongs_to(foreign_key = customer_id))]
+    customer: Option<Customer>,
+    #[orm(has_many(foreign_key = order_id))]
+    lines: Vec<Line>,
+}
+
+#[derive(Entity, Debug, Clone)]
+struct Line {
+    #[orm(primary_key)]
+    #[orm(identity)]
+    id: i64,
+    #[orm(foreign_key(entity = Order, column = id))]
+    order_id: i64,
+    product_id: i64,
+    quantity: i32,
+}
+```
+
+La nulabilidad de la **columna** la expresa `customer_id`. La **navegación** `customer` empieza como `None` y `lines` como un vector vacío. Al incluirlas, el ORM asigna la referencia visible y las líneas recuperadas. El contexto debe registrar por separado qué rutas y qué identidades cargó, incluso cuando el resultado fue vacío. Esto permite editar grafos parciales sin confundir una relación omitida con una relación eliminada. Los wrappers existentes siguen siendo válidos, incluidas las variantes lazy que distinguen explícitamente el estado de carga.
+
+## Crear una orden con insert
+
+Para una operación inmediata, el contrato propuesto es una llamada que devuelve la orden guardada, incluidas las líneas con sus IDs y sus FK definitivas. Los nombres de las entradas son ejemplos de tipos definidos por la aplicación.
+
+```rust,ignore
+let orden = db.orders.insert(NewOrder {
+    customer_id,
+    lines: vec![
+        NewLine { product_id: producto_a, quantity: 2 },
+        NewLine { product_id: producto_b, quantity: 1 },
+    ],
+}).await?;
+```
+
+El destino de escritura de `NewOrder.lines` debe estar declarado en el mapeo de la entrada. El ORM inserta la orden, obtiene su clave generada y la propaga a las dos líneas. El cliente y los productos son referencias a filas existentes. Una lista vacía inserta únicamente la raíz. Si falla la segunda línea, la operación revierte también la primera y la orden. Dentro de una transacción del consumidor se respeta su control del commit. Una entrada plana de tipo `Insertable<Order>` conserva el contrato actual.
+
+## Crear o editar con save_changes
+
+Para combinar la creación con otras operaciones de la unidad de trabajo, la entrada es la entidad. En el ejemplo, los constructores pertenecen a la aplicación. `add_tracked` hoy es síncrono y devuelve un `Tracked<Order>`. La ampliación propuesta registra también las líneas nuevas alcanzables por la relación declarada.
+
+```rust,ignore
+let mut nueva = Order::nueva(customer_id);
+nueva.lines.push(Line::nueva(producto_a, 2));
+nueva.lines.push(Line::nueva(producto_b, 1));
+let orden = db.orders.add_tracked(nueva);
+db.save_changes().await?;
+```
+
+Para editar, se propone un terminal con seguimiento sobre la consulta compuesta. Si la orden tiene una línea, cambiar su cantidad actualiza esa fila. Añadir otra línea crea una fila con la FK de la orden.
+
+```rust,ignore
+if let Some(mut orden) = db.orders.query()
+    .include(Order::Lines)
+    .filter(Order::id.eq(id))
+    .first_tracked().await?
+{
+    if let Some(linea) = orden.current_mut().lines.first_mut() {
+        linea.quantity = 3;
+    }
+    orden.current_mut().lines.push(Line::nueva(producto_b, 1));
+    db.save_changes().await?;
+}
+```
+
+La comparación se hace por identidad persistida y valores originales. Reordenar el vector o guardar dos veces sin cambios adicionales debe producir cero escrituras adicionales. Si un include filtrado devuelve dos de diez líneas, las otras ocho quedan fuera de la comparación. Quitar una línea del vector por sí solo no autoriza un borrado. Desvincular una FK opcional, mover una línea a otra orden y eliminar una fila son intenciones distintas. Una FK obligatoria exige un destino válido o una eliminación explícita. Un mismo hijo encontrado por dos caminos se guarda una vez y dos asignaciones incompatibles deben producir un error.
+
+## Contrato común de escritura
+
+Ambas entradas deben reutilizar el planificador de dependencias y la ejecución de CRUD. Este primer alcance cubre claves simples. El mismo recorrido debe aplicar políticas de tenant, auditoría y concurrencia, ordenar inserciones padre–hijo y devolver el error de una escritura fallida. Tras un rollback, los objetos rastreados deben conservar los cambios pendientes y descartar las claves generadas por la transacción fallida. El reintento con rollback confirmado debe generar una sola orden y el número solicitado de líneas.
+
+Las fichas distinguen el trabajo del derive, la materialización, la detección de cambios y las dos entradas de escritura. [Tareas y criterios de aceptación](tareas-mejoras-orm.md#rel-001)
