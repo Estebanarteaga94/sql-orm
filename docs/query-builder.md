@@ -574,6 +574,8 @@ include joins have the policy behavior described above.
 
 ## Related
 
+- [Constructor de consultas: diseño y API en main](diseno-constructor-consultas.md) — current navigation example and original design scenarios.
+- [Consultas con query!](macro-consultas.md) — tested macro example and original grammar proposal.
 - Navigation properties: [navigation.md](navigation.md)
 - Projections: [projections.md](projections.md)
 - Aggregations: [aggregations.md](aggregations.md)

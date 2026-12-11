@@ -643,6 +643,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | [Code-first guide](docs/code-first.md) | Repository guide for entities, derives, `DbContext`, and metadata |
 | [Public API](docs/api.md) | Repository guide for the public surface exported from the root crate |
 | [Query builder](docs/query-builder.md) | Repository guide for filters, ordering, pagination, joins, includes, and projections |
+| [Query API design](docs/diseno-constructor-consultas.md) and [query macro design](docs/macro-consultas.md) | Current fluent and macro examples on main, followed by the original design and acceptance cases (in Spanish) |
 | [Typed aggregations](docs/aggregations.md) | Current scalar/grouped aggregate API, result types and composition limits |
 | [Query correction tasks](docs/query-construction-tasks.md) | Agent-ready fixes and extensions with dependencies and acceptance criteria |
 | [Navigation properties](docs/navigation.md) | Repository guide for `belongs_to`, `has_one`, `has_many`, includes, and limits |
