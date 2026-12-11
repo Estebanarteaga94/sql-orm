@@ -64,12 +64,88 @@ let empleados: Vec<Employee> = db.employees.query()
 
 La consulta conserva `.query()`, los operadores tipados y `.all()`. El repositorio entrega modelos de dominio al resto de la aplicación. Un mismo contexto podrá usar `DbSet` para una entidad con derive y `MappedDbSet` para otra con configuración externa.
 
+## Relaciones con navegaciones opcionales
+
+En el mapeo externo propuesto, la clave foránea (FK) define el vínculo en la base de datos. Cada campo de navegación declara dónde puede materializar `include` una entidad o una colección. El dominio elige los recorridos que necesita.
+
+### Solo la clave foránea
+
+```rust,ignore
+pub struct Employee {
+    pub id: i64,
+    pub department_id: i64,
+}
+
+pub struct Department {
+    pub id: i64,
+    pub active: bool,
+}
+
+// En EmployeeMap, con Department::id configurada como PK en DepartmentMap.
+builder.belongs_to::<Department>()
+    .foreign_key(Employee::department_id);
+```
+
+Con esos dos structs, una aplicación puede guardar el ID del departamento, filtrar por él y unir las tablas para una proyección. También puede usar el vínculo desde infraestructura como selector tipado en un predicado de existencia. En este ejemplo, `EmployeeMap::Department` identifica la relación declarada en el mapa. Si hay dos FK al mismo destino, el mapa debe permitir nombres distintos, por ejemplo `BillingDepartment` y `ShippingDepartment`.
+
+```rust,ignore
+let empleados = db.employees.query()
+    .filter(Employee::department_id.eq(departamento.id))
+    .all().await?;
+
+let empleados_de_departamentos_activos = db.employees.query()
+    .where_has(EmployeeMap::Department, Department::active.eq(true))?
+    .all().await?;
+```
+
+La segunda consulta selecciona empleados cuyo **departamento** está activo. Ambas devuelven empleados con sus campos escalares. Solicitar `include(EmployeeMap::Department)` debe fallar en compilación: el vínculo permite construir el predicado, pero el struct carece de un campo para recibir el departamento.
+
+### Elegir qué dirección se puede cargar
+
+Las cuatro opciones parten de la misma declaración `belongs_to::<Department>().foreign_key(Employee::department_id)`.
+
+| Campos de navegación en el dominio | Añadir a la configuración de la FK | Cargas disponibles |
+| --- | --- | --- |
+| Ninguno | Ningún modificador | Consultas por FK, joins y existencia. |
+| Solo `Employee.department: Option<Department>` | `.navigation(Employee::Department)` | Desde empleados, `include(Employee::Department)`. |
+| Solo `Department.employees: Vec<Employee>` | `.inverse_many(Department::Employees)` | Desde departamentos, `include(Department::Employees)`. |
+| Ambos | Encadenar los dos modificadores | Cualquiera de las dos direcciones. |
+
+Por ejemplo, para listar departamentos con su personal basta con **añadir la colección a Department**. En esta variante `Employee` conserva la definición anterior.
+
+```rust,ignore
+pub struct Department {
+    pub id: i64,
+    pub active: bool,
+    pub employees: Vec<Employee>,
+}
+
+// En EmployeeMap
+builder.belongs_to::<Department>()
+    .foreign_key(Employee::department_id)
+    .inverse_many(Department::Employees);
+
+let departamentos = db.departments.query()
+    .include(Department::Employees)
+    .all().await?;
+```
+
+`Department::Employees` es el selector de infraestructura para la consulta. El resultado queda en `departamento.employees`. Cada salto de `then` requiere un campo de navegación en su propia dirección. Añadir o retirar la navegación inversa conserva la misma FK en el snapshot de migraciones.
+
+La nulabilidad de la FK depende de `department_id`: `i64` hace obligatoria la referencia y `Option<i64>` la hace opcional. Un campo de navegación singular puede usar `Option<Department>` para representar qué se cargó incluso con una FK obligatoria. Para un vínculo uno a uno, el mapa debe declarar la unicidad de la FK y la migración debe reflejarla.
+
+### Políticas y auditoría en ambos extremos
+
+Cada mapa configura las políticas de su tabla. En la sintaxis propuesta, `builder.has_tenant::<Tenant>()`, `builder.has_soft_delete::<SoftDelete>()` y `builder.has_audit::<Audit>()` reutilizan tipos de infraestructura. El contexto suministra los valores de ejecución mediante operaciones como `with_tenant` y `with_audit_provider`. Al guardar un empleado con `department_id`, la auditoría corresponde a la escritura del empleado. Consultar su departamento con `where_has` también debe respetar las políticas configuradas en el mapa de destino. Con un include singular, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
+
+[Declaración del vínculo, consultas y materialización por dirección](tareas-mejoras-orm.md#map-009)
+
 ## Contrato y límites de implementación
 
 - **Configuración y ejecución.** `EntityConfiguration<Model>` expresa las decisiones del usuario. La macro debe traducirlas a un contrato `EntityMapping` con un tipo asociado `Model`, acceso a `&'static EntityMetadata` y materialización desde `Row`. Los enlaces de escritura aportarán los valores de las columnas y la identidad para las rutas existentes de CRUD. Los metadatos se construyen una vez por mapa. La configuración no se vuelve a interpretar por fila.
 - **Privacidad y coherencia.** Infraestructura implementa el contrato sobre su tipo local `EmployeeMap`. Infraestructura declara los símbolos de consulta en el trait de extensión de cada mapa. Para un campo privado, el dominio puede exponer un getter y un constructor o fábrica de reconstitución que valide sus invariantes. La configuración debe poder propagar ese error de materialización. La reflexión nativa no es una dependencia del diseño.
 - **Alcance de la macro.** La macro conoce lo que declara el bloque y Rust comprueba los accesos generados. Un closure cualquiera no proporciona un árbol de expresión inspeccionable. Los campos públicos permiten una construcción directa si la inicialización está completa. Un modelo que exige inicializar estado adicional necesita su fábrica. Un alias de tipo debe aprovechar las conversiones ya presentes en el sistema de tipos.
 - **Compatibilidad.** El derive actual conserva sus firmas y símbolos. Los dos modos comparten AST, parametrización, validación de tipos SQL, políticas, migraciones y ejecución. Una futura fuente de metadatos basada en reflexión podría satisfacer el mismo contrato. La primera entrega tampoco necesita una macro adicional de predicados al estilo LINQ.
-- **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. La constante generada en infraestructura debe funcionar con `include` y `then`. La carga establece relaciones mediante los mecanismos declarados por el modelo. Para `Option`, `Vec` y escritura de grafos se reutilizan las capacidades REL conforme estén disponibles. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
+- **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. Los selectores de navegación materializable permiten usar `include` y `then` en las direcciones declaradas. La carga establece relaciones mediante los mecanismos declarados por el modelo. Para `Option`, `Vec` y escritura de grafos se reutilizan las capacidades REL conforme estén disponibles. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
 
 El primer prototipo se acepta cuando **dos crates de aplicación separados** prueban que el dominio compila sin depender del ORM, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las fases siguientes añaden persistencia, migraciones, políticas, relaciones y seguimiento. [Fichas de implementación](tareas-mejoras-orm.md#map-001)

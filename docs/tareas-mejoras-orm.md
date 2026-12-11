@@ -304,21 +304,45 @@ La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contrac
 **P2 · Incluir mapas externos en migraciones y políticas.**
 
 - Requiere MAP-004 y MAP-005.
-- Exponer los metadatos al snapshot y al exportador que consume la CLI. Aplicar los contratos existentes de tenant, auditoría y borrado lógico en mapas externos.
+- Exponer los metadatos al snapshot y al exportador que consume la CLI. Asociar los tipos reutilizables de tenant, auditoría y borrado lógico a cada mapa y obtener sus valores del contexto.
 - Criterio de aceptación. Comparar snapshot y diff de ambos modos para el mismo esquema. Un contexto mixto exporta ambas tablas. En SQL Server comprobar aislamiento de tenants, visibilidad y auditoría también al escribir con MAP-005.
 
 ### MAP-007
 
 **P2 · Integrar relaciones externas y seguimiento de cambios.**
 
-- Requiere MAP-005 y MAP-006.
-- Resolver destinos mediante mapas y reutilizar includes, carga por lotes y unidad de trabajo. Precisar la identidad para dos mapas del mismo tipo de dominio. Integrar Option/Vec y escritura de grafos con las entregas REL correspondientes.
-- Criterio de aceptación. Probar include anidado, relación ausente, deduplicación de filas y cambios rastreados. Dos mapas sobre tablas distintas con el mismo modelo y clave no mezclan snapshots. Para grafos nativos ejecutar los escenarios REL existentes.
+- Requiere MAP-005, MAP-006 y MAP-011.
+- Integrar los grafos materializados por MAP-011 con la unidad de trabajo. Precisar la identidad para dos mapas del mismo tipo de dominio. Integrar Option/Vec y escritura de grafos con las entregas REL correspondientes.
+- Criterio de aceptación. Una edición en un hijo cargado por include anidado se persiste una sola vez, incluso si dos rutas alcanzan su identidad. Dos mapas sobre tablas distintas con el mismo modelo y clave no mezclan snapshots. Para grafos nativos ejecutar los escenarios REL existentes.
 
 ### MAP-008
 
 **P2 · Validar el consumidor externo y documentar la adopción.**
 
-- Requiere MAP-007.
+- Requiere MAP-007 y MAP-010.
 - Publicar el ejemplo dominio/infraestructura, documentar el registro gradual junto al derive y el tratamiento de campos privados. Registrar capacidades y límites realmente verificados.
 - Criterio de aceptación. Compilar los ejemplos, ejecutar trybuild y regresiones del workspace y validar lectura, escritura, relaciones y migraciones en SQL Server. Comparar resultados y SQL con los fixtures del derive.
+
+### MAP-009
+
+**P2 · Declarar una FK externa con cero, una o dos navegaciones.**
+
+- Requiere MAP-003 y MAP-006.
+- Registrar el vínculo una vez en el mapa dependiente. Resolver destino, PK y FK incluso cuando ninguna entidad tenga un campo de navegación. Registrar por separado los campos opcionales de ida y vuelta.
+- Criterio de aceptación. Comparar snapshots para las cuatro combinaciones: una sola FK y ningún diff al añadir solo la inversa. Verificar en SQL Server FK obligatoria, opcional y única para uno a uno. Distinguir dos FK a Department.
+
+### MAP-010
+
+**P2 · Consultar vínculos sin materializar navegaciones.**
+
+- Requiere MAP-004 y MAP-009.
+- Exponer el selector del vínculo en infraestructura para joins y where_has. La selección por columna sigue usando Employee::department_id. Reutilizar los predicados de políticas para subconsultas de relación.
+- Criterio de aceptación. Con entidades que solo contienen escalares, comprobar en SQL Server filtro por FK, proyección con join y existencia por atributo de destino. Probar departamentos ocultos, catálogo global y dos roles hacia la misma tabla.
+
+### MAP-011
+
+**P2 · Habilitar include y then solo en direcciones materializables.**
+
+- Requiere MAP-004, MAP-009 y REL-002 para los campos nativos.
+- Generar el selector de navegación y su asignación al campo en cada extremo configurado. Para Option y Vec, reutilizar la materialización descrita en REL-002.
+- Criterio de aceptación. Cubrir la matriz de cuatro combinaciones con trybuild: aceptar cada dirección declarada y rechazar el selector de vínculo sin destino de carga, la dirección ausente y un salto then sin campo. En SQL Server verificar colección inversa vacía, ruta anidada y raíz visible con destino oculto.
