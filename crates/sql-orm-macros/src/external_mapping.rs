@@ -369,16 +369,57 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
             ]), "policy column collides with a mapped field or another policy");
         }
     });
+    let added_edges = links
+        .iter()
+        .enumerate()
+        .filter_map(|(i, link)| link.added_edge(map, i));
     let write_impl = args.writable.then(|| {
-        let values = fields.iter().map(|f| {
-            let (name, ty, col) = (&f.name, &f.ty, &f.column);
-            let value = match &f.getter {
+        let read = |field: &Property| {
+            let name = &field.name;
+            let ty = &field.ty;
+            let value = match &field.getter {
                 Some(getter) => quote!(#getter(record)),
                 None => quote!(::core::clone::Clone::clone(&record.#name)),
             };
-            quote!(#col => Ok(<#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(#value)))
+            quote!(<#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(#value))
+        };
+        let values = fields.iter().map(|field| {
+            let col = &field.column;
+            let value = read(field);
+            quote!(#col => Ok(#value))
         });
+        let all = fields.iter().map(|field| {
+            let col = &field.column;
+            let value = read(field);
+            quote!(::sql_orm::core::ColumnValue::new(#col, #value))
+        });
+        let references = links.iter().filter_map(relationship::Link::forward_field);
+        let fk_setters = fields.iter()
+            .filter(|f| f.getter.is_none() && links.iter().any(|link| link.foreign_key == f.name))
+            .map(|f| {
+                let (name, ty, col) = (&f.name, &f.ty, &f.column);
+                quote!(#col => {
+                    record.#name = <#ty as ::sql_orm::core::SqlTypeMapping>::from_sql_value(value.value.clone())?;
+                    Ok(())
+                })
+            });
         quote! {
+            impl ::sql_orm::TrackingMapping for #map {
+                fn retain_references(record: &mut Self::Model, source: Self::Model) {
+                    #(record.#references = source.#references;)*
+                }
+
+                fn assign_fk(record: &mut Self::Model, value: &::sql_orm::core::ColumnValue) -> ::core::result::Result<(), ::sql_orm::core::OrmError> {
+                    match value.column_name {
+                        #(#fk_setters,)*
+                        _ => Err(::sql_orm::core::OrmError::compile("foreign key requires a writable domain field")),
+                    }
+                }
+
+                fn model_values(record: &Self::Model) -> ::std::vec::Vec<::sql_orm::core::ColumnValue> {
+                    ::std::vec![#(#all),*]
+                }
+            }
             impl ::sql_orm::WritableMapping for #map {
                 #audit
                 fn column_value(record: &Self::Model, column: &'static str) -> ::core::result::Result<::sql_orm::core::SqlValue, ::sql_orm::core::OrmError> {
@@ -443,45 +484,46 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         quote!(Ok(#model { #(#names: #reads,)* #(#forward_fields: None,)* }))
     };
     Ok(quote! {
-        #item
-        #write_impl
-        #primary_target
-        #(#checks)*
-        #(#endpoints)*
-        #[allow(non_upper_case_globals)]
-        impl #map {
-            #(#selectors)*
-            const __SQL_ORM_RELATIONSHIPS: &'static [::sql_orm::core::MappedRelationship] = &[#(#declarations),*];
-        }
-        #policy_checks
-        #tenant_bound
-        #[allow(non_upper_case_globals)]
-        pub trait #fields_trait { #(#symbols)* }
-        impl #fields_trait for #model {}
-        impl ::sql_orm::MappingReadPolicies for #map { #soft_delete #tenant }
-        impl ::sql_orm::EntityMapping for #map {
-            type Model = #model;
-            fn relationships() -> &'static [::sql_orm::core::MappedRelationship] {
-                Self::__SQL_ORM_RELATIONSHIPS
-            }
-            fn metadata() -> &'static ::sql_orm::EntityMetadata {
-                static META: ::std::sync::OnceLock<::sql_orm::EntityMetadata> = ::std::sync::OnceLock::new();
-                META.get_or_init(|| {
-                    static COLUMNS: ::std::sync::OnceLock<::std::boxed::Box<[::sql_orm::core::ColumnMetadata]>> = ::std::sync::OnceLock::new();
-                    let mut config = ::sql_orm::EntityBuilder::new(stringify!(#model_name));
-                    <Self as ::sql_orm::EntityConfiguration<#model>>::configure(&mut config);
-                    let defaults = [#(#defaults),*];
-                    let schema = config.schema();
-                    let table = config.table();
-                    let columns = COLUMNS.get_or_init(|| config.into_columns(&defaults));
-                    ::sql_orm::EntityMetadata { rust_name: stringify!(#model_name), table, schema,
-                        renamed_from: None, columns, primary_key: ::sql_orm::core::PrimaryKeyMetadata::new(None, &[#(#keys),*]),
-                        indexes: const { &[#(#indexes),*] },
-                        foreign_keys: const { &[#(Self::__SQL_ORM_RELATIONSHIPS[#fk_indices].foreign_key),*] },
-                        navigations: const { &[#(Self::__SQL_ORM_RELATIONSHIPS[#forward_indices].navigation.unwrap()),*] } }
-                })
-            }
-            fn from_row<R: ::sql_orm::core::Row>(row: &R) -> ::core::result::Result<Self::Model, ::sql_orm::core::OrmError> { #result }
-        }
-    })
+           #item
+           #write_impl
+           #primary_target
+           #(#checks)*
+           #(#endpoints)*
+           #[allow(non_upper_case_globals)]
+           impl #map {
+               #(#selectors)*
+               const __SQL_ORM_RELATIONSHIPS: &'static [::sql_orm::core::MappedRelationship] = &[#(#declarations),*];
+           }
+           #policy_checks
+           #tenant_bound
+           #[allow(non_upper_case_globals)]
+           pub trait #fields_trait { #(#symbols)* }
+           impl #fields_trait for #model {}
+           impl ::sql_orm::MappingReadPolicies for #map { #soft_delete #tenant
+    fn register_added_edges(graph:&mut ::sql_orm::AddedGraph){#(#added_edges)*} }
+           impl ::sql_orm::EntityMapping for #map {
+               type Model = #model;
+               fn relationships() -> &'static [::sql_orm::core::MappedRelationship] {
+                   Self::__SQL_ORM_RELATIONSHIPS
+               }
+               fn metadata() -> &'static ::sql_orm::EntityMetadata {
+                   static META: ::std::sync::OnceLock<::sql_orm::EntityMetadata> = ::std::sync::OnceLock::new();
+                   META.get_or_init(|| {
+                       static COLUMNS: ::std::sync::OnceLock<::std::boxed::Box<[::sql_orm::core::ColumnMetadata]>> = ::std::sync::OnceLock::new();
+                       let mut config = ::sql_orm::EntityBuilder::new(stringify!(#model_name));
+                       <Self as ::sql_orm::EntityConfiguration<#model>>::configure(&mut config);
+                       let defaults = [#(#defaults),*];
+                       let schema = config.schema();
+                       let table = config.table();
+                       let columns = COLUMNS.get_or_init(|| config.into_columns(&defaults));
+                       ::sql_orm::EntityMetadata { rust_name: stringify!(#model_name), table, schema,
+                           renamed_from: None, columns, primary_key: ::sql_orm::core::PrimaryKeyMetadata::new(None, &[#(#keys),*]),
+                           indexes: const { &[#(#indexes),*] },
+                           foreign_keys: const { &[#(Self::__SQL_ORM_RELATIONSHIPS[#fk_indices].foreign_key),*] },
+                           navigations: const { &[#(Self::__SQL_ORM_RELATIONSHIPS[#forward_indices].navigation.unwrap()),*] } }
+                   })
+               }
+               fn from_row<R: ::sql_orm::core::Row>(row: &R) -> ::core::result::Result<Self::Model, ::sql_orm::core::OrmError> { #result }
+           }
+       })
 }

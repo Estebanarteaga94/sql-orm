@@ -55,6 +55,18 @@ pub trait EntityPersist: Entity {
     fn bind_collection_fk(&mut self, _field: &ColumnValue) -> Result<(), OrmError> {
         Ok(())
     }
+    #[doc(hidden)]
+    fn bind_new_collection_fk(&mut self, field: &ColumnValue) -> Result<(), OrmError> {
+        self.bind_collection_fk(field)
+    }
+    #[doc(hidden)]
+    fn graph_column(&self, column: &'static str) -> Result<SqlValue, OrmError> {
+        self.update_changes()
+            .into_iter()
+            .find(|v| v.column_name == column)
+            .map(|v| v.value)
+            .ok_or_else(|| OrmError::compile("unmapped relationship column"))
+    }
     fn persist_mode(&self) -> Result<EntityPersistMode, OrmError>;
     fn insert_values(&self) -> Vec<ColumnValue>;
     fn update_changes(&self) -> Vec<ColumnValue>;

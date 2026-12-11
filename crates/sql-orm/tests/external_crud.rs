@@ -85,6 +85,22 @@ async fn exercise(db: &BadgeDb) -> Result<(), OrmError> {
         .await;
     assert_eq!(rollback.unwrap_err().message(), "rollback badge writes");
     assert_eq!(db.badges.query().all().await?, vec![saved.clone()]);
+    let mut tracked = db.badges.query().first_tracked().await?.unwrap();
+    tracked.label = "tracked badge".into();
+    assert_eq!(db.save_changes().await?, 1);
+    assert_ne!(tracked.version, saved.version);
+    let mut concurrent = db.badges.query().first().await?.unwrap();
+    concurrent.label = "outside edit".into();
+    db.badges.update(&concurrent).await?;
+    tracked.label = "stale edit".into();
+    assert_eq!(
+        db.save_changes().await.unwrap_err(),
+        OrmError::ConcurrencyConflict
+    );
+    assert_eq!(
+        db.badges.query().first().await?.unwrap().label,
+        "outside edit"
+    );
     assert!(db.badges.delete(saved.id()).await?);
     assert!(!db.badges.delete(saved.id()).await?);
     assert!(db.badges.update(&saved).await?.is_none());

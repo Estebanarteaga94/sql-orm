@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-006 y MAP-009 a MAP-011 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+**MAP-001 a MAP-007 y MAP-009 a MAP-011 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 ## Mapeo manual disponible
 
@@ -50,7 +50,7 @@ Hoy se puede aislar el dominio con un `EmployeeRow` local que derive `Entity` y 
 | [Contratos de core](../crates/sql-orm-core/src/lib.rs) | Ya existen `EntityMetadata`, `Row`, `Field<E, T>` y `Relation<E, J, C>`. El mapeo debe poder identificar la tabla, las columnas y el tipo devuelto aunque el modelo de dominio carezca de traits del ORM. |
 | [Contexto](../crates/sql-orm/src/context.rs) y [derive](../crates/sql-orm-macros/src/lib.rs) | El contexto registra `DbSet<E>` y `MappedDbSet<M>`, comparte conexión y transacción e incluye los metadatos de ambos conjuntos. |
 | [Constructor y materialización](../crates/sql-orm/src/dbset_query.rs) | En la ruta derivada `all()` devuelve `Vec<E>`. En la ruta externa el mapa describe el origen SQL y el resultado es `Vec<M::Model>`. |
-| [Migraciones](../crates/sql-orm-migrate/src/snapshot.rs) y [tracking](../crates/sql-orm/src/tracking.rs) | El snapshot ya consume metadatos. El registro de seguimiento identifica tipos con `TypeId`; al admitir mapas externos también debe distinguir el mapeo y la clave persistida. |
+| [Migraciones](../crates/sql-orm-migrate/src/snapshot.rs) y [tracking](../crates/sql-orm/src/tracking.rs) | El snapshot ya consume metadatos. El seguimiento distingue el tipo de mapa, la tabla y la clave persistida. |
 
 ## Mapeo generado disponible
 
@@ -231,6 +231,38 @@ Cada selector identifica un campo del modelo y el mapa que lo materializa. Los t
 
 El cargador por lotes comparte las claves de los padres. Para cargar una navegación directa con un join, usa `include(Employee::Department.joined())`. Los destinos que se cargan deben implementar `Clone`, ya que un mismo registro puede formar parte de varios padres. Una colección sin coincidencias queda vacía. Una referencia sin coincidencia visible queda en `None`, tanto para `Option<T>` como para `Option<Box<T>>`.
 
+### Seguimiento y escritura de grafos externos
+
+Usa `first_tracked()` cuando quieras editar los modelos cargados y persistirlos con `save_changes()`. Declara `writable` en los mapas que vas a editar, registra sus conjuntos en el contexto y usa modelos que implementen `Clone`. En este ejemplo un integrante tiene dos referencias a personas. Ambas pueden apuntar a la misma fila.
+
+```rust,ignore
+let mut equipo = db.teams.query()
+    .include(Team::Members.then(Member::Lead))
+    .include(Team::Members.then(Member::Reviewer))
+    .first_tracked().await?.unwrap();
+
+let integrante = &mut equipo.members[0];
+if let Some(lider) = integrante.lead.as_mut() {
+    lider.name = "Ana".into();
+}
+if let Some(revisor) = integrante.reviewer.as_mut() {
+    revisor.office = 8;
+}
+db.save_changes().await?;
+```
+
+Si ambas rutas llegan a la misma persona, el contexto combina los cambios de nombre y oficina en un único `UPDATE`. Si editas el mismo campo con dos valores distintos, `save_changes()` devuelve un conflicto. Puedes reconciliar las dos copias y reintentar. Si registras un segundo mapa de personas para una tabla histórica, una fila con la misma clave tiene su propio seguimiento.
+
+Para crear un equipo con integrantes nuevos, prepara el modelo con su colección y agrégalo al contexto. Una vez guardado, el handle contiene la clave generada del equipo y las claves de sus integrantes.
+
+```rust,ignore
+let equipo = db.teams.add_tracked(nuevo_equipo);
+db.save_changes().await?;
+let id = equipo.id;
+```
+
+El contexto inserta primero el padre y propaga su clave simple a la FK de los hijos. También puedes agregar hijos a una colección cargada o desvincularlos si su FK es opcional. Para reasignar una FK desde la navegación, el mapa generado necesita acceso de escritura al campo. Un getter por sí solo sirve para leer su valor. La operación inmediata `MappedDbSet::insert` escribe las columnas del modelo raíz. [Escenarios ejecutados en SQL Server](../crates/sql-orm/tests/mapped_tracking.rs)
+
 ### Políticas y auditoría en ambos extremos
 
 Cada mapa ya puede configurar las políticas de su propia tabla. Los predicados de existencia aplican las políticas del destino dentro de la subconsulta. Los joins inferidos las aplican en la cláusula ON. En una carga singular, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
@@ -243,6 +275,6 @@ Cada mapa ya puede configurar las políticas de su propia tabla. Los predicados 
 - **Privacidad y coherencia.** Infraestructura implementa el contrato sobre su tipo local `EmployeeMap`. Infraestructura declara los símbolos de consulta en el trait de extensión de cada mapa. Para un campo privado, el dominio puede exponer un getter y un constructor o fábrica de reconstitución que valide sus invariantes. La configuración debe poder propagar ese error de materialización. La reflexión nativa no es una dependencia del diseño.
 - **Alcance de la macro.** La macro conoce lo que declara el bloque y Rust comprueba los accesos generados. Un closure cualquiera no proporciona un árbol de expresión inspeccionable. Los campos públicos permiten una construcción directa si la inicialización está completa. Un modelo que exige inicializar estado adicional necesita su fábrica. Un alias de tipo debe aprovechar las conversiones ya presentes en el sistema de tipos.
 - **Compatibilidad.** El derive actual conserva sus firmas y símbolos. Los dos modos comparten AST, parametrización, validación de tipos SQL, políticas, migraciones y ejecución. Una futura fuente de metadatos basada en reflexión podría satisfacer el mismo contrato. La primera entrega tampoco necesita una macro adicional de predicados al estilo LINQ.
-- **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. Los selectores de navegación materializable permiten usar `include` y `then` en las direcciones declaradas. La carga establece relaciones mediante los mecanismos declarados por el modelo. Para `Option`, `Vec` y escritura de grafos se reutilizan las capacidades REL conforme estén disponibles. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
+- **Relaciones y unidad de trabajo.** Una relación externa apunta al mapa de destino y conserva origen, destino y cardinalidad. Los selectores de navegación materializable permiten usar `include` y `then` en las direcciones declaradas. La carga establece relaciones mediante los mecanismos declarados por el modelo. El contexto comparte la transacción y el orden de escritura entre conjuntos derivados y externos. [Diseño de relaciones y escritura](relaciones-y-escritura-de-grafos.md)
 
-El primer recorrido de lectura está validado con crates de aplicación separados. El dominio compila de forma independiente, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las escrituras escalares, las políticas y la exportación del snapshot también están verificadas. Las fases siguientes cubren relaciones y seguimiento. [Fichas de implementación](tareas-mejoras-orm.md#map-001)
+El primer recorrido de lectura está validado con crates de aplicación separados. El dominio compila de forma independiente, la consulta externa devuelve `Vec<Employee>` y el SQL parametrizado y los resultados coinciden con una entidad equivalente con derive. Las escrituras escalares, las políticas y la exportación del snapshot también están verificadas. MAP-008 reúne estos recorridos en una guía de adopción. [Fichas de implementación](tareas-mejoras-orm.md#map-001)

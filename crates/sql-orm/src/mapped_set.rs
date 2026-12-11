@@ -11,6 +11,8 @@ use sql_orm_query::SelectQuery;
 
 /// Read policies declared by the mapping, independent of the domain model.
 pub trait MappingReadPolicies: EntityMapping {
+    #[doc(hidden)]
+    fn register_added_edges(_graph: &mut crate::AddedGraph) {}
     fn tenant_policy() -> Option<EntityPolicyMetadata> {
         None
     }

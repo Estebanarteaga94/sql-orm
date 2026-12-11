@@ -353,6 +353,8 @@ Implementada. La CLI genera la migración de un contexto mixto y la comparación
 - Integrar los grafos materializados por MAP-011 con la unidad de trabajo. Precisar la identidad para dos mapas del mismo tipo de dominio. Integrar Option/Vec y escritura de grafos con las entregas REL correspondientes.
 - Criterio de aceptación. Una edición en un hijo cargado por include anidado se persiste una sola vez, incluso si dos rutas alcanzan su identidad. Dos mapas sobre tablas distintas con el mismo modelo y clave no mezclan snapshots. Para grafos nativos ejecutar los escenarios REL existentes.
 
+Implementada. Una tabla temporal de SQL Server registró una sola actualización para dos rutas hacia el mismo hijo. Un segundo mapa con el mismo modelo y clave actualizó su propia tabla. Las pruebas también cubren conflictos de edición, rowversion obsoleta, altas de agregados y rollback. [Seguimiento de grafos externos](mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+
 ### MAP-008
 
 **P2 · Validar el consumidor externo y documentar la adopción.**

@@ -33,6 +33,20 @@ fn navigation(call: &ExprMethodCall) -> Result<Endpoint> {
 }
 
 impl Endpoint {
+    fn access(&self, many: bool) -> (TokenStream, TokenStream) {
+        let field = &self.field;
+        if many {
+            (
+                quote!(|p|::core::mem::take(&mut p.#field)),
+                quote!(|p,children|p.#field=children),
+            )
+        } else {
+            (
+                quote!(|p|::sql_orm::core::MappedSingular::take_value(&mut p.#field).into_iter().collect()),
+                quote!(|p,mut children|::sql_orm::core::MappedSingular::assign(&mut p.#field,children.pop())),
+            )
+        }
+    }
     fn descriptor(
         &self,
         map: &Path,
@@ -72,6 +86,7 @@ impl Endpoint {
                 )),
             )
         };
+        let (take, put) = self.access(many);
         let collection =
             many.then(|| quote!(impl ::sql_orm::core::CollectionCardinality for #marker {}));
         quote! {
@@ -83,6 +98,10 @@ impl Endpoint {
                     let model: &mut #owner = &mut root.0;
                     #assign
                     Ok(())
+                }
+                fn tracked_edge()->Option<::sql_orm::MappedEdge>{
+                    Some(|graph,id,parent,original,paths|graph.mapped_edge::<#source,#destination>(
+                        id,parent,original,paths,#map::__SQL_ORM_RELATIONSHIPS[#index].#side.as_ref().unwrap(),#take,#put))
                 }
                 fn supports(kind: ::sql_orm::NavigationKind) -> bool { #supports }
             }
@@ -99,7 +118,7 @@ impl Endpoint {
 
 pub(super) struct Link {
     target: Type,
-    foreign_key: Ident,
+    pub(super) foreign_key: Ident,
     name: Option<LitStr>,
     navigation: Option<Endpoint>,
     inverse: Option<(Endpoint, bool)>,
@@ -107,6 +126,19 @@ pub(super) struct Link {
 }
 
 impl Link {
+    pub(super) fn added_edge(&self, map: &Path, index: usize) -> Option<TokenStream> {
+        let (inverse, many) = self.inverse.as_ref()?;
+        let principal = &self.target;
+        let (take, put) = inverse.access(*many);
+        Some(quote!(graph.register_added_edge::<#principal>(
+            #map::__SQL_ORM_RELATIONSHIPS[#index].inverse.as_ref().unwrap().rust_field,
+            |graph,id,parent,original,paths| graph.mapped_edge::<#principal,#map>(id,parent,original,paths,#map::__SQL_ORM_RELATIONSHIPS[#index].inverse.as_ref().unwrap(),#take,#put),
+            |graph,id,parent|graph.add_mapped_edge::<#principal,#map>(
+            id,parent,#map::__SQL_ORM_RELATIONSHIPS[#index].inverse.as_ref().unwrap(),#take,#put));))
+    }
+    pub(super) fn forward_field(&self) -> Option<&Ident> {
+        self.navigation.as_ref().map(|n| &n.field)
+    }
     pub(super) fn parse(chain: &[&ExprMethodCall], model: &Ident) -> Result<Self> {
         let root = chain[0];
         let target = root

@@ -922,6 +922,13 @@ impl TrackingRegistry {
         Ok(tracked)
     }
 
+    pub(crate) fn set_loaded_paths(&self, id: usize, paths: crate::LoadedPaths) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(i) = state.entry_index(id) {
+            state.entries[i].loaded_paths = paths;
+        }
+    }
+
     pub(crate) fn loaded_paths(&self, id: usize) -> crate::LoadedPaths {
         let state = self.state.lock().unwrap();
         state

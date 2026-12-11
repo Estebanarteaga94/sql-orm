@@ -64,6 +64,8 @@ The macros crate has an optional dependency on the SQL Server compiler for
 - For `pool-bb8`, verify commit and rollback on the pinned connection. [Transaction guarantees](docs/transactions.md#pool-support)
 - For the CLI, verify both the downgrade script and the explicit `--execute` path using a reversible migration and matching checksums. [Migration guide](docs/migrations.md)
 
+- The SQL Server release suite verifies that two nested paths produce one child update, a second map of the same domain type writes independently, and rollback restores a newly added aggregate. [External tracking test](crates/sql-orm/tests/mapped_tracking.rs)
+
 - The external navigation suite loads nested graphs in both directions, preserves empty inverse collections and hides soft-deleted targets. [External navigation tests](crates/sql-orm/tests/external_relationships.rs)
 
 - The SQL Server release suite compares typed foreign-key queries for derived entities and external maps, including nullable keys, multiple tenants, a global catalog and soft-deleted targets. [Parity test](crates/sql-orm/tests/foreign_key_queries.rs)

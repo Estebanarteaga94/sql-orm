@@ -326,14 +326,21 @@ pub fn singular_value<T>(nav: &str, mut values: Vec<T>) -> Result<Option<T>, sup
 /// Permitted singular field shapes, including an indirection for recursive models.
 #[doc(hidden)]
 pub trait MappedSingular<T> {
+    fn take_value(&mut self) -> Option<T>;
     fn assign(&mut self, value: Option<T>);
 }
 impl<T> MappedSingular<T> for Option<T> {
+    fn take_value(&mut self) -> Option<T> {
+        self.take()
+    }
     fn assign(&mut self, value: Option<T>) {
         *self = value;
     }
 }
 impl<T> MappedSingular<T> for Option<Box<T>> {
+    fn take_value(&mut self) -> Option<T> {
+        self.take().map(|v| *v)
+    }
     fn assign(&mut self, value: Option<T>) {
         *self = value.map(Box::new);
     }

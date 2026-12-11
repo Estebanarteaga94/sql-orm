@@ -52,6 +52,7 @@ struct Path<E: Entity> {
     apply_policies: fn(&mut Join, Option<&crate::ActiveTenant>) -> Result<(), OrmError>,
     target_type: std::any::TypeId,
     endpoint: &'static NavigationMetadata,
+    tracked_edge: Option<crate::MappedEdge>,
     alias: &'static str,
     join: Join,
     prepare: fn(&DbSetQuery<E>, &Path<E>) -> Result<ChildPlan, OrmError>,
@@ -80,6 +81,7 @@ impl<E: Entity> Clone for Path<E> {
             apply_policies: self.apply_policies,
             target_type: self.target_type,
             endpoint: self.endpoint,
+            tracked_edge: self.tracked_edge,
             alias: self.alias,
             join: self.join.clone(),
             prepare: self.prepare,
@@ -101,20 +103,24 @@ trait NestedGraph: Send + Sync {
 
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> NestedGraph for DbSetQueryIncludes<E> {
     fn loaded_paths(&self) -> crate::LoadedPaths {
-        crate::LoadedPaths(
-            self.paths
+        crate::LoadedPaths {
+            children: self
+                .paths
                 .iter()
                 .map(|p| {
-                    (
-                        p.endpoint.rust_field,
-                        p.nested
+                    (p.endpoint.rust_field, {
+                        let mut paths = p
+                            .nested
                             .as_ref()
                             .map(|n| n.loaded_paths())
-                            .unwrap_or_default(),
-                    )
+                            .unwrap_or_default();
+                        paths.mapped_edge = p.tracked_edge;
+                        paths
+                    })
                 })
                 .collect(),
-        )
+            mapped_edge: None,
+        }
     }
     fn plans(&self) -> Result<Vec<ChildPlan>, OrmError> {
         self.child_plans()
@@ -335,6 +341,10 @@ fn assign_one<E: IncludeNavigation<J>, J>(
 /// Selects the generated navigation setter for a typed relation.
 pub trait IncludeCardinality<E, J> {
     #[doc(hidden)]
+    fn tracked_edge() -> Option<crate::MappedEdge> {
+        None
+    }
+    #[doc(hidden)]
     fn assign(root: &mut E, name: &str, values: Vec<J>) -> Result<(), OrmError>;
     #[doc(hidden)]
     fn supports(kind: sql_orm_core::NavigationKind) -> bool;
@@ -473,6 +483,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             apply_policies: crate::dbset_query::apply_target_policies::<J>,
             target_type: std::any::TypeId::of::<J>(),
             endpoint,
+            tracked_edge: C::tracked_edge(),
             alias,
             join,
             prepare: |query, path| {
@@ -691,9 +702,9 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
     }
 
     /// Tracks the first root and the exact navigation paths materialized by this query.
-    pub async fn first_tracked(self) -> Result<Option<crate::Tracked<E>>, OrmError>
+    pub async fn first_tracked(self) -> Result<Option<crate::Tracked<E::Record>>, OrmError>
     where
-        E: Clone + FromRow + crate::EntityPrimaryKey,
+        E: crate::TrackingSource,
     {
         self.validate_paths()?;
         let paths = self.loaded_paths();
@@ -704,7 +715,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             .ok_or_else(|| OrmError::compile("tracked queries require a context"))?;
         self.first()
             .await?
-            .map(|value| registry.attach_query_result(value, paths))
+            .map(|value| registry.attach_query_result(E::tracking_record(value), paths))
             .transpose()
     }
 

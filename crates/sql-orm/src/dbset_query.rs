@@ -426,9 +426,9 @@ impl<E: Entity> DbSetQuery<E> {
     }
 
     /// Loads and tracks the first matching entity for this context.
-    pub async fn first_tracked(self) -> Result<Option<crate::Tracked<E>>, OrmError>
+    pub async fn first_tracked(self) -> Result<Option<crate::Tracked<E::Record>>, OrmError>
     where
-        E: Clone + FromRow + SoftDeleteEntity + TenantScopedEntity + crate::EntityPrimaryKey,
+        E: crate::TrackingSource + SoftDeleteEntity + TenantScopedEntity,
     {
         let registry = self
             .tracking_registry
@@ -436,7 +436,9 @@ impl<E: Entity> DbSetQuery<E> {
             .ok_or_else(|| OrmError::compile("tracked queries require a context"))?;
         self.first()
             .await?
-            .map(|value| registry.attach_query_result(value, Default::default()))
+            .map(|value| {
+                registry.attach_query_result(E::tracking_record(value), Default::default())
+            })
             .transpose()
     }
 

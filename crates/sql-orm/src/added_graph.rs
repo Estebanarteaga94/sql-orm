@@ -23,14 +23,23 @@ type StageChildren = fn(
 
 #[derive(Clone, Default, Debug)]
 #[doc(hidden)]
-pub struct LoadedPaths(pub(crate) HashMap<&'static str, LoadedPaths>);
+pub struct LoadedPaths {
+    pub(crate) children: std::collections::BTreeMap<&'static str, LoadedPaths>,
+    pub(crate) mapped_edge: Option<MappedEdge>,
+}
 
 impl LoadedPaths {
+    fn merge(&mut self, paths: &Self) {
+        self.mapped_edge = paths.mapped_edge;
+        for (name, nested) in &paths.children {
+            self.children.entry(name).or_default().merge(nested);
+        }
+    }
     pub fn get(&self, name: &str) -> Option<&Self> {
-        self.0.get(name)
+        self.children.get(name)
     }
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.children.is_empty()
     }
 }
 
@@ -39,6 +48,9 @@ struct GraphHandlers {
     add: StageChildren,
     edit: EditChildren,
     unlink: UnlinkReference,
+    key: fn(&dyn Any) -> Result<SqlValue, OrmError>,
+    scalar: fn(&dyn Any, &'static str) -> Result<SqlValue, OrmError>,
+    set_scalar: fn(&mut dyn Any, &ColumnValue) -> Result<(), OrmError>,
 }
 
 type EditChildren = fn(
@@ -50,11 +62,19 @@ type EditChildren = fn(
     &dyn Any,
 ) -> Result<RestoreCollection<dyn Any>, OrmError>;
 
+type AddedMappedEdge = fn(
+    &mut AddedGraph<'_>,
+    usize,
+    &mut dyn Any,
+) -> Result<Option<RestoreCollection<dyn Any>>, OrmError>;
+
 #[doc(hidden)]
 pub struct AddedGraph<'a> {
     registry: TrackingRegistryHandle,
     entities: &'a [&'static EntityMetadata],
     handlers: HashMap<TypeId, GraphHandlers>,
+    added_edges: HashMap<TypeId, Vec<(&'static str, MappedEdge, AddedMappedEdge)>>,
+    adding_paths: Vec<LoadedPaths>,
     connection: crate::SharedConnection,
     temporary: HashSet<usize>,
     handles: Vec<Box<dyn Any + Send + Sync>>,
@@ -73,6 +93,8 @@ impl<'a> AddedGraph<'a> {
             connection,
             entities,
             handlers: HashMap::new(),
+            added_edges: HashMap::new(),
+            adding_paths: Vec::new(),
             temporary: HashSet::new(),
             handles: Vec::new(),
             commands: Vec::new(),
@@ -90,6 +112,9 @@ impl<'a> AddedGraph<'a> {
                 add: stage_children::<E>,
                 edit: edit_children::<E>,
                 unlink: unlink_reference::<E>,
+                key: |e| e.downcast_ref::<E>().unwrap().primary_key_value(),
+                scalar: |e, column| e.downcast_ref::<E>().unwrap().graph_column(column),
+                set_scalar: |e, value| e.downcast_mut::<E>().unwrap().bind_collection_fk(value),
             },
         );
     }
@@ -453,7 +478,7 @@ fn edit_children<C: EntityPrimaryKey + Clone + EntityPersist + RelationshipMutat
         let Some(previous) = previous else {
             if let Some(assignments) = assignments {
                 for field in assignments {
-                    child.bind_collection_fk(field)?;
+                    child.bind_new_collection_fk(field)?;
                 }
                 let restore = stage_new_child(graph, parent, assignments, child)?;
                 results.push(Box::new(move || Some(restore())));
@@ -540,4 +565,193 @@ impl Drop for AddedGraph<'_> {
             self.registry.unregister(*id);
         }
     }
+}
+
+/// Generated endpoint adapter, carried only for paths actually loaded by include.
+#[doc(hidden)]
+pub type MappedEdge = fn(
+    &mut AddedGraph<'_>,
+    usize,
+    &mut dyn Any,
+    &mut dyn Any,
+    &LoadedPaths,
+) -> Result<RestoreCollection<dyn Any>, OrmError>;
+
+impl AddedGraph<'_> {
+    #[doc(hidden)]
+    pub fn register_added_edge<P: crate::EntityMapping>(
+        &mut self,
+        name: &'static str,
+        edit: MappedEdge,
+        edge: AddedMappedEdge,
+    ) {
+        self.added_edges
+            .entry(TypeId::of::<crate::MappedRecord<P>>())
+            .or_default()
+            .push((name, edit, edge));
+    }
+
+    pub(crate) fn stage_mapped_root<M: crate::TrackingMapping>(
+        &mut self,
+        root: &mut crate::MappedRecord<M>,
+        id: usize,
+    ) -> Result<Vec<RestoreCollection<crate::MappedRecord<M>>>, OrmError> {
+        let mut restores = Vec::new();
+        let mut paths = LoadedPaths::default();
+        for (name, edit, edge) in self
+            .added_edges
+            .get(&TypeId::of::<crate::MappedRecord<M>>())
+            .cloned()
+            .unwrap_or_default()
+        {
+            self.adding_paths.push(LoadedPaths::default());
+            let restore = edge(self, id, root)?;
+            let mut nested = self.adding_paths.pop().unwrap();
+            nested.mapped_edge = Some(edit);
+            paths.children.insert(name, nested);
+            if let Some(restore) = restore {
+                let restore: RestoreCollection<crate::MappedRecord<M>> =
+                    Box::new(move |root| restore(root));
+                restores.push(restore);
+            }
+        }
+        if let Some(parent) = self.adding_paths.last_mut() {
+            parent.merge(&paths);
+        }
+        self.registry.set_loaded_paths(id, paths);
+        Ok(restores)
+    }
+
+    #[doc(hidden)]
+    pub fn add_mapped_edge<P: crate::EntityMapping, C: crate::EntityMapping>(
+        &mut self,
+        id: usize,
+        root: &mut dyn Any,
+        nav: &'static crate::NavigationMetadata,
+        take: fn(&mut P::Model) -> Vec<C::Model>,
+        put: fn(&mut P::Model, Vec<C::Model>),
+    ) -> Result<Option<RestoreCollection<dyn Any>>, OrmError> {
+        use crate::MappedRecord;
+        let parent = root
+            .downcast_mut::<MappedRecord<P>>()
+            .expect("typed mapped parent");
+        let mut children = take(&mut parent.0)
+            .into_iter()
+            .map(MappedRecord::<C>)
+            .collect::<Vec<_>>();
+        if children.is_empty() {
+            return Ok(None);
+        }
+        let key = (self.handlers[&TypeId::of::<MappedRecord<P>>()].key)(parent)?;
+        let assign = ColumnValue::new(nav.target_columns[0], key);
+        let add = self
+            .handlers
+            .get(&TypeId::of::<MappedRecord<C>>())
+            .ok_or_else(|| {
+                OrmError::compile(format!(
+                    "navigation {} requires a writable target set",
+                    nav.rust_field
+                ))
+            })?
+            .add;
+        let restore = add(self, id, &[assign], &mut children)?;
+        Ok(Some(mapped_restore::<P, C>(restore, put)))
+    }
+
+    #[doc(hidden)]
+    pub fn mapped_edge<P: crate::EntityMapping, C: crate::EntityMapping>(
+        &mut self,
+        id: usize,
+        parent: &mut dyn Any,
+        original: &mut dyn Any,
+        paths: &LoadedPaths,
+        nav: &'static crate::NavigationMetadata,
+        take: fn(&mut P::Model) -> Vec<C::Model>,
+        put: fn(&mut P::Model, Vec<C::Model>),
+    ) -> Result<RestoreCollection<dyn Any>, OrmError> {
+        use crate::MappedRecord;
+        let current = parent
+            .downcast_mut::<MappedRecord<P>>()
+            .expect("typed mapped root");
+        let prior = original
+            .downcast_mut::<MappedRecord<P>>()
+            .expect("typed mapped snapshot");
+        let mut children: Vec<_> = take(&mut current.0)
+            .into_iter()
+            .map(MappedRecord::<C>)
+            .collect();
+        let originals: Vec<_> = take(&mut prior.0)
+            .into_iter()
+            .map(MappedRecord::<C>)
+            .collect();
+        let handler = self
+            .handlers
+            .get(&TypeId::of::<MappedRecord<C>>())
+            .ok_or_else(|| {
+                OrmError::compile(format!(
+                    "tracking navigation {} requires its writable target set in the context",
+                    nav.rust_field
+                ))
+            })?;
+        let edit = handler.edit;
+        let key = handler.key;
+        let unlink = handler.unlink;
+        let parent_handler = &self.handlers[&TypeId::of::<MappedRecord<P>>()];
+        let assignments = if nav.kind == NavigationKind::BelongsTo {
+            let before = originals.first().map(|v| key(v)).transpose()?;
+            let after = children.first().map(|v| key(v)).transpose()?;
+            let column = nav.local_columns[0];
+            let read = |record: &MappedRecord<P>| (parent_handler.scalar)(record, column);
+            let old = read(prior)?;
+            let scalar = read(current)?;
+            if before != after {
+                let value = after.unwrap_or(SqlValue::Null);
+                if old != scalar && scalar != value && !(scalar.is_null() && value.is_null()) {
+                    return Err(OrmError::compile(
+                        "navigation and foreign key assign different values",
+                    ));
+                }
+                (parent_handler.set_scalar)(current, &ColumnValue::new(column, value))?;
+            } else if old != scalar && after.as_ref() != Some(&scalar) {
+                children.clear();
+            }
+            None
+        } else {
+            let column = nav.target_columns[0];
+            let parent_key = (parent_handler.key)(current)?;
+            let retained = children
+                .iter()
+                .map(|child| GraphKey::new(key(child)?))
+                .collect::<Result<HashSet<_>, _>>()?;
+            for old in &originals {
+                if !retained.contains(&GraphKey::new(key(old)?)?) {
+                    unlink(self, id, ColumnValue::new(column, SqlValue::Null), old)?;
+                }
+            }
+            Some([ColumnValue::new(column, parent_key)])
+        };
+        let restore = edit(
+            self,
+            id,
+            assignments.as_ref().map(|v| v.as_slice()),
+            paths,
+            &mut children,
+            &originals,
+        )?;
+        Ok(mapped_restore::<P, C>(restore, put))
+    }
+}
+
+fn mapped_restore<P: crate::EntityMapping, C: crate::EntityMapping>(
+    restore: RestoreCollection<dyn Any>,
+    put: fn(&mut P::Model, Vec<C::Model>),
+) -> RestoreCollection<dyn Any> {
+    Box::new(move |root| {
+        let parent = root
+            .downcast_mut::<crate::MappedRecord<P>>()
+            .expect("typed mapped parent");
+        let mut values = Vec::<crate::MappedRecord<C>>::new();
+        restore(&mut values);
+        put(&mut parent.0, values.into_iter().map(|v| v.0).collect());
+    })
 }

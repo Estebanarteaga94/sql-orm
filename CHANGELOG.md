@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Writable external maps support `first_tracked()` and `add_tracked()`. A context can save an aggregate and reconcile edits to the same child across loaded navigation paths. [Tracked external graphs](docs/mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
+
 - External maps load declared reference and collection fields through `include` and nested `then`. Graph terminals return the domain model. Generic consumers that decode `IncludePath::Target` can use `GraphEntity::read_graph_row`; derived entities delegate to their existing `FromRow` implementation. [External graph reads](docs/mapeo-externo-de-entidades.md#cargar-las-navegaciones-del-dominio)
 
 - Structured foreign keys on derived entities and external mappings support `where_has`, `where_missing`, and inferred inner and left joins. Destination policies apply even when the domain only stores a scalar FK. [Foreign key queries](docs/mapeo-externo-de-entidades.md#consultar-por-una-fk-sin-navegación)

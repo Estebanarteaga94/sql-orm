@@ -61,4 +61,5 @@ run_case sql-orm external_policies map006_scopes_mapped_writes_and_exports_polic
 run_case sql-orm external_relationships map009_constraints_apply_without_loading_navigations
 run_case sql-orm foreign_key_queries map010_query_parity
 run_case sql-orm external_relationships map011_loads_external_navigations
+run_case sql-orm mapped_tracking map007_tracks_nested_edits_once_per_map
 cargo run --locked -p sql-orm --example order_graph

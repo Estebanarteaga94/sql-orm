@@ -1740,59 +1740,16 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
             }
         }
     });
-    let save_plan_entity_metadata = writable
-        .iter()
-        .map(|(_, model)| quote!(<#model as ::sql_orm::core::Entity>::metadata()))
-        .collect::<Vec<_>>();
+    let register_sets = fields.iter().map(|field| {
+        let name = field.ident.as_ref().unwrap();
+        let (kind, _) = dbset_model(&field.ty).unwrap();
+        if kind == "DbSet" {
+            quote!(sets.push(self.#name.clone());)
+        } else {
+            quote!((&self.#name).register_mapped(&mut sets);)
+        }
+    });
     let fields = writable.iter().map(|(field, _)| *field).collect::<Vec<_>>();
-
-    let save_added_steps = fields
-        .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_planned_inserts(&relationship_plan).await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_modified_steps = fields
-        .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_tracked_modified().await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let save_deleted_steps = fields
-        .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_tracked_deleted().await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
 
     let collect_relationship_steps = fields
         .iter()
@@ -1823,52 +1780,6 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
             });
         }
     }
-
-    let save_relationship_steps = fields
-        .iter()
-        .enumerate()
-        .map(|(field_index, field)| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                #field_index => {
-                    saved += self.#field_ident.save_reconciled_relationship_operations(&relationship_plan).await?;
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let clear_relationship_steps = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                self.#field_ident.clear_tracked_relationship_changes();
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let set_names = fields
-        .iter()
-        .filter_map(|field| field.ident.as_ref())
-        .collect::<Vec<_>>();
-    let relationship_guard_steps = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "DbContext requiere campos nombrados"))?;
-            Ok(quote! {
-                self.#field_ident.reject_pending_unsupported_relationship_changes()?;
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
 
     let save_changes_bounds = writable
         .iter()
@@ -2111,67 +2022,24 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
                 <Self as ::sql_orm::DbContext>::clear_tracker(self)
             }
 
-            fn __sql_orm_reject_pending_relationship_changes(&self) -> Result<(), ::sql_orm::core::OrmError>
-            where
-                #(#save_changes_bounds,)*
-            {
-                #(#relationship_guard_steps)*
-                Ok(())
+            fn __sql_orm_tracking_sets(&self) -> ::sql_orm::TrackingSets
+            where #(#save_changes_bounds,)* {
+                use ::sql_orm::RegisterMappedSet as _;
+                let mut sets=::sql_orm::TrackingSets::default();
+                #(#register_sets)*
+                sets
             }
 
-            async fn __sql_orm_save_changes_without_transaction(&self) -> Result<usize, ::sql_orm::core::OrmError>
-            where
-                #(#save_changes_bounds,)*
-            {
-                let mut saved = 0usize;
-                let context_entities = &[
-                    #(#save_plan_entity_metadata),*
-                ];
-                let save_plan = ::sql_orm::save_changes_operation_plan(context_entities)?;
-
-                let mut graph = ::sql_orm::AddedGraph::new(<Self as ::sql_orm::DbContext>::tracking_registry(self), context_entities, <Self as ::sql_orm::DbContext>::shared_connection(self));
-                #(graph.register(&self.#set_names);)*
-                #(graph.collect_roots(&self.#set_names)?;)*
-                let mut relationship_commands = graph.take_commands();
-                #(#collect_relationship_steps)*
-                #(#collect_dependent_relationship_steps)*
-                let mut relationship_plan =
-                    <Self as ::sql_orm::DbContext>::tracking_registry(self)
-                        .reconcile_relationship_commands(&relationship_commands)?;
-
-                self.__sql_orm_reject_pending_relationship_changes()?;
-                for entity_index in save_plan.added_order() {
-                    match *entity_index {
-                        #(#save_added_steps)*
-                        _ => {}
-                    }
-                }
-
-                relationship_plan.finish_inserts();
-                for entity_index in save_plan.added_order() {
-                    match *entity_index {
-                        #(#save_relationship_steps)*
-                        _ => {}
-                    }
-                }
-                #(#clear_relationship_steps)*
-
-                for entity_index in save_plan.modified_order() {
-                    match *entity_index {
-                        #(#save_modified_steps)*
-                        _ => {}
-                    }
-                }
-
-                for entity_index in save_plan.deleted_order() {
-                    match *entity_index {
-                        #(#save_deleted_steps)*
-                        _ => {}
-                    }
-                }
-
-                graph.finish();
-                Ok(saved)
+            async fn __sql_orm_save_changes_without_transaction(&self) -> Result<usize,::sql_orm::core::OrmError>
+            where #(#save_changes_bounds,)* {
+                self.__sql_orm_tracking_sets().save(
+                    <Self as ::sql_orm::DbContext>::tracking_registry(self),
+                    <Self as ::sql_orm::DbContext>::shared_connection(self),
+                    |context_entities, relationship_commands| {
+                        #(#collect_relationship_steps)*
+                        #(#collect_dependent_relationship_steps)*
+                        Ok(())
+                    }).await
             }
 
             /// Persists currently registered experimental tracking entries.
@@ -2195,8 +2063,7 @@ fn derive_db_context_impl(input: DeriveInput) -> Result<TokenStream2> {
             where
                 #(#save_changes_bounds,)*
             {
-                let entities: &[&::sql_orm::EntityMetadata] = &[#(#save_plan_entity_metadata),*];
-                #(self.#set_names.validate_tracking_keys(entities)?;)*
+                self.__sql_orm_tracking_sets().validate()?;
                 let shared_connection =
                     <Self as ::sql_orm::DbContext>::shared_connection(self);
 

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{IncludeCollection, SoftDeleteEntity, TenantScopedEntity};
 use sql_orm_core::{
-    Entity, EntityMetadata, FromRow, GraphEntity, NavigationMetadata, OrmError, Row, SqlValue,
+    Entity, EntityMetadata, GraphEntity, NavigationMetadata, OrmError, Row, SqlValue,
 };
 use sql_orm_query::{
     ColumnRef, CompiledQuery, Expr, JoinType, Predicate, SelectProjection, SelectQuery,

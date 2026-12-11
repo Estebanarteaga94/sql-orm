@@ -12,7 +12,12 @@ mod added_graph;
 mod audit_runtime;
 mod context;
 mod mapped_set;
+mod mapped_tracking;
+pub use added_graph::MappedEdge;
+mod tracking_sets;
 pub use mapped_set::{MappedDbSet, MappingReadPolicies, WritableMapping};
+pub use mapped_tracking::{MappedRecord, RegisterMappedSet, TrackingMapping, TrackingSource};
+pub use tracking_sets::TrackingSets;
 mod insert_graph;
 pub use insert_graph::InsertInput;
 #[doc(hidden)]
