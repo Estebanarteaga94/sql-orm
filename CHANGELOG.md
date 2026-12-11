@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- External maps load declared reference and collection fields through `include` and nested `then`. Graph terminals return the domain model. Generic consumers that decode `IncludePath::Target` can use `GraphEntity::read_graph_row`; derived entities delegate to their existing `FromRow` implementation. [External graph reads](docs/mapeo-externo-de-entidades.md#cargar-las-navegaciones-del-dominio)
+
 - Structured foreign keys on derived entities and external mappings support `where_has`, `where_missing`, and inferred inner and left joins. Destination policies apply even when the domain only stores a scalar FK. [Foreign key queries](docs/mapeo-externo-de-entidades.md#consultar-por-una-fk-sin-navegación)
 
 - External mappings can declare a foreign key with zero, one or two navigation fields. A unique foreign key supports one-to-one relationships. [External relationships](docs/mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales)

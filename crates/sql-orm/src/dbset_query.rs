@@ -248,7 +248,7 @@ impl<E: Entity> DbSetQuery<E> {
         self,
         relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(relation.name(), JoinType::Inner, relation.alias())
+        self.try_join_navigation(relation, JoinType::Inner, relation.alias())
     }
 
     /// Adds a `LEFT JOIN` inferred from navigation metadata.
@@ -260,7 +260,7 @@ impl<E: Entity> DbSetQuery<E> {
         self,
         relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(relation.name(), JoinType::Left, relation.alias())
+        self.try_join_navigation(relation, JoinType::Left, relation.alias())
     }
 
     /// Adds an ordering expression.
@@ -641,18 +641,14 @@ impl<E: Entity> DbSetQuery<E> {
         })
     }
 
-    fn try_join_navigation<J: Entity>(
+    fn try_join_navigation<J: Entity, C>(
         mut self,
-        navigation: &'static str,
+        navigation: crate::Relation<E, J, C>,
         join_type: JoinType,
         alias: Option<&'static str>,
     ) -> Result<Self, OrmError> {
-        let join = DbSetQuery::<E>::navigation_join::<J>(
-            self.select_query.from,
-            navigation,
-            join_type,
-            alias,
-        )?;
+        let join =
+            DbSetQuery::<E>::navigation_join(self.select_query.from, navigation, join_type, alias)?;
         self.joined_types.bind_join::<J>(join.table.alias);
         self.select_query = self.select_query.join(join);
         Ok(self)
@@ -679,22 +675,23 @@ impl<E: Entity> DbSetQuery<E> {
                 )
             }
             sql_orm_core::QueryRelation::Navigation(nav) => {
-                Self::navigation_join::<J>(root, nav.name(), kind, alias)
+                Self::navigation_join(root, nav, kind, alias)
             }
         }
     }
 
-    fn navigation_join<J: Entity>(
+    fn navigation_join<J: Entity, C>(
         root: TableRef,
-        navigation: &'static str,
+        navigation: crate::Relation<E, J, C>,
         join_type: JoinType,
         alias: Option<&'static str>,
     ) -> Result<Join, OrmError> {
         let root_metadata = E::metadata();
-        let navigation = root_metadata.navigation(navigation).ok_or_else(|| {
+        let navigation = navigation.try_metadata().ok_or_else(|| {
             OrmError::compile(format!(
                 "entity `{}` does not declare navigation `{}`",
-                root_metadata.rust_name, navigation
+                root_metadata.rust_name,
+                navigation.name()
             ))
         })?;
 
@@ -985,18 +982,14 @@ impl<E: Entity> DbSetGroupedQuery<E> {
         self.join(Join::left_entity::<J>(on))
     }
 
-    fn try_join_navigation<J: Entity>(
+    fn try_join_navigation<J: Entity, C>(
         mut self,
-        navigation: &'static str,
+        navigation: crate::Relation<E, J, C>,
         kind: JoinType,
         alias: Option<&'static str>,
     ) -> Result<Self, OrmError> {
-        let join = DbSetQuery::<E>::navigation_join::<J>(
-            self.aggregate_query.from,
-            navigation,
-            kind,
-            alias,
-        )?;
+        let join =
+            DbSetQuery::<E>::navigation_join(self.aggregate_query.from, navigation, kind, alias)?;
         self.joined_types.bind_join::<J>(alias);
         Ok(self.join(join))
     }
@@ -1010,7 +1003,7 @@ impl<E: Entity> DbSetGroupedQuery<E> {
         self,
         relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(relation.name(), JoinType::Inner, relation.alias())
+        self.try_join_navigation(relation, JoinType::Inner, relation.alias())
     }
 
     /// Adds a `LEFT JOIN` inferred from navigation metadata.
@@ -1022,7 +1015,7 @@ impl<E: Entity> DbSetGroupedQuery<E> {
         self,
         relation: crate::Relation<E, J, C>,
     ) -> Result<Self, OrmError> {
-        self.try_join_navigation::<J>(relation.name(), JoinType::Left, relation.alias())
+        self.try_join_navigation(relation, JoinType::Left, relation.alias())
     }
 
     /// Selects aggregate projections materialized by alias into DTOs.
@@ -1313,7 +1306,7 @@ fn apply_target_policies<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
     Ok(())
 }
 
-fn materialize_prefixed_entity<J: Entity + FromRow>(
+fn materialize_prefixed_entity<J: sql_orm_core::GraphEntity>(
     row: &impl Row,
     alias: &'static str,
 ) -> Result<Option<J>, OrmError> {
@@ -1334,7 +1327,7 @@ fn materialize_prefixed_entity<J: Entity + FromRow>(
         return Ok(None);
     }
 
-    Ok(Some(J::from_row(&PrefixedRow { row, prefix })?))
+    Ok(Some(J::read_graph_row(&PrefixedRow { row, prefix })?))
 }
 
 fn prefixed_primary_key_value<J: Entity>(

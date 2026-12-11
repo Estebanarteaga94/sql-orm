@@ -50,7 +50,8 @@ struct Path<E: Entity> {
     target: &'static EntityMetadata,
     many: bool,
     apply_policies: fn(&mut Join, Option<&crate::ActiveTenant>) -> Result<(), OrmError>,
-    navigation: &'static str,
+    target_type: std::any::TypeId,
+    endpoint: &'static NavigationMetadata,
     alias: &'static str,
     join: Join,
     prepare: fn(&DbSetQuery<E>, &Path<E>) -> Result<ChildPlan, OrmError>,
@@ -77,7 +78,8 @@ impl<E: Entity> Clone for Path<E> {
             target: self.target,
             many: self.many,
             apply_policies: self.apply_policies,
-            navigation: self.navigation,
+            target_type: self.target_type,
+            endpoint: self.endpoint,
             alias: self.alias,
             join: self.join.clone(),
             prepare: self.prepare,
@@ -104,7 +106,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> NestedGraph for DbSetQue
                 .iter()
                 .map(|p| {
                     (
-                        p.navigation,
+                        p.endpoint.rust_field,
                         p.nested
                             .as_ref()
                             .map(|n| n.loaded_paths())
@@ -190,8 +192,8 @@ struct Values<E, J> {
     assign: Attach<E, J>,
 }
 
-impl<E: Entity, J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity>
-    RelatedValues<E> for Values<E, J>
+impl<E: Entity, J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity> RelatedValues<E>
+    for Values<E, J>
 {
     fn collect(
         &mut self,
@@ -205,8 +207,11 @@ impl<E: Entity, J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEnt
             prefix: "child__".to_owned(),
         };
         let key = Key::new(child.get_required(pk)?)?;
-        let value =
-            identity_mapped_navigation_value(tracking, Some(key.0.clone()), J::from_row(&child)?);
+        let value = identity_mapped_navigation_value(
+            tracking,
+            Some(key.0.clone()),
+            J::read_graph_row(&child)?,
+        );
         self.rows.push((index, key, value));
         Ok(())
     }
@@ -253,7 +258,7 @@ impl<E: Entity, J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEnt
                 let entity = identity_mapped_navigation_value(
                     tracking,
                     Some(key.clone()),
-                    J::from_row(&child)?,
+                    J::read_graph_row(&child)?,
                 );
                 self.rows.push((index, Key::new(key)?, entity));
             }
@@ -322,14 +327,9 @@ impl<E: Entity, J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEnt
 fn assign_one<E: IncludeNavigation<J>, J>(
     root: &mut E,
     nav: &str,
-    mut values: Vec<J>,
+    values: Vec<J>,
 ) -> Result<(), OrmError> {
-    if values.len() > 1 {
-        return Err(OrmError::mapping(format!(
-            "multiple rows for singular navigation `{nav}`"
-        )));
-    }
-    root.set_included_navigation(nav, values.pop())
+    root.set_included_navigation(nav, sql_orm_core::singular_value(nav, values)?)
 }
 
 /// Selects the generated navigation setter for a typed relation.
@@ -396,19 +396,20 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
 
     fn add_typed_path<J, C>(&mut self, relation: crate::Relation<E, J, C>) -> Result<(), OrmError>
     where
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
+        J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
         C: IncludeCardinality<E, J>,
     {
         let name = relation.name();
         let alias = relation.alias().unwrap_or(name);
         super::super::validate_include_projection::<E>(&self.query.select_query)?;
-        let join = DbSetQuery::<E>::navigation_join::<J>(
+        let join = DbSetQuery::<E>::navigation_join(
             self.query.select_query.from,
-            name,
+            relation,
             JoinType::Left,
             Some(alias),
         )?;
-        if !C::supports(relation.metadata().kind) {
+        let endpoint = relation.metadata();
+        if !C::supports(endpoint.kind) {
             return Err(OrmError::compile(format!(
                 "incompatible cardinality for navigation `{name}`"
             )));
@@ -416,43 +417,50 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         if let Some(index) = self
             .paths
             .iter()
-            .position(|p| p.navigation == name && p.alias == alias)
+            .position(|p| p.endpoint.rust_field == name && p.alias == alias)
         {
+            let path = &self.paths[index];
+            if path.endpoint != endpoint || path.target_type != std::any::TypeId::of::<J>() {
+                return Err(OrmError::compile(format!(
+                    "conflicting mapping for navigation `{name}`"
+                )));
+            }
             self.active_path = index;
             return Ok(());
         }
         self.query.joined_types.bind_join::<J>(Some(alias));
-        self.add_path::<J, C>(name, alias, join)
+        self.add_path::<J, C>(endpoint, alias, join)
     }
 
     fn add_path<
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
+        J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
         C: IncludeCardinality<E, J>,
     >(
         &mut self,
-        navigation: &'static str,
+        endpoint: &'static NavigationMetadata,
         alias: &'static str,
         join: Join,
     ) -> Result<(), OrmError> {
+        let navigation = endpoint.rust_field;
         if self
             .paths
             .iter()
-            .any(|p| p.navigation == navigation || p.alias.eq_ignore_ascii_case(alias))
+            .any(|p| p.endpoint.rust_field == navigation || p.alias.eq_ignore_ascii_case(alias))
         {
             return Err(OrmError::compile(format!(
                 "duplicate include path or alias for `{navigation}` as `{alias}`"
             )));
         }
-        self.push_path::<J, C>(navigation, alias, join);
+        self.push_path::<J, C>(endpoint, alias, join);
         Ok(())
     }
 
     fn push_path<
-        J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
+        J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
         C: IncludeCardinality<E, J>,
     >(
         &mut self,
-        navigation: &'static str,
+        endpoint: &'static NavigationMetadata,
         alias: &'static str,
         join: Join,
     ) {
@@ -463,11 +471,12 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             target: J::metadata(),
             many: C::supports(sql_orm_core::NavigationKind::HasMany),
             apply_policies: crate::dbset_query::apply_target_policies::<J>,
-            navigation,
+            target_type: std::any::TypeId::of::<J>(),
+            endpoint,
             alias,
             join,
             prepare: |query, path| {
-                query.prepare_relation::<J>(path.navigation, path.alias, path.join.clone())
+                query.prepare_relation::<J>(path.endpoint, path.alias, path.join.clone())
             },
             nested: None,
             new_values: || {
@@ -582,7 +591,11 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         for path in &self.paths {
             if let Some(nested) = &path.nested {
                 nested.validate().map_err(|err| {
-                    OrmError::compile(format!("path `{}`: {}", path.navigation, err.message()))
+                    OrmError::compile(format!(
+                        "path `{}`: {}",
+                        path.endpoint.rust_field,
+                        err.message()
+                    ))
                 })?;
             }
             if std::iter::once(root)
@@ -659,17 +672,22 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         self.exists().await
     }
 
-    pub async fn all(self) -> Result<Vec<E>, OrmError>
+    pub async fn all(self) -> Result<Vec<sql_orm_core::QueryModel<E>>, OrmError>
     where
-        E: FromRow,
+        E: GraphEntity,
     {
-        self.load(false).await
+        Ok(self
+            .load(false)
+            .await?
+            .into_iter()
+            .map(E::into_model)
+            .collect())
     }
-    pub async fn first(self) -> Result<Option<E>, OrmError>
+    pub async fn first(self) -> Result<Option<sql_orm_core::QueryModel<E>>, OrmError>
     where
-        E: FromRow,
+        E: GraphEntity,
     {
-        Ok(self.load(true).await?.into_iter().next())
+        Ok(self.load(true).await?.into_iter().next().map(E::into_model))
     }
 
     /// Tracks the first root and the exact navigation paths materialized by this query.
@@ -760,7 +778,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
 
     async fn load_single(&self, path: &Path<E>, first: bool) -> Result<Vec<E>, OrmError>
     where
-        E: FromRow,
+        E: GraphEntity,
     {
         let query = self.query.compile_rows(&self.joined_select()?, first)?;
         let shared = self.query.require_connection()?;
@@ -779,7 +797,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
                 roots.len()
             };
             if index == roots.len() {
-                roots.push(E::from_row(&row)?);
+                roots.push(E::read_graph_row(&row)?);
             }
             values.collect_single(
                 index,
@@ -789,7 +807,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             )
         })
         .await?;
-        values.attach(path.navigation, &mut roots)?;
+        values.attach(path.endpoint.rust_field, &mut roots)?;
         Ok(roots)
     }
 
@@ -837,7 +855,11 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
                 let mut plan = (p.prepare)(&self.query, p)?;
                 if let Some(nested) = &p.nested {
                     plan.nested = nested.plans().map_err(|err| {
-                        OrmError::compile(format!("path `{}`: {}", p.navigation, err.message()))
+                        OrmError::compile(format!(
+                            "path `{}`: {}",
+                            p.endpoint.rust_field,
+                            err.message()
+                        ))
                     })?;
                 }
                 Ok(plan)
@@ -847,7 +869,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
 
     pub(super) async fn load(self, first: bool) -> Result<Vec<E>, OrmError>
     where
-        E: FromRow,
+        E: GraphEntity,
     {
         if let Some(path) = self.single_join(first) {
             return self.load_single(path, first).await;
@@ -863,7 +885,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             |row| {
                 let index = roots.insert(
                     Key::new(row.get_required(plan.root_pk)?)?,
-                    E::from_row(&row)?,
+                    E::read_graph_row(&row)?,
                 );
                 if plan.materialize_joins {
                     for (path, data) in self.paths.iter().zip(&mut loaded) {
@@ -924,7 +946,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
             .iter()
             .zip(plans)
             .map(|(path, plan)| LoadedPath {
-                name: path.navigation,
+                name: path.endpoint.rust_field,
                 values: (path.new_values)(),
                 plan,
             })

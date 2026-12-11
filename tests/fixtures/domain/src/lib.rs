@@ -53,12 +53,13 @@ impl EmployeeBadge {
 macro_rules! directory {
     ($module:ident, { $($forward:tt)* }, { $($inverse:tt)* }) => {
         pub mod $module {
+            #[derive(Clone)]
             pub struct Employee {
                 pub id: i64,
                 pub department_id: i64,
                 $($forward)*
             }
-            #[derive(Default)]
+            #[derive(Clone, Default)]
             pub struct Department {
                 pub id: i64,
                 $($inverse)*

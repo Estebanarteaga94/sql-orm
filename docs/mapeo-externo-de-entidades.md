@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-006, MAP-009 y MAP-010 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+**MAP-001 a MAP-006 y MAP-009 a MAP-011 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 ## Mapeo manual disponible
 
@@ -173,7 +173,7 @@ let empleados = db.employees.query()
 
 La FK admite el tipo de la PK simple de destino o su variante opcional. Por ejemplo, con una PK de tipo `i64`, `department_id: Option<i64>` permite guardar un empleado sin departamento. Dos FK hacia el mismo mapa se distinguen por su columna local. El nombre SQL predeterminado es `fk_<tabla>_<columna>` y puede configurarse con `.name("fk_employee_billing_department")`.
 
-### Elegir qué dirección se podrá cargar
+### Elegir qué dirección se puede cargar
 
 | Campo añadido al dominio | Modificador en la declaración de la FK |
 | --- | --- |
@@ -214,11 +214,26 @@ let resumen = db.employees.query()
 
 El ejemplo supone que `Department` tiene una propiedad escalar `active: bool` registrada y que el DTO declara `department_id: Option<i64>`. `where_missing` devuelve las raíces para las que ningún destino visible cumple el predicado, incluidas las que tienen FK nula. `inner_join_relation` exige una coincidencia visible. `left_join_relation` mantiene al empleado y devuelve `None` en la columna del departamento cuando falta esa coincidencia.
 
-El compilador rechaza un selector de FK en `include` o como salto de carga en `then`. MAP-011 cubre la carga desde campos de navegación declarados en mapas externos.
+### Cargar las navegaciones del dominio
+
+Con ambas direcciones declaradas, esta consulta devuelve departamentos con su colección de empleados. El segundo salto carga el departamento de cada empleado.
+
+```rust,ignore
+use infraestructura::mapeos::*;
+use sql_orm::prelude::*;
+
+let departamentos: Vec<Department> = db.departments.query()
+    .include(Department::Employees.then(Employee::Department))
+    .all().await?;
+```
+
+Cada selector identifica un campo del modelo y el mapa que lo materializa. Los traits que aportan los selectores se generan en el módulo donde se declara la FK. En este ejemplo, el import de `mapeos` los trae al alcance. Si prefieres imports explícitos, `EmployeeMapDepartmentDirectNavigation` aporta `Employee::Department` y `EmployeeMapDepartmentInverseNavigation` aporta `Department::Employees`. Si el dominio solo tiene `Department.employees`, puedes usar `include(Department::Employees)`. El compilador señala el salto a `Employee::Department` si falta esa navegación. El selector de FK `EmployeeMap::Department` sigue disponible para consultas de existencia.
+
+El cargador por lotes comparte las claves de los padres. Para cargar una navegación directa con un join, usa `include(Employee::Department.joined())`. Los destinos que se cargan deben implementar `Clone`, ya que un mismo registro puede formar parte de varios padres. Una colección sin coincidencias queda vacía. Una referencia sin coincidencia visible queda en `None`, tanto para `Option<T>` como para `Option<Box<T>>`.
 
 ### Políticas y auditoría en ambos extremos
 
-Cada mapa ya puede configurar las políticas de su propia tabla. Los predicados de existencia aplican las políticas del destino dentro de la subconsulta. Los joins inferidos las aplican en la cláusula ON. Para la carga singular prevista en MAP-011, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
+Cada mapa ya puede configurar las políticas de su propia tabla. Los predicados de existencia aplican las políticas del destino dentro de la subconsulta. Los joins inferidos las aplican en la cláusula ON. En una carga singular, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
 
 [Declaración del vínculo, consultas y materialización por dirección](tareas-mejoras-orm.md#map-009)
 

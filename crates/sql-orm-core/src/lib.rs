@@ -492,9 +492,14 @@ impl<E: Entity, T> Field<E, T> {
 pub enum ToOne {}
 pub enum ToMany {}
 
+/// Cardinalities that support a joined collection row limit.
+pub trait CollectionCardinality {}
+impl CollectionCardinality for ToMany {}
+
 /// Identifies a named navigation, including both entities and its cardinality.
 pub struct Relation<E: Entity, Target: Entity, Cardinality> {
     name: &'static str,
+    endpoint: Option<&'static NavigationMetadata>,
     alias: Option<&'static str>,
     marker: PhantomData<fn(E, Target, Cardinality)>,
 }
@@ -512,8 +517,23 @@ impl<E: Entity, T: Entity, C> Relation<E, T, C> {
         Self {
             name,
             alias: None,
+            endpoint: None,
             marker: PhantomData,
         }
+    }
+
+    #[doc(hidden)]
+    pub const fn from_endpoint(endpoint: &'static NavigationMetadata) -> Self {
+        Self {
+            endpoint: Some(endpoint),
+            ..Self::new(endpoint.rust_field)
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn try_metadata(self) -> Option<&'static NavigationMetadata> {
+        self.endpoint
+            .or_else(|| E::metadata().navigation(self.name))
     }
 
     pub const fn name(self) -> &'static str {
@@ -540,8 +560,7 @@ impl<E: Entity, T: Entity, C> Relation<E, T, C> {
     }
 
     pub fn metadata(self) -> &'static NavigationMetadata {
-        E::metadata()
-            .navigation(self.name)
+        self.try_metadata()
             .expect("generated relation must reference existing metadata")
     }
 }

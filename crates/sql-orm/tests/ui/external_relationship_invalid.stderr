@@ -18,7 +18,7 @@ note: required by a bound in `_::compatible`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `compatible`
    = note: this error originates in the attribute macro `entity_mapping` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0609]: no field `employees` on type `&sql_orm_test_domain::scalar::Department`
+error[E0609]: no field `employees` on type `&mut sql_orm_test_domain::scalar::Department`
   --> tests/ui/external_relationship_invalid.rs:35:39
    |
 35 |             .inverse_many(Department::Employees);

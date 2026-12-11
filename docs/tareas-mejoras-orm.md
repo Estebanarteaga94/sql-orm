@@ -389,3 +389,5 @@ Implementada. La CLI genera la migración de un contexto mixto y la comparación
 - Requiere MAP-004, MAP-009 y REL-002 para los campos nativos.
 - Generar el selector de navegación y su asignación al campo en cada extremo configurado. Para Option y Vec, reutilizar la materialización descrita en REL-002.
 - Criterio de aceptación. Cubrir la matriz de cuatro combinaciones con trybuild: aceptar cada dirección declarada y rechazar el selector de vínculo sin destino de carga, la dirección ausente y un salto then sin campo. En SQL Server verificar colección inversa vacía, ruta anidada y raíz visible con destino oculto.
+
+- Implementada. Las pruebas de compilación cubren los cuatro modelos de dominio y los saltos ausentes. En SQL Server, `map011_loads_external_navigations` verifica ambas direcciones, anidación, una colección vacía y un destino oculto.

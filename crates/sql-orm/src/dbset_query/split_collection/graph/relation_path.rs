@@ -78,7 +78,7 @@ fn push_visible_join<J: Entity + TenantScopedEntity + SoftDeleteEntity>(
 
 /// Navigation paths start at E and end at Target. Each hop retains its cardinality.
 pub trait IncludePath<E: Entity>: Copy {
-    type Target: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity;
+    type Target: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity;
     type Cardinality;
 
     fn then<P: IncludePath<Self::Target>>(self, next: P) -> Then<Self, P> {
@@ -106,7 +106,7 @@ pub trait IncludePath<E: Entity>: Copy {
 impl<E, J, C> IncludePath<E> for Relation<E, J, C>
 where
     E: Entity + SoftDeleteEntity + TenantScopedEntity,
-    J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
+    J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
     C: IncludeCardinality<E, J>,
 {
     type Target = J;
@@ -153,7 +153,7 @@ where
         let alias = self
             .alias()
             .or_else(|| types.is_some().then_some(self.name()));
-        let join = DbSetQuery::<E>::navigation_join::<J>(from, self.name(), kind, alias)?;
+        let join = DbSetQuery::<E>::navigation_join(from, self, kind, alias)?;
         if !C::supports(self.metadata().kind) {
             return Err(OrmError::compile(format!(
                 "incompatible cardinality for navigation `{}`",

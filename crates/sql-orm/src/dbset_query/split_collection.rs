@@ -9,7 +9,9 @@ use super::{
     metadata_column_expr, soft_delete_visibility_predicate_for, tenant_predicate_for,
 };
 use crate::{IncludeCollection, SoftDeleteEntity, TenantScopedEntity};
-use sql_orm_core::{Entity, EntityMetadata, FromRow, NavigationMetadata, OrmError, Row, SqlValue};
+use sql_orm_core::{
+    Entity, EntityMetadata, FromRow, GraphEntity, NavigationMetadata, OrmError, Row, SqlValue,
+};
 use sql_orm_query::{
     ColumnRef, CompiledQuery, Expr, JoinType, Predicate, SelectProjection, SelectQuery,
 };
@@ -220,15 +222,12 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> super::DbSetQuery<E> {
 
     fn prepare_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity>(
         &self,
-        navigation: &'static str,
+        nav: &'static NavigationMetadata,
         alias: &'static str,
         mut join: sql_orm_query::Join,
     ) -> Result<ChildPlan, OrmError> {
         let root = E::metadata();
         let child = J::metadata();
-        let nav = root
-            .navigation(navigation)
-            .ok_or_else(|| OrmError::compile("split navigation missing"))?;
         let (root_pk, child_pk) = split_keys(root, child, nav)?;
         let table = self.select_query.from;
         let parent_key = root.column(root_pk).ok_or_else(|| {
@@ -264,7 +263,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> super::DbSetQuery<E> {
             ));
         }
         Ok(ChildPlan {
-            navigation,
+            navigation: nav.rust_field,
             parent_key,
             nested: Vec::new(),
             children,

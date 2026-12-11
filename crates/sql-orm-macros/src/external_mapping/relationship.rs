@@ -1,5 +1,5 @@
 use super::*;
-use heck::ToSnakeCase;
+use heck::{ToSnakeCase, ToUpperCamelCase};
 use syn::ext::IdentExt;
 
 struct Endpoint {
@@ -32,13 +32,68 @@ fn navigation(call: &ExprMethodCall) -> Result<Endpoint> {
     Ok(endpoint)
 }
 
-fn check_singular(endpoint: &Endpoint, source: TokenStream, target: TokenStream) -> TokenStream {
-    let Endpoint { owner, field } = endpoint;
-    quote! {
-        const _: () = {
-            fn check<T: ::sql_orm::core::MappedSingular<#target>>(_: fn(&#source) -> &T) {}
-            let _ = || check(|v: &#owner| &v.#field);
+impl Endpoint {
+    fn descriptor(
+        &self,
+        map: &Path,
+        target: &Type,
+        index: usize,
+        link_symbol: &Ident,
+        inverse: bool,
+        many: bool,
+    ) -> TokenStream {
+        let Endpoint { owner, field } = self;
+        let map_ident = &map.segments.last().unwrap().ident;
+        let symbol = syn::parse_str::<Ident>(&field.unraw().to_string().to_upper_camel_case())
+            .unwrap_or_else(|_| field.clone());
+        let (source, destination, side, direction) = if inverse {
+            (quote!(#target), quote!(#map), quote!(inverse), "Inverse")
+        } else {
+            (quote!(#map), quote!(#target), quote!(navigation), "Direct")
         };
+        let marker = format_ident!("__{}{}{}{}", map_ident, direction, symbol, index);
+        let extension = format_ident!("{}{}{}Navigation", map_ident, link_symbol, direction);
+        let src = quote!(::sql_orm::core::MappingSource<#source>);
+        let dst = quote!(::sql_orm::core::MappingSource<#destination>);
+        let (assign, supports) = if many {
+            (
+                quote! { model.#field = values.into_iter().map(|v| v.0).collect::<::std::vec::Vec<_>>(); },
+                quote!(kind == ::sql_orm::NavigationKind::HasMany),
+            )
+        } else {
+            (
+                quote! {
+                   let value = ::sql_orm::core::singular_value(name, values)?.map(|v| v.0);
+                   ::sql_orm::core::MappedSingular::assign(&mut model.#field, value);
+                },
+                quote!(matches!(
+                    kind,
+                    ::sql_orm::NavigationKind::HasOne | ::sql_orm::NavigationKind::BelongsTo
+                )),
+            )
+        };
+        let collection =
+            many.then(|| quote!(impl ::sql_orm::core::CollectionCardinality for #marker {}));
+        quote! {
+            #[doc(hidden)]
+            pub struct #marker;
+            #collection
+            impl ::sql_orm::IncludeCardinality<#src, #dst> for #marker {
+                fn assign(root: &mut #src, name: &str, values: ::std::vec::Vec<#dst>) -> ::core::result::Result<(), ::sql_orm::core::OrmError> {
+                    let model: &mut #owner = &mut root.0;
+                    #assign
+                    Ok(())
+                }
+                fn supports(kind: ::sql_orm::NavigationKind) -> bool { #supports }
+            }
+            #[allow(non_upper_case_globals)]
+            pub trait #extension {
+                const #symbol: ::sql_orm::Relation<#src, #dst, #marker> =
+                    ::sql_orm::Relation::from_endpoint(
+                        #map::__SQL_ORM_RELATIONSHIPS[#index].#side.as_ref().unwrap());
+            }
+            impl #extension for #owner {}
+        }
     }
 }
 
@@ -124,6 +179,7 @@ impl Link {
 #[derive(Default)]
 pub(super) struct Links {
     pub checks: Vec<TokenStream>,
+    pub endpoints: Vec<TokenStream>,
     pub selectors: Vec<TokenStream>,
     pub declarations: Vec<TokenStream>,
     pub forward_fields: Vec<Ident>,
@@ -136,6 +192,7 @@ impl Links {
         links: &[Link],
         fields: &[Property],
         model: &Path,
+        map: &Path,
         table: &LitStr,
         schema: &LitStr,
     ) -> Result<Self> {
@@ -175,7 +232,7 @@ impl Links {
                     ::sql_orm::core::ForeignKeyLink::new(#field_name, &Self::__SQL_ORM_RELATIONSHIPS[#i].foreign_key);
             });
             let key = quote!(<#target as ::sql_orm::core::MappedPrimaryKey>);
-            let principal = quote!(<#target as ::sql_orm::EntityMapping>::Model);
+
             out.checks.push(quote! {
                 const _: () = {
                     fn compatible<T: ::sql_orm::core::ReferencesKey<#key::Key>>() {}
@@ -187,8 +244,8 @@ impl Links {
                 if out.forward_fields.contains(field) || fields.iter().any(|f| f.name == *field) {
                     return Err(Error::new_spanned(field, "duplicate navigation field"));
                 }
-                out.checks
-                    .push(check_singular(endpoint, quote!(#model), principal.clone()));
+                out.endpoints
+                    .push(endpoint.descriptor(map, target, i, &selector, false, false));
                 out.forward_indices.push(i);
                 out.forward_fields.push(field.clone());
                 let name = field.unraw().to_string();
@@ -197,19 +254,18 @@ impl Links {
                 quote!(None)
             };
             let inverse = if let Some((endpoint, many)) = &link.inverse {
-                let Endpoint { owner, field } = endpoint;
+                let field = &endpoint.field;
                 if !inverses.insert((quote!(#target).to_string(), field.to_string())) {
                     return Err(Error::new_spanned(
                         field,
                         "duplicate inverse navigation field",
                     ));
                 }
+                out.endpoints
+                    .push(endpoint.descriptor(map, target, i, &selector, true, *many));
                 let kind = if *many {
-                    out.checks.push(quote! { const _: fn(&#principal) -> &Vec<#model> = |v: &#owner| &v.#field; });
                     quote!(HasMany)
                 } else {
-                    out.checks
-                        .push(check_singular(endpoint, principal.clone(), quote!(#model)));
                     quote!(HasOne)
                 };
                 let name = field.unraw().to_string();

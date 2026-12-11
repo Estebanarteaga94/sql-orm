@@ -1,0 +1,82 @@
+error[E0599]: no associated function or constant named `Employees` found for struct `sql_orm_test_domain::forward::Department` in the current scope
+ --> tests/ui/external_navigation_absent.rs:7:37
+  |
+7 |     set.query().include(Department::Employees);
+  |                                     ^^^^^^^^^ associated function or constant not found in `sql_orm_test_domain::forward::Department`
+  |
+  = help: items from traits can only be used if the trait is implemented and in scope
+  = note: the following traits define an item `Employees`, perhaps you need to implement one of them:
+          candidate #1: `matrix::bidirectional::EmployeeMapDepartmentInverseNavigation`
+          candidate #2: `matrix::inverse::EmployeeMapDepartmentInverseNavigation`
+
+error[E0599]: no associated function or constant named `Department` found for struct `sql_orm_test_domain::inverse::Employee` in the current scope
+  --> tests/ui/external_navigation_absent.rs:12:35
+   |
+12 |     set.query().include(Employee::Department);
+   |                                   ^^^^^^^^^^ associated function or constant not found in `sql_orm_test_domain::inverse::Employee`
+   |
+   = help: items from traits can only be used if the trait is implemented and in scope
+   = note: the following traits define an item `Department`, perhaps you need to implement one of them:
+           candidate #1: `matrix::bidirectional::EmployeeMapDepartmentDirectNavigation`
+           candidate #2: `matrix::forward::EmployeeMapDepartmentDirectNavigation`
+help: there is an associated constant `department_id` with a similar name
+   |
+12 -     set.query().include(Employee::Department);
+12 +     set.query().include(Employee::department_id);
+   |
+
+error[E0277]: the trait bound `ForeignKeyLink<MappingSource<matrix::inverse::EmployeeMap>, MappingSource<matrix::inverse::DepartmentMap>>: sql_orm::IncludePath<MappingSource<matrix::inverse::EmployeeMap>>` is not satisfied
+  --> tests/ui/external_navigation_absent.rs:17:52
+   |
+17 |     set.query().include(Department::Employees.then(EmployeeMap::Department));
+   |                                               ---- ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |                                               |
+   |                                               required by a bound introduced by this call
+   |
+   = help: the trait `sql_orm::IncludePath<MappingSource<matrix::inverse::EmployeeMap>>` is not implemented for `ForeignKeyLink<MappingSource<matrix::inverse::EmployeeMap>, MappingSource<matrix::inverse::DepartmentMap>>`
+help: the following other types implement trait `sql_orm::IncludePath<E>`
+  --> src/dbset_query/split_collection/graph/relation_path.rs
+   |
+   | / impl<E, J, C> IncludePath<E> for Relation<E, J, C>
+   | | where
+   | |     E: Entity + SoftDeleteEntity + TenantScopedEntity,
+   | |     J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
+   | |     C: IncludeCardinality<E, J>,
+   | |________________________________^ `Relation<E, J, C>`
+...
+   |   impl<E: Entity, A: IncludePath<E>, B: IncludePath<A::Target>> IncludePath<E> for Then<A, B> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Then<A, B>`
+note: required by a bound in `then`
+  --> src/dbset_query/split_collection/graph/relation_path.rs
+   |
+   |     fn then<P: IncludePath<Self::Target>>(self, next: P) -> Then<Self, P> {
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `IncludePath::then`
+
+error[E0277]: the trait bound `ForeignKeyLink<MappingSource<matrix::inverse::EmployeeMap>, MappingSource<matrix::inverse::DepartmentMap>>: sql_orm::IncludePath<MappingSource<matrix::inverse::EmployeeMap>>` is not satisfied
+  --> tests/ui/external_navigation_absent.rs:17:25
+   |
+17 |     set.query().include(Department::Employees.then(EmployeeMap::Department));
+   |                 ------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+   = help: the trait `sql_orm::IncludePath<MappingSource<matrix::inverse::EmployeeMap>>` is not implemented for `ForeignKeyLink<MappingSource<matrix::inverse::EmployeeMap>, MappingSource<matrix::inverse::DepartmentMap>>`
+help: the following other types implement trait `sql_orm::IncludePath<E>`
+  --> src/dbset_query/split_collection/graph/relation_path.rs
+   |
+   | / impl<E, J, C> IncludePath<E> for Relation<E, J, C>
+   | | where
+   | |     E: Entity + SoftDeleteEntity + TenantScopedEntity,
+   | |     J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
+   | |     C: IncludeCardinality<E, J>,
+   | |________________________________^ `Relation<E, J, C>`
+...
+   |   impl<E: Entity, A: IncludePath<E>, B: IncludePath<A::Target>> IncludePath<E> for Then<A, B> {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Then<A, B>`
+   = note: required for `Then<Relation<MappingSource<matrix::inverse::DepartmentMap>, MappingSource<matrix::inverse::EmployeeMap>, matrix::inverse::__EmployeeMapInverseEmployees0>, ForeignKeyLink<MappingSource<matrix::inverse::EmployeeMap>, MappingSource<matrix::inverse::DepartmentMap>>>` to implement `sql_orm::IncludePath<MappingSource<matrix::inverse::DepartmentMap>>`
+   = note: required for `Then<Relation<MappingSource<matrix::inverse::DepartmentMap>, MappingSource<matrix::inverse::EmployeeMap>, matrix::inverse::__EmployeeMapInverseEmployees0>, ForeignKeyLink<MappingSource<matrix::inverse::EmployeeMap>, MappingSource<matrix::inverse::DepartmentMap>>>` to implement `IncludeRequest<MappingSource<matrix::inverse::DepartmentMap>, ()>`
+note: required by a bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include`
+  --> src/dbset_query/split_collection/graph.rs
+   |
+   |     pub fn include<M>(self, relation: impl IncludeRequest<E, M>) -> DbSetQueryIncludes<E> {
+   |                                            ^^^^^^^^^^^^^^^^^^^^ required by this bound in `sql_orm::dbset_query::split_collection::graph::<impl DbSetQuery<E>>::include`

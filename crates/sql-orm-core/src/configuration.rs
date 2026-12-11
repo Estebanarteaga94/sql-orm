@@ -9,8 +9,40 @@ pub trait EntityConfiguration<Model> {
     fn configure(builder: &mut EntityBuilder<Model>);
 }
 
-/// Supplies the table identity expected by the existing query field representation.
-pub struct MappingSource<M>(PhantomData<fn() -> M>);
+/// A mapped SQL source. During graph loading it holds the model produced by the map.
+pub struct MappingSource<M: EntityMapping>(#[doc(hidden)] pub M::Model);
+
+impl<M: EntityMapping> Clone for MappingSource<M>
+where
+    M::Model: Clone,
+{
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+/// Decodes rows for graph assignment and returns the model at a graph terminal.
+pub trait GraphEntity: QuerySource {
+    fn read_graph_row<R: super::Row>(row: &R) -> Result<Self, super::OrmError>;
+    fn into_model(self) -> QueryModel<Self>;
+}
+
+impl<E: Entity + super::FromRow> GraphEntity for E {
+    fn read_graph_row<R: super::Row>(row: &R) -> Result<Self, super::OrmError> {
+        E::from_row(row)
+    }
+    fn into_model(self) -> Self {
+        self
+    }
+}
+impl<M: EntityMapping> GraphEntity for MappingSource<M> {
+    fn read_graph_row<R: super::Row>(row: &R) -> Result<Self, super::OrmError> {
+        M::from_row(row).map(Self)
+    }
+    fn into_model(self) -> M::Model {
+        self.0
+    }
+}
 
 impl<M: EntityMapping> Entity for MappingSource<M> {
     fn metadata() -> &'static EntityMetadata {
@@ -281,11 +313,31 @@ pub trait ReferencesKey<K> {}
 impl<K> ReferencesKey<K> for K {}
 impl<K> ReferencesKey<K> for Option<K> {}
 
+#[doc(hidden)]
+pub fn singular_value<T>(nav: &str, mut values: Vec<T>) -> Result<Option<T>, super::OrmError> {
+    if values.len() > 1 {
+        return Err(super::OrmError::mapping(format!(
+            "multiple rows for singular navigation `{nav}`"
+        )));
+    }
+    Ok(values.pop())
+}
+
 /// Permitted singular field shapes, including an indirection for recursive models.
 #[doc(hidden)]
-pub trait MappedSingular<T> {}
-impl<T> MappedSingular<T> for Option<T> {}
-impl<T> MappedSingular<T> for Option<Box<T>> {}
+pub trait MappedSingular<T> {
+    fn assign(&mut self, value: Option<T>);
+}
+impl<T> MappedSingular<T> for Option<T> {
+    fn assign(&mut self, value: Option<T>) {
+        *self = value;
+    }
+}
+impl<T> MappedSingular<T> for Option<Box<T>> {
+    fn assign(&mut self, value: Option<T>) {
+        *self = value.map(Box::new);
+    }
+}
 
 /// Navigation endpoints are optional and belong to the same database constraint.
 #[derive(Debug, Clone, Copy)]

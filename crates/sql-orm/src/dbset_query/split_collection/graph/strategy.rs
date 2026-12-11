@@ -1,6 +1,6 @@
 //! Dispatch the single include entry point by the requested execution strategy.
 use super::*;
-use crate::{Relation, ToMany};
+use crate::Relation;
 
 /// An explicitly joined direct relationship, optionally bounded for a collection.
 pub struct JoinedRelation<E: Entity, J: Entity, C> {
@@ -23,7 +23,7 @@ impl<E: Entity, J: Entity, C> RelationLoadExt<E, J, C> for Relation<E, J, C> {
     }
 }
 
-impl<E: Entity, J: Entity> JoinedRelation<E, J, ToMany> {
+impl<E: Entity, J: Entity, C: sql_orm_core::CollectionCardinality> JoinedRelation<E, J, C> {
     /// Sets this collection’s joined-row limit (default 10,000).
     pub fn max_joined_rows(mut self, limit: usize) -> Self {
         self.limit = Some(limit);
@@ -52,7 +52,7 @@ impl<E: Entity, P: IncludePath<E>> IncludeRequest<E, ()> for P {
 impl<E, J, C> IncludeRequest<E, (C,)> for JoinedRelation<E, J, C>
 where
     E: Entity + SoftDeleteEntity + TenantScopedEntity,
-    J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
+    J: GraphEntity + Clone + SoftDeleteEntity + TenantScopedEntity,
     C: IncludeCardinality<E, J>,
 {
     fn add(self, graph: &mut DbSetQueryIncludes<E>) -> Result<(), OrmError> {
@@ -64,7 +64,7 @@ where
         if path.load.joined() && path.load != load {
             return Err(OrmError::compile(format!(
                 "conflicting joined-row limits for `{}`",
-                path.navigation
+                path.endpoint.rust_field
             )));
         }
         path.load = load;

@@ -5,43 +5,9 @@ use sql_orm::migrate::{
 use sql_orm::prelude::*;
 use sql_orm::sqlserver::SqlServerCompiler;
 
-macro_rules! directory {
-    ($module:ident, $($endpoints:tt)*) => {
-        mod $module {
-            use super::*;
-            use sql_orm_test_domain::$module::{Department, Employee};
-            pub struct EmployeeMap;
-            pub struct DepartmentMap;
-            #[entity_mapping(Employee)]
-            impl EntityConfiguration<Employee> for EmployeeMap {
-                fn configure(b: &mut EntityBuilder<Employee>) {
-                    b.to_table("staff");
-                    b.has_key::<i64>(Employee::id);
-                    b.property::<i64>(Employee::department_id).column_name("dept_fk");
-                    b.belongs_to::<DepartmentMap>().foreign_key(Employee::department_id) $($endpoints)*;
-                }
-            }
-            fn department(id: i64) -> Result<Department, OrmError> {
-                Ok(Department { id, ..Department::default() })
-            }
-            #[entity_mapping(Department, factory = department)]
-            impl EntityConfiguration<Department> for DepartmentMap {
-                fn configure(b: &mut EntityBuilder<Department>) {
-                    b.to_table("departments").has_schema("org");
-                    b.has_key::<i64>(Department::id).column_name("dept_key");
-                }
-            }
-            pub fn snapshot() -> ModelSnapshot {
-                ModelSnapshot::from_entities(&[EmployeeMap::metadata(), DepartmentMap::metadata()])
-            }
-        }
-    }
-}
-
-directory!(scalar,);
-directory!(forward, .navigation(Employee::Department));
-directory!(inverse, .inverse_many(Department::Employees));
-directory!(bidirectional, .navigation(Employee::Department).inverse_many(Department::Employees));
+#[path = "ui/support/external_navigation_matrix.rs"]
+mod matrix;
+use matrix::{bidirectional, forward, inverse, scalar};
 
 #[test]
 fn all_four_navigation_shapes_have_the_same_schema() {
@@ -113,12 +79,14 @@ fn all_four_navigation_shapes_have_the_same_schema() {
     );
 }
 
+#[derive(Clone)]
 struct Assignment {
     id: i64,
     home_id: i64,
     backup_id: Option<i64>,
     home: Option<Unit>,
 }
+#[derive(Clone)]
 struct Unit {
     id: i64,
     assignment: Option<Box<Assignment>>,
@@ -218,10 +186,60 @@ async fn map009_constraints_apply_without_loading_navigations() -> Result<(), Or
                 .insert(&entry(second.id, Some(first.id)))
                 .await?;
             assert_eq!(two.backup_id, Some(first.id));
+            let loaded = tx
+                .units
+                .query()
+                .filter(Unit::id.eq(second.id))
+                .include(Unit::Assignment.then(Assignment::Home))
+                .first()
+                .await?
+                .unwrap();
+            let assigned = loaded.assignment.unwrap();
+            assert_eq!(assigned.id, two.id);
+            assert_eq!(assigned.home.unwrap().id, second.id);
             assert_eq!(tx.assignments.query().count().await?, 2);
             Err::<(), _>(OrmError::transaction("rollback MAP-009 fixture"))
         })
         .await;
     assert_eq!(result.unwrap_err().message(), "rollback MAP-009 fixture");
+    Ok(())
+}
+
+#[derive(DbContext)]
+struct Directory {
+    employees: MappedDbSet<bidirectional::EmployeeMap>,
+    departments: MappedDbSet<bidirectional::DepartmentMap>,
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn map011_loads_external_navigations() -> Result<(), OrmError> {
+    use bidirectional::*;
+    let db = Directory::connect(&std::env::var("SQL_ORM_TEST_CONNECTION_STRING").unwrap()).await?;
+    let result = db.transaction(|tx| async move {
+        tx.raw_exec("IF SCHEMA_ID('org') IS NULL EXEC('CREATE SCHEMA org')").execute().await?;
+        tx.raw_exec("CREATE TABLE org.departments(dept_key bigint PRIMARY KEY, deleted_by nvarchar(100));
+            CREATE TABLE dbo.staff(id bigint PRIMARY KEY, dept_fk bigint REFERENCES org.departments(dept_key));
+            INSERT org.departments VALUES(1,NULL),(2,NULL),(3,'archived');
+            INSERT dbo.staff VALUES(10,1),(11,1),(12,3)").execute().await?;
+        let departments: Vec<Department> = tx.departments.query()
+            .order_by(Department::id.asc())
+            .include(Department::Employees.then(Employee::Department))
+            .all().await?;
+        assert_eq!(departments.len(), 2);
+        assert_eq!(departments[0].employees.len(), 2);
+        for employee in &departments[0].employees {
+            assert_eq!(employee.department.as_ref().unwrap().id, 1);
+        }
+        assert!(departments[1].employees.is_empty());
+        let hidden: Employee = tx.employees.query().filter(Employee::id.eq(12_i64))
+            .include(Employee::Department.joined()).first().await?.unwrap();
+        assert!(hidden.department.is_none());
+        let alice = tx.employees.query().filter(Employee::id.eq(10_i64))
+            .include(Employee::Department.then(Department::Employees)).first().await?.unwrap();
+        assert_eq!(alice.department.unwrap().employees.len(), 2);
+        Err::<(),_>(OrmError::transaction("rollback MAP-011 fixture"))
+    }).await;
+    assert_eq!(result.unwrap_err().message(), "rollback MAP-011 fixture");
     Ok(())
 }

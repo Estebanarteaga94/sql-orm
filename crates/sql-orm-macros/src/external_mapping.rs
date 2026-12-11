@@ -403,12 +403,13 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
     });
     let relationship::Links {
         checks,
+        endpoints,
         declarations,
         selectors,
         forward_fields,
         forward_indices,
         indexes,
-    } = relationship::Links::resolve(&links, &fields, &model, &table, &schema)?;
+    } = relationship::Links::resolve(&links, &fields, &model, map, &table, &schema)?;
     let fk_indices = 0..declarations.len();
     let key_fields: Vec<_> = fields.iter().filter(|f| f.key).collect();
     let primary_target = if let [field] = key_fields.as_slice() {
@@ -446,6 +447,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         #write_impl
         #primary_target
         #(#checks)*
+        #(#endpoints)*
         #[allow(non_upper_case_globals)]
         impl #map {
             #(#selectors)*
