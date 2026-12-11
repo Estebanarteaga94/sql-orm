@@ -24,7 +24,7 @@ See also [Core concepts](core-concepts.md) and
 | Save edits to a loaded graph | `first_tracked()` followed by `save_changes()` | Persists tracked changes in the context's unit of work. |
 | Write a literal SELECT against a known schema | `sql!` with the `static-sql` feature | Checks supported SQL against a snapshot during compilation and returns a typed query. |
 
-For the crates.io rc.2 surface, start with the [published quickstart](quickstart.md). For the API on main, see the [external mapping consumer](../examples/external-mapping/README.md) and [query builder](query-builder.md).
+For the crates.io rc.2 surface, start with the [published quickstart](quickstart.md). To set up a context on main, follow the [configuration guide](configuracion.md). For usage examples, see the [external mapping consumer](../examples/external-mapping/README.md) and [query builder](query-builder.md).
 
 ## Public Derives
 

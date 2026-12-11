@@ -19,7 +19,7 @@ See also [Core concepts](core-concepts.md).
 ## Recommended Flow
 
 1. Change Rust entities and metadata first.
-2. Export the current model snapshot.
+2. Export the current model snapshot. For a mixed or externally mapped context, see [Check the registered schema before generating a migration](configuracion.md#4-comprueba-el-mapa-antes-de-aplicar-la-migración).
 3. Run `migration add`.
 4. Review `up.sql`, `down.sql`, and `model_snapshot.json`.
 5. Commit the model change and migration together.

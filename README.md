@@ -629,6 +629,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | [crates.io package](https://crates.io/crates/sql-orm) | Published package metadata and install snippet |
 | [CLI package](https://crates.io/crates/sql-orm-cli) | Installable migration and database command-line tool |
 | [Core concepts](docs/core-concepts.md) | Repository guide for the mental model and end-to-end flow |
+| [Configuration guide](docs/configuracion.md) | Map an entity, register its set, configure SQL Server timeouts and verify the schema |
 | [Quickstart](docs/quickstart.md) | Repository guide for connection, CRUD, and query builder |
 | [External mapping](examples/external-mapping/README.md) | Domain models, private fields, infrastructure maps and gradual adoption alongside derive |
 | [Code-first guide](docs/code-first.md) | Repository guide for entities, derives, `DbContext`, and metadata |

@@ -4,7 +4,7 @@ This document describes the public concept, architectural boundaries, implemente
 
 The initial MVP implemented audit as metadata/schema through `#[derive(AuditFields)]` and `#[orm(audit = Audit)]`. Later cuts added runtime behavior for `soft_delete`, mandatory tenant filters for `tenant`, and the public runtime contract for `AuditProvider`. Audit metadata ownership, context transport, and insert/update auto-fill are implemented on the main persistence paths.
 
-See also [Core concepts](core-concepts.md).
+For externally mapped entities, see [Register policies in the map and supply request values on the context](configuracion.md#ampliar-la-configuración). See also [Core concepts](core-concepts.md).
 
 ## Goal
 

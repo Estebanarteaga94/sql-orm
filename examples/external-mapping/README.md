@@ -2,6 +2,8 @@
 
 Este ejemplo usa la versión del ORM en este checkout. El crate `directory-domain` define departamentos y empleados y compila por separado. El crate `directory-storage` declara sus tablas, su relación y un contexto que conserva una entidad `Office` con derive. [Dominio](domain/src/lib.rs) · [Infraestructura](src/lib.rs)
 
+Para adaptar el ejemplo a tu aplicación, consulta cómo declarar columnas, registrar el mapa y elegir los tiempos de espera. [Guía de configuración](../../docs/configuracion.md)
+
 ## Ejecutar el recorrido
 
 Desde la raíz del repositorio, configura `DATABASE_URL` para una **base de SQL Server vacía y desechable** con permisos para crear tablas e insertar y actualizar filas. Ejecuta:
