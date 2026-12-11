@@ -798,13 +798,30 @@ use tracing::{
     span::{Attributes, Id, Record},
 };
 
-struct Starts(Arc<AtomicUsize>);
+enum Starts {
+    Count(Arc<AtomicUsize>),
+    Statements(Arc<std::sync::Mutex<Vec<String>>>),
+}
+
+struct SqlField<'a>(&'a mut Vec<String>);
+impl tracing::field::Visit for SqlField<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "sql" {
+            self.0.push(format!("{value:?}"));
+        }
+    }
+}
 impl Subscriber for Starts {
     fn enabled(&self, meta: &Metadata<'_>) -> bool {
         meta.target() == "orm.query.start"
     }
-    fn event(&self, _: &Event<'_>) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+    fn event(&self, event: &Event<'_>) {
+        match self {
+            Self::Count(counter) => {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+            Self::Statements(sql) => event.record(&mut SqlField(&mut sql.lock().unwrap())),
+        }
     }
     fn new_span(&self, _: &Attributes<'_>) -> Id {
         Id::from_u64(1)
@@ -823,7 +840,7 @@ async fn qry011_check_split_graph_and_statement_counts(connection: &str) -> Resu
     .await?;
     db.transaction(|tx| async move {
         let count = Arc::new(AtomicUsize::new(0));
-        let subscriber = || Starts(count.clone());
+        let subscriber = || Starts::Count(count.clone());
         let mut tracked = tx.posts.find_tracked(100_i64).await?.expect("seeded post");
         tracked.current_mut().title = "edited in memory".into();
         let roots = tx
@@ -937,7 +954,7 @@ async fn api003_check_typed_graph(connection: &str) -> Result<(), OrmError> {
         include u.posts;
     };
     let calls = Arc::new(AtomicUsize::new(0));
-    let trace = || Starts(calls.clone());
+    let trace = || Starts::Count(calls.clone());
     for (id, children) in [(500, None), (501, Some(12)), (502, Some(0))] {
         let row = base
             .clone()

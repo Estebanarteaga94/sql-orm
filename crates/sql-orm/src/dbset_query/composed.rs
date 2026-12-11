@@ -118,6 +118,10 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> ComposedQuery<DbSetQuery
         .select_as(fields)
     }
 
+    pub fn inspect(&self, terminal: QueryTerminal) -> Result<QueryInspection, OrmError> {
+        self.query.as_ref().map_err(Clone::clone)?.inspect(terminal)
+    }
+
     /// Counts matching input rows through the entity query's normal count terminal.
     pub async fn count(self) -> Result<i64, OrmError> {
         self.query?.count().await
@@ -240,6 +244,13 @@ impl<E: Entity, S> ComposedQuery<DbSetQuery<E>, S> {
 impl<E: Entity + SoftDeleteEntity + TenantScopedEntity, D: FromRow + Send>
     ComposedQuery<DbSetQuery<E>, Dto<D>>
 {
+    pub fn inspect(&self, terminal: QueryTerminal) -> Result<QueryInspection, OrmError> {
+        self.query
+            .as_ref()
+            .map_err(Clone::clone)?
+            .inspect_as(terminal)
+    }
+
     pub async fn all(self) -> Result<Vec<D>, OrmError> {
         self.query?.all_as().await
     }
@@ -249,6 +260,10 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity, D: FromRow + Send>
 }
 
 impl<E: Entity, D: FromRow + Send> ComposedQuery<DbSetGroupedQuery<E>, Dto<D>> {
+    pub fn inspect(&self, terminal: QueryTerminal) -> Result<QueryInspection, OrmError> {
+        self.query.as_ref().map_err(Clone::clone)?.inspect(terminal)
+    }
+
     pub async fn all(self) -> Result<Vec<D>, OrmError> {
         self.query?.all_as().await
     }
@@ -378,6 +393,50 @@ mod tests {
             assert_eq!(err.kind(), crate::core::OrmErrorKind::Compile);
             assert!(err.message().contains(message), "{err:?}");
         }
+    }
+
+    #[test]
+    fn inspection_preserves_projection_validation_and_group_window() {
+        let set = DbSet::<Sale>::disconnected();
+        let f = Sale::fields();
+        let partial = set.query().select(f.region);
+        assert!(partial.inspect(QueryTerminal::All).is_err());
+        assert!(partial.inspect_as(QueryTerminal::All).is_ok());
+
+        let flat = set.query().select_as::<Total>(f.amount.as_("total"));
+        assert!(
+            flat.inspect(QueryTerminal::First)
+                .unwrap()
+                .root
+                .sql
+                .contains("TOP (1)")
+        );
+        let report = query! {
+            from sale: Sale in (set.query());
+            group by sale.region;
+            select Total { total: sum(sale.amount) };
+            having sum(sale.amount) > 875421_i64;
+        };
+        let plan = report.inspect(QueryTerminal::First).unwrap();
+        assert!(plan.root.sql.contains("HAVING"));
+        assert_eq!(
+            plan.root.parameter_types,
+            [Some(crate::core::SqlServerType::BigInt)]
+        );
+        assert!(!plan.root.sql.contains("875421"));
+        let invalid = set
+            .query()
+            .composed()
+            .take(1)
+            .group_by(f.region)
+            .select_as::<Total>(f.amount.sum_expr().as_("total"));
+        assert!(
+            invalid
+                .inspect(QueryTerminal::All)
+                .unwrap_err()
+                .message()
+                .contains("input window")
+        );
     }
 
     #[test]

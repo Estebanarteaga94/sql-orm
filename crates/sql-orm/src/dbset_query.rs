@@ -1,3 +1,5 @@
+mod inspection;
+pub use inspection::{BatchInspection, InspectedStatement, QueryInspection, QueryTerminal};
 mod composed;
 pub use composed::{ComposedQuery, Dto, Unselected};
 mod split_collection;
@@ -1165,8 +1167,7 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     where
         T: FromRow + Send,
     {
-        self.apply_root_policy();
-        let compiled = self.joined_types.compile_aggregate(&self.aggregate_query)?;
+        let compiled = self.compile_group_rows(QueryTerminal::All)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_all(compiled).await
@@ -1177,13 +1178,23 @@ impl<E: Entity> DbSetGroupedQuery<E> {
     where
         T: FromRow + Send,
     {
-        self.apply_root_policy();
-        let compiled = self
-            .joined_types
-            .compile_aggregate_first(&self.aggregate_query)?;
+        let compiled = self.compile_group_rows(QueryTerminal::First)?;
         let shared_connection = self.require_connection()?;
         let mut connection = shared_connection.lock().await?;
         connection.fetch_one(compiled).await
+    }
+
+    fn compile_group_rows(
+        &mut self,
+        terminal: QueryTerminal,
+    ) -> Result<sql_orm_query::CompiledQuery, OrmError> {
+        self.apply_root_policy();
+        match terminal {
+            QueryTerminal::All => self.joined_types.compile_aggregate(&self.aggregate_query),
+            QueryTerminal::First => self
+                .joined_types
+                .compile_aggregate_first(&self.aggregate_query),
+        }
     }
 
     fn apply_root_policy(&mut self) {
@@ -1437,6 +1448,11 @@ pub struct DbSetQueryIncludeMany<E: Entity, J: Entity> {
 }
 
 impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
+    fn uses_split_for_all(&self) -> bool {
+        self.strategy == CollectionIncludeStrategy::SplitQuery
+            || self.query.select_query.pagination.is_some()
+    }
+
     /// Filters by a generated relation, inferring its target from the descriptor.
     pub fn where_has_relation<K: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         self,
@@ -1589,9 +1605,7 @@ impl<E: Entity, J: Entity> DbSetQueryIncludeMany<E, J> {
         E: FromRow + IncludeCollection<J> + Send + SoftDeleteEntity + TenantScopedEntity,
         J: Clone + FromRow + Send + SoftDeleteEntity + Sync + TenantScopedEntity + 'static,
     {
-        if self.strategy == CollectionIncludeStrategy::SplitQuery
-            || self.query.select_query.pagination.is_some()
-        {
+        if self.uses_split_for_all() {
             return self.load_split(false).await;
         }
 

@@ -80,6 +80,24 @@ keys or `count_rows()`, `count(field)`, `count_distinct(field)`, `sum(field)`,
 `group by` to summarize the entire input. Filters and bound values use the same
 compiler as their fluent equivalents.
 
+### Inspect a materialization before executing it
+
+Call `inspect(QueryTerminal::All)` or `inspect(QueryTerminal::First)` on the same
+builder you intend to execute. Inspection borrows the builder, compiles locally
+and returns the effective SQL, including tenant and soft-delete predicates.
+Errors from query construction and SQL compilation propagate before any database
+access. Entity, typed DTO, grouped and included queries expose this API.
+For a legacy partial projection executed with `all_as` or `first_as`, use
+`inspect_as` on the row builder.
+
+`plan.root.parameter_types[0]` describes `@P1`. Parameter values are omitted.
+Joined loads have an empty `batches` list. For split loads, each entry describes
+a navigation, its parent key, its maximum keys per batch and the SQL for **one**
+parent key. The loader expands the final `IN` list to the actual key count.
+An empty parent result skips that batch and its descendants. Nested entries use
+keys returned by the preceding level. This is the ORM load plan, compiled before
+SQL Server chooses indexes or physical join operators.
+
 ### Current consumer (compile-checked)
 
 ```no_run
@@ -127,6 +145,14 @@ async fn book_totals(books: &DbSet<Book>, minimum: i32) -> Result<Vec<Total>, Or
         select Total { total: count_rows() };
         order by count_rows() desc, b.author_id asc;
     }.all().await
+}
+
+async fn inspect_then_fetch(authors: &DbSet<Author>) -> Result<Vec<Author>, OrmError> {
+    let query = authors.query().with(Author::fields().books);
+    let plan = query.inspect(QueryTerminal::All)?;
+    assert_eq!(plan.batches[0].navigation, "books");
+    assert!(plan.batches[0].max_parent_keys > 0);
+    query.all().await
 }
 
 async fn macro_page(authors: &DbSet<Author>, minimum: i64, page: u64) -> Result<Vec<Author>, OrmError> {

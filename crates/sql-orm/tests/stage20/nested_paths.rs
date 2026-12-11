@@ -88,6 +88,43 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let l = Line::fields();
     let p = Product::fields();
     let path = o.lines.then(l.product);
+    let inspected = tx
+        .orders
+        .query_with(sql_orm::query::SelectQuery::from_entity_as::<Order>("r"))
+        .with(path)
+        .order_by(o.id.aliased("r").asc());
+    let plan = inspected.inspect(QueryTerminal::All)?;
+    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let loaded = inspected
+        .all()
+        .with_subscriber(Starts::Statements(observed.clone()))
+        .await?;
+    assert_eq!(loaded.len(), 2);
+    let lines = &plan.batches[0];
+    let products = &lines.children[0];
+    let expand_batch = |batch: &sql_orm::BatchInspection, keys: usize| {
+        let slot = batch.one_key.parameter_types.len();
+        let slots = (slot..slot + keys)
+            .map(|i| format!("@P{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        batch
+            .one_key
+            .sql
+            .replace(&format!(" IN (@P{slot})"), &format!(" IN ({slots})"))
+    };
+    assert_eq!(
+        *observed.lock().unwrap(),
+        [
+            plan.root.sql,
+            expand_batch(lines, loaded.len()),
+            expand_batch(
+                products,
+                loaded.iter().map(|o| o.lines.as_slice().len()).sum()
+            ),
+        ]
+    );
+
     let mut tracked = tx.products.find_tracked(1_i64).await?.unwrap();
     tracked.current_mut().name = "edited".to_owned();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -104,7 +141,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         .order_by(o.id.asc())
         .paginate(PageRequest::new(1, 1))
         .all()
-        .with_subscriber(Starts(calls.clone()))
+        .with_subscriber(Starts::Count(calls.clone()))
         .await?;
     assert_eq!(calls.swap(0, Ordering::Relaxed), 4);
     let qualifying = query! {
@@ -128,7 +165,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         page 1 size 1;
     }
     .all()
-    .with_subscriber(Starts(calls.clone()))
+    .with_subscriber(Starts::Count(calls.clone()))
     .await?;
     assert_eq!(calls.swap(0, Ordering::Relaxed), 4);
     let contents = |rows: &[Order]| {
@@ -188,7 +225,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
         .clone()
         .filter(o.id.eq(2))
         .first()
-        .with_subscriber(Starts(calls.clone()))
+        .with_subscriber(Starts::Count(calls.clone()))
         .await?
         .unwrap();
     assert!(empty.lines.as_slice().is_empty());
@@ -296,7 +333,7 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     let error = base
         .filter(o.id.eq(1))
         .all()
-        .with_subscriber(Starts(calls.clone()))
+        .with_subscriber(Starts::Count(calls.clone()))
         .await
         .unwrap_err();
     assert_eq!(error.kind(), sql_orm::core::OrmErrorKind::Mapping);

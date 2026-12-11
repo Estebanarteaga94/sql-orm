@@ -53,9 +53,10 @@ pub use context::{
     connect_shared_with_config, connect_shared_with_options,
 };
 pub use dbset_query::{
-    AggregateProjections, CollectionIncludeStrategy, ComposedQuery, DbSetGroupedQuery, DbSetQuery,
-    DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes, Dto, GroupByExpressions,
-    IncludeCardinality, IncludePath, Then, Unselected,
+    AggregateProjections, BatchInspection, CollectionIncludeStrategy, ComposedQuery,
+    DbSetGroupedQuery, DbSetQuery, DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes,
+    Dto, GroupByExpressions, IncludeCardinality, IncludePath, InspectedStatement, QueryInspection,
+    QueryTerminal, Then, Unselected,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
@@ -978,11 +979,11 @@ pub mod prelude {
         MssqlHealthCheckQuery, MssqlOperationalOptions, MssqlParameterLogMode, MssqlPoolBackend,
         MssqlPoolOptions, MssqlRetryOptions, MssqlSlowQueryOptions, MssqlTimeoutOptions,
         MssqlTracingOptions, Navigation, PageRequest, PredicateCompositionExt, QueryHint,
-        RawCommand, RawParam, RawParams, RawQuery, RawSqlExecution, RelationshipCollectionChange,
-        RelationshipNavigationChange, SelectProjections, SharedConnection, SoftDeleteContext,
-        SoftDeleteEntity, SoftDeleteOperation, SoftDeleteProvider, SoftDeleteRequestValues,
-        SoftDeleteValues, TenantContext, TenantScopedEntity, Tracked, model_snapshot_from_source,
-        model_snapshot_json_from_source,
+        QueryInspection, QueryTerminal, RawCommand, RawParam, RawParams, RawQuery, RawSqlExecution,
+        RelationshipCollectionChange, RelationshipNavigationChange, SelectProjections,
+        SharedConnection, SoftDeleteContext, SoftDeleteEntity, SoftDeleteOperation,
+        SoftDeleteProvider, SoftDeleteRequestValues, SoftDeleteValues, TenantContext,
+        TenantScopedEntity, Tracked, model_snapshot_from_source, model_snapshot_json_from_source,
     };
     pub use crate::{
         AuditContext, AuditOperation, AuditProvider, AuditRequestValues, AuditValues,

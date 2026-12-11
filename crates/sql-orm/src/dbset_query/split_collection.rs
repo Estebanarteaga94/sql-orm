@@ -81,6 +81,8 @@ impl<E> SplitRoots<E> {
 }
 
 struct ChildPlan {
+    navigation: &'static str,
+    parent_key: &'static sql_orm_core::ColumnMetadata,
     nested: Vec<ChildPlan>,
     children: SelectQuery,
     child_pk: &'static str,
@@ -89,6 +91,28 @@ struct ChildPlan {
 }
 
 impl ChildPlan {
+    fn inspect(&self) -> Result<crate::BatchInspection, OrmError> {
+        // prepare_relation validated all fixed operands. Render one bind slot through
+        // the normal IN compiler; the actual identities are only known after loading.
+        let mut compiled = sql_orm_sqlserver::SqlServerCompiler::compile_select(
+            &self.child_batch(&[SqlValue::I32(0)]),
+        )?;
+        compiled.params.pop();
+        let mut one_key = crate::InspectedStatement::from(compiled);
+        one_key.parameter_types.push(Some(self.parent_key.sql_type));
+        Ok(crate::BatchInspection {
+            navigation: self.navigation,
+            parent_key: self.parent_key.column_name,
+            max_parent_keys: self.batch_size,
+            one_key,
+            children: self
+                .nested
+                .iter()
+                .map(Self::inspect)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
     fn child_batch(&self, keys: &[SqlValue]) -> SelectQuery {
         self.children
             .clone()
@@ -205,6 +229,9 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> super::DbSetQuery<E> {
             .ok_or_else(|| OrmError::compile("split navigation missing"))?;
         let (root_pk, child_pk) = split_keys(root, child, nav)?;
         let table = self.select_query.from;
+        let parent_key = root.column(root_pk).ok_or_else(|| {
+            OrmError::compile("split parent primary key is missing from metadata")
+        })?;
         let key_expr = metadata_column_expr(root, table, root_pk)?;
         // Return the parent's canonical PK alongside each child. SQL Server performs
         // the relationship comparison with the database's key types and collation.
@@ -235,6 +262,8 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> super::DbSetQuery<E> {
             ));
         }
         Ok(ChildPlan {
+            navigation,
+            parent_key,
             nested: Vec::new(),
             children,
             child_pk,
@@ -467,6 +496,53 @@ mod tests {
             "typed_repeated_path_filtered_child",
             format!("{}\n{:?}", child.sql, child.params)
         );
+    }
+
+    #[test]
+    fn inspect_aliased_graph_offline_includes_policies_and_parent_key_template() {
+        let set = DbSet::<Parent>::disconnected();
+        let query = set
+            .query_with(sql_orm_query::SelectQuery::from_entity_as::<Parent>("p"))
+            .with_active_tenant_for_test(crate::ActiveTenant {
+                column_name: "tenant_id",
+                value: SqlValue::I64(92837465),
+            })
+            .with(Parent::fields().children)
+            .filter(Parent::fields().id.aliased("p").ne(81234567));
+        let plan = query.inspect(QueryTerminal::First).unwrap();
+        let preview = format!("{plan:#?}");
+        assert!(!preview.contains("92837465"));
+        assert!(!preview.contains("81234567"));
+        insta::assert_snapshot!("offline_graph_inspection", preview);
+        assert_ne!(
+            query.inspect(QueryTerminal::All).unwrap().root.sql,
+            plan.root.sql
+        );
+    }
+
+    #[test]
+    fn inspect_legacy_collection_follows_the_terminal_strategy() {
+        let set = DbSet::<Invoice>::disconnected();
+        let include = set
+            .query()
+            .include_many::<Line>("lines")
+            .unwrap()
+            .join_strategy();
+        assert!(
+            include
+                .inspect(QueryTerminal::All)
+                .unwrap()
+                .batches
+                .is_empty()
+        );
+        assert_eq!(
+            include.inspect(QueryTerminal::First).unwrap().batches.len(),
+            1
+        );
+        let paged = include
+            .order_by(Invoice::id.asc())
+            .paginate(PageRequest::new(1, 2));
+        assert_eq!(paged.inspect(QueryTerminal::All).unwrap().batches.len(), 1);
     }
 
     #[test]

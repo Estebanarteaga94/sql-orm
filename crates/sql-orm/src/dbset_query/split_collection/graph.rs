@@ -584,6 +584,22 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
         Ok(self.load(true).await?.into_iter().next())
     }
 
+    /// Compiles the root and dependent batch templates without acquiring a connection.
+    pub fn inspect(
+        &self,
+        terminal: crate::QueryTerminal,
+    ) -> Result<crate::QueryInspection, OrmError> {
+        let plan = self.prepare(terminal.first())?;
+        Ok(crate::QueryInspection {
+            root: plan.roots.into(),
+            batches: plan
+                .children
+                .iter()
+                .map(ChildPlan::inspect)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
     pub(super) fn prepare(&self, first: bool) -> Result<GraphPlan, OrmError> {
         let [root_pk] = E::metadata().primary_key.columns else {
             return Err(OrmError::compile(
@@ -770,15 +786,44 @@ where
     E: Entity + IncludeCollection<J> + SoftDeleteEntity + TenantScopedEntity,
     J: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity,
 {
-    pub(super) fn into_graph(mut self) -> DbSetQueryIncludes<E> {
-        let join = self
-            .query
-            .select_query
-            .joins
-            .remove(self.include_join_index);
-        let mut graph = DbSetQueryIncludes::new(self.query);
-        graph.push_path::<J, crate::ToMany>(self.navigation, self.alias, join);
+    fn split_graph(
+        mut query: DbSetQuery<E>,
+        index: usize,
+        navigation: &'static str,
+        alias: &'static str,
+    ) -> DbSetQueryIncludes<E> {
+        let join = query.select_query.joins.remove(index);
+        let mut graph = DbSetQueryIncludes::new(query);
+        graph.push_path::<J, crate::ToMany>(navigation, alias, join);
         graph
+    }
+
+    pub(super) fn into_graph(self) -> DbSetQueryIncludes<E> {
+        Self::split_graph(
+            self.query,
+            self.include_join_index,
+            self.navigation,
+            self.alias,
+        )
+    }
+
+    pub fn inspect(
+        &self,
+        terminal: crate::QueryTerminal,
+    ) -> Result<crate::QueryInspection, OrmError> {
+        if terminal.first() || self.uses_split_for_all() {
+            return Self::split_graph(
+                self.query.clone(),
+                self.include_join_index,
+                self.navigation,
+                self.alias,
+            )
+            .inspect(terminal);
+        }
+        Ok(crate::QueryInspection::single(
+            self.query
+                .compile_rows(&self.effective_select_query()?, false)?,
+        ))
     }
 
     /// Adds a typed sibling to an existing include.
