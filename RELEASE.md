@@ -2,6 +2,8 @@
 
 The latest tag in this checkout is `v0.2.0-rc.2`. Before preparing another release, compare the candidate commit with the previous tag and review the [unreleased changes](CHANGELOG.md#unreleased).
 
+The [external mapping consumer](examples/external-mapping/README.md) uses the release checkout for both the ORM and CLI. With `DATABASE_URL` pointing to an empty disposable database, run `bash .github/scripts/test-external-mapping.sh` to apply the mixed-context migration and verify a tracked aggregate edit.
+
 ## Preflight
 
 Run these checks from the workspace root:

@@ -363,6 +363,8 @@ Implementada. Una tabla temporal de SQL Server registró una sola actualización
 - Publicar el ejemplo dominio/infraestructura, documentar el registro gradual junto al derive y el tratamiento de campos privados. Registrar capacidades y límites realmente verificados.
 - Criterio de aceptación. Compilar los ejemplos, ejecutar trybuild y regresiones del workspace y validar lectura, escritura, relaciones y migraciones en SQL Server. Comparar resultados y SQL con los fixtures del derive.
 
+Implementada. El consumidor compila el dominio por separado, exporta el contexto mixto y aplica la migración a una base vacía. Se comprobó la FK generada, la edición del hijo y la lectura posterior en SQL Server. Las pruebas de paridad comparan SQL, parámetros y resultados con derive. [Guía y consumidor ejecutable](../examples/external-mapping/README.md)
+
 ### MAP-009
 
 **P2 · Declarar una FK externa con cero, una o dos navegaciones.**

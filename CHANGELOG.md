@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Added a [runnable external mapping consumer and adoption guide](examples/external-mapping/README.md) covering a dependency-free domain crate, private keys, mixed contexts, migrations and tracked graph writes.
+
 - Writable external maps support `first_tracked()` and `add_tracked()`. A context can save an aggregate and reconcile edits to the same child across loaded navigation paths. [Tracked external graphs](docs/mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
 
 - External maps load declared reference and collection fields through `include` and nested `then`. Graph terminals return the domain model. Generic consumers that decode `IncludePath::Target` can use `GraphEntity::read_graph_row`; derived entities delegate to their existing `FromRow` implementation. [External graph reads](docs/mapeo-externo-de-entidades.md#cargar-las-navegaciones-del-dominio)

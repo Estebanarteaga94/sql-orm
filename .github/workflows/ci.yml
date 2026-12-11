@@ -90,6 +90,8 @@ jobs:
             sleep 2
           done
           "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_ci'
+          "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_directory'
+          echo "DIRECTORY_DATABASE_URL=server=tcp:127.0.0.1,1433;database=orm_directory;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
           echo "SQL_ORM_TEST_CONNECTION_STRING=server=tcp:127.0.0.1,1433;database=orm_ci;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
       - name: Verify the published quickstart on the empty database
         run: |
@@ -101,6 +103,10 @@ jobs:
           sql-orm-cli migration add CreateUsers --snapshot-bin model_snapshot
           sql-orm-cli database update --execute
           cargo run --locked --bin orm-quickstart
+      - name: Run the external mapping consumer on an empty database
+        env:
+          DATABASE_URL: ${{ env.DIRECTORY_DATABASE_URL }}
+        run: bash .github/scripts/test-external-mapping.sh
       - name: Run SQL Server fixtures
         run: bash .github/scripts/test-sqlserver.sh
       - name: Remove SQL Server
