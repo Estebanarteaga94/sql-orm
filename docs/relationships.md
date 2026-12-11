@@ -94,6 +94,55 @@ Each `then` starts at the preceding destination. Chain another `include` on the 
 
 Choose `where_has` to qualify roots by the existence of a child. Choose `filter_included` to restrict the children placed in a loaded collection. For a flat report, choose a join and `select_as::<Dto>(...)`. Inferred relationship joins and navigation loads apply the destination's configured tenant and soft-delete rules. With a manual join, supply the destination predicates explicitly. [Policies by query path](entity-policies.md#read-policies-by-query-path)
 
+## Relationship methods on main
+
+### Join a table for filtering, ordering or projection
+
+For a declared navigation, `try_inner_join_navigation` and `try_left_join_navigation` infer the join columns. Use `aliased` when the same table appears more than once, and use the same alias on its columns. This query returns employees in active departments:
+
+```rust
+let employees = db.employees.query()
+    .try_inner_join_navigation(Employee::Department.aliased("dept"))?
+    .filter(Department::active.aliased("dept").eq(true))
+    .order_by(Employee::id.desc())
+    .take(20)
+    .all().await?;
+```
+
+Choose `try_left_join_navigation` to preserve unmatched roots. A subsequent `filter` on a joined column can exclude those roots again. For a custom `ON` predicate use `inner_join::<T>(on)` or `left_join::<T>(on)`. A join alone returns the root model. For a DTO use `select_as::<Dto>(columns).all()`, or `select(columns)` followed by `all_as::<Dto>()` or `first_as::<Dto>()`. [Joins and aliases](projections.md#joins-and-aliases)
+
+### Select a loading strategy
+
+```rust
+let departments = db.departments.query()
+    .include(Department::Employees.joined().max_joined_rows(2_000))
+    .all().await?;
+```
+
+- `include(Department::Employees)` loads the collection in key batches. `include(Employee::Department.joined())` loads a singular reference using a left join.
+- For an unwindowed joined collection, `max_joined_rows(n)` caps the SQL rows read before grouping them into roots. The default is 10,000. `unbounded_join()` explicitly removes that cap. For a root page or `first()`, the collection loader selects roots first and fetches their children in batches.
+- `Department::fields().employees` selects the same navigation as `Department::Employees`. For code using the former `include_one` or `include_many` calls, use `include` and choose the strategy on the descriptor. [Migration table](query-builder.md#migrating-relation-names)
+
+### Load a collection after fetching the parent
+
+Use `find` followed by `load_collection` for an ordinary entity. For an existing tracked root, use `find_tracked` and `load_collection_tracked`:
+
+```rust
+if let Some(mut department) = db.departments.find_tracked(7_i64).await? {
+    db.departments
+        .load_collection_tracked(&mut department, Department::Employees)
+        .await?;
+    let employees = department.employees.as_slice();
+    // Read the loaded employees here.
+}
+```
+
+These explicit loaders support `has_many` on a derived `DbSet` with a simple root key. Loading alone leaves an unchanged tracked root unchanged. To fetch and edit an included graph in one query chain, use `include(...).first_tracked()`.
+
+### Inspect navigation values in memory
+
+`as_ref()` borrows a reference from `Navigation<T>` or `LazyNavigation<T>`. `as_slice()` borrows the items of a `Collection<T>` or `LazyCollection<T>`. With a lazy wrapper, check `is_loaded()` to distinguish an unloaded navigation from a load that found no visible related row. These accessors perform no I/O. Native `Option<T>` and `Vec<T>` offer their ordinary Rust accessors. [Navigation properties](navigation.md)
+
 ## Save related rows
 
 | Intent | Operation on main |
