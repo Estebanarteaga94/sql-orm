@@ -4,6 +4,10 @@ use sql_orm_query::{OrderBy, SortDirection};
 
 /// Builds scalar expressions from mapped columns, aliased columns and existing expressions.
 pub trait ScalarExprExt: Into<sql_orm_query::Expr> + Sized {
+    fn as_(self, name: &'static str) -> sql_orm_query::SelectProjection {
+        sql_orm_query::SelectProjection::expr_as(self.into(), name)
+    }
+
     fn times(self, rhs: impl Into<sql_orm_query::Expr>) -> sql_orm_query::Expr {
         sql_orm_query::Expr::binary(self.into(), sql_orm_query::BinaryOp::Multiply, rhs.into())
     }

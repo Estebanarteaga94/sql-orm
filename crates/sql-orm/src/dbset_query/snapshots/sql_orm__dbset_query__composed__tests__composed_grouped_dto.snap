@@ -1,0 +1,6 @@
+---
+source: crates/sql-orm/src/dbset_query/composed.rs
+expression: "format!(\"{}\\n{:?}\", compiled.sql, compiled.params)"
+---
+SELECT SUM([dbo].[sales].[amount]) AS [total] FROM [dbo].[sales] WHERE ([dbo].[sales].[region] > @P1) GROUP BY [dbo].[sales].[region] HAVING (SUM([dbo].[sales].[amount]) >= @P2) ORDER BY SUM([dbo].[sales].[amount]) DESC OFFSET @P3 ROWS FETCH NEXT @P4 ROWS ONLY
+[I32(0), I64(10), I64(3), I64(3)]

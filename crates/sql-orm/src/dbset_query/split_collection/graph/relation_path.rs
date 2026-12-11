@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ActiveTenant, Relation};
+use crate::{ActiveTenant, DbSetGroupedQuery, Relation};
 use sql_orm_core::EntityMetadata;
 use sql_orm_query::{ExistsQuery, Subquery, TableRef};
 use sql_orm_sqlserver::ReadOperandTypes;
@@ -138,82 +138,91 @@ impl<E: Entity, A: IncludePath<E>, B: IncludePath<A::Target>> IncludePath<E> for
     }
 }
 
-impl<E: Entity> DbSetQuery<E> {
-    fn relation_steps(
-        select: &SelectQuery,
-        tenant: Option<&ActiveTenant>,
-        path: impl IncludePath<E>,
-        kind: JoinType,
-        types: Option<&mut ReadOperandTypes>,
-    ) -> Result<Vec<(Join, &'static EntityMetadata)>, OrmError> {
-        let mut steps = Vec::new();
-        path.joins(select.from, kind, tenant, types, &mut steps)?;
-        let mut names: std::collections::HashSet<_> = std::iter::once(select.from)
-            .chain(select.joins.iter().map(|j| j.table))
-            .map(|t| t.alias.unwrap_or(t.table).to_ascii_lowercase())
-            .collect();
-        for (join, _) in &steps {
-            let alias = join.table.alias.unwrap_or(join.table.table);
-            if !names.insert(alias.to_ascii_lowercase()) {
-                return Err(OrmError::compile(format!(
-                    "conflicting relation alias `{alias}`; choose a distinct alias"
-                )));
-            }
+fn relation_steps<E: Entity>(
+    from: TableRef,
+    joins: &[Join],
+    tenant: Option<&ActiveTenant>,
+    path: impl IncludePath<E>,
+    kind: JoinType,
+    types: Option<&mut ReadOperandTypes>,
+) -> Result<Vec<(Join, &'static EntityMetadata)>, OrmError> {
+    let mut steps = Vec::new();
+    path.joins(from, kind, tenant, types, &mut steps)?;
+    let mut names: std::collections::HashSet<_> = std::iter::once(from)
+        .chain(joins.iter().map(|j| j.table))
+        .map(|t| t.alias.unwrap_or(t.table).to_ascii_lowercase())
+        .collect();
+    for (join, _) in &steps {
+        let alias = join.table.alias.unwrap_or(join.table.table);
+        if !names.insert(alias.to_ascii_lowercase()) {
+            return Err(OrmError::compile(format!(
+                "conflicting relation alias `{alias}`; choose a distinct alias"
+            )));
         }
-        Ok(steps)
     }
-
-    /// Matches roots by existence along a path. Unaliased paths accept the destination entity’s fields directly.
-    pub fn where_has_path(
-        self,
-        path: impl IncludePath<E>,
-        mut filter: Predicate,
-    ) -> Result<Self, OrmError> {
-        let steps = Self::relation_steps(
-            &self.select_query,
-            self.active_tenant.as_ref(),
-            path,
-            JoinType::Inner,
-            None,
-        )?;
-        for (join, entity) in steps.into_iter().rev() {
-            filter = Subquery {
-                body: ExistsQuery {
-                    from: join.table,
-                    joins: Vec::new(),
-                    predicate: Some(Predicate::and(vec![join.on, filter])),
-                },
-                entity,
-            }
-            .exists();
-        }
-        Ok(self.filter(filter))
-    }
-
-    fn join_relation(
-        mut self,
-        path: impl IncludePath<E>,
-        kind: JoinType,
-    ) -> Result<Self, OrmError> {
-        for (join, _) in Self::relation_steps(
-            &self.select_query,
-            self.active_tenant.as_ref(),
-            path,
-            kind,
-            Some(&mut self.joined_types),
-        )? {
-            self.select_query = self.select_query.join(join);
-        }
-        Ok(self)
-    }
-
-    pub fn inner_join_relation(self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
-        self.join_relation(path, JoinType::Inner)
-    }
-    pub fn left_join_relation(self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
-        self.join_relation(path, JoinType::Left)
-    }
+    Ok(steps)
 }
+
+macro_rules! relation_scope {
+    ($builder:ident, $ast:ident) => {
+        impl<E: Entity> $builder<E> {
+            /// Matches roots by existence along a path. Unaliased paths accept the destination entity’s fields directly.
+            pub fn where_has_path(
+                self,
+                path: impl IncludePath<E>,
+                mut filter: Predicate,
+            ) -> Result<Self, OrmError> {
+                let steps = relation_steps(
+                    self.$ast.from,
+                    &self.$ast.joins,
+                    self.active_tenant.as_ref(),
+                    path,
+                    JoinType::Inner,
+                    None,
+                )?;
+                for (join, entity) in steps.into_iter().rev() {
+                    filter = Subquery {
+                        body: ExistsQuery {
+                            from: join.table,
+                            joins: Vec::new(),
+                            predicate: Some(Predicate::and(vec![join.on, filter])),
+                        },
+                        entity,
+                    }
+                    .exists();
+                }
+                Ok(self.filter(filter))
+            }
+
+            fn join_relation(
+                mut self,
+                path: impl IncludePath<E>,
+                kind: JoinType,
+            ) -> Result<Self, OrmError> {
+                for (join, _) in relation_steps(
+                    self.$ast.from,
+                    &self.$ast.joins,
+                    self.active_tenant.as_ref(),
+                    path,
+                    kind,
+                    Some(&mut self.joined_types),
+                )? {
+                    self.$ast = self.$ast.join(join);
+                }
+                Ok(self)
+            }
+
+            pub fn inner_join_relation(self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+                self.join_relation(path, JoinType::Inner)
+            }
+            pub fn left_join_relation(self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+                self.join_relation(path, JoinType::Left)
+            }
+        }
+    };
+}
+relation_scope!(DbSetQuery, select_query);
+relation_scope!(DbSetGroupedQuery, aggregate_query);
 
 impl<E: Entity> DbSetQueryIncludes<E> {
     pub fn where_has_path(

@@ -61,6 +61,7 @@ async fn public_aggregation_api_roundtrips_against_real_sql_server() -> Result<(
     let result = async {
         seed_rows(&db).await?;
         qry016_check_reports(&db).await?;
+        api005_check_grouped_dto(&db).await?;
 
         let active_count = db
             .orders
@@ -166,6 +167,43 @@ async fn public_aggregation_api_roundtrips_against_real_sql_server() -> Result<(
     cleanup_test_table(&db, keep_tables).await?;
 
     result
+}
+
+#[derive(Debug, PartialEq, FromRow)]
+struct CustomerSpend {
+    customer_id: i64,
+    spend: Option<i64>,
+}
+
+async fn api005_check_grouped_dto(db: &AggregateDb) -> Result<(), OrmError> {
+    let f = AggregateOrder::fields();
+    let spend = f.total_cents.sum_expr();
+    let report = db
+        .orders
+        .query()
+        .composed()
+        .group_by(f.customer_id)
+        .select_as::<CustomerSpend>((f.customer_id, spend.as_("spend")))
+        .filter(f.active.eq(true))
+        .having(spend.clone().gte(SqlValue::I64(1500)))
+        .order_by(spend.desc());
+    let page = report.clone().paginate(PageRequest::new(2, 1));
+    let second = CustomerSpend {
+        customer_id: 20,
+        spend: Some(1500),
+    };
+    assert_eq!(page.clone().all().await?, vec![second]);
+    assert_eq!(page.first().await?.unwrap().customer_id, 20);
+    assert_eq!(
+        report
+            .filter(f.customer_id.eq(10))
+            .first()
+            .await?
+            .unwrap()
+            .spend,
+        Some(3000)
+    );
+    Ok(())
 }
 
 fn read_count<R: Row>(row: &R, column: &str) -> Result<i64, OrmError> {

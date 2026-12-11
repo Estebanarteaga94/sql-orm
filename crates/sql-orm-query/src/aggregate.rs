@@ -28,6 +28,19 @@ impl AggregateExpr {
         AggregateProjection::expr_as(self, alias)
     }
 
+    /// Names a DTO column and keeps the expression available for ordering or HAVING.
+    pub fn as_(&self, name: &'static str) -> AggregateProjection {
+        self.clone().alias(name)
+    }
+
+    pub fn asc(&self) -> AggregateOrderBy {
+        AggregateOrderBy::asc(self.clone())
+    }
+
+    pub fn desc(&self) -> AggregateOrderBy {
+        AggregateOrderBy::desc(self.clone())
+    }
+
     pub fn eq(self, right: impl Into<AggregateOperand>) -> AggregatePredicate {
         AggregatePredicate::eq(self, right)
     }
@@ -183,6 +196,18 @@ impl AggregateProjection {
 
     pub fn max_as(expr: impl Into<Expr>, alias: &'static str) -> Self {
         Self::expr_as(AggregateExpr::max(expr), alias)
+    }
+}
+
+impl<E: Entity, T> From<sql_orm_core::Field<E, T>> for AggregateProjection {
+    fn from(field: sql_orm_core::Field<E, T>) -> Self {
+        Self::group_key_as(field, field.column().column_name())
+    }
+}
+
+impl<E: Entity> From<EntityColumn<E>> for AggregateProjection {
+    fn from(column: EntityColumn<E>) -> Self {
+        Self::group_key(column)
     }
 }
 

@@ -169,6 +169,38 @@ async fn check_graph(tx: OrdersDb) -> Result<(), OrmError> {
     assert_eq!(product.children.as_slice().len(), 1);
     assert_eq!(product.children.as_slice()[0].name, "edited");
 
+    #[derive(Debug, FromRow)]
+    struct ProductTotal {
+        total: Option<i64>,
+    }
+    let sum = p.id.aliased("product").sum_expr();
+    let totals = tx
+        .orders
+        .query()
+        .composed()
+        .group_by(o.id)
+        .select_as::<ProductTotal>(sum.as_("total"))
+        .left_join_relation(path)
+        .order_by(AggregateExpr::group_key(o.id).asc())
+        .all()
+        .await?;
+    assert_eq!(
+        totals.into_iter().map(|row| row.total).collect::<Vec<_>>(),
+        [Some(10), None]
+    );
+
+    let active_products = tx
+        .orders
+        .query()
+        .composed()
+        .filter(p.id.aliased("product").gt(0))
+        .group_by(o.id)
+        .left_join_relation(path)
+        .select_as::<ProductTotal>(sum.as_("total"))
+        .all()
+        .await?;
+    assert_eq!(active_products.len(), 1);
+    assert_eq!(active_products[0].total, Some(10));
     let joined = tx.orders.query().left_join_relation(path)?;
     let joined_graph = joined
         .clone()

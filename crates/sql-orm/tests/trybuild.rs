@@ -1,4 +1,9 @@
 #[test]
+fn projected_shapes_ui() {
+    trybuild::TestCases::new().compile_fail("tests/ui/dto_shapes_invalid.rs");
+}
+
+#[test]
 fn typed_fields_ui() {
     let tests = trybuild::TestCases::new();
     tests.pass("tests/ui/typed_fields_valid.rs");

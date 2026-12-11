@@ -88,6 +88,10 @@ pub trait NullableFieldExt: Into<Expr> + Sized {
 impl<E: Entity, T> NullableFieldExt for Field<E, Option<T>> {}
 
 pub trait TextFieldExt: Into<Expr> + Sized {
+    fn upper(self) -> Expr {
+        Expr::function(sql_orm_query::SqlFunction::Upper, vec![self.into()])
+    }
+
     fn contains(self, value: impl Into<String>) -> Predicate {
         like_literal(self.into(), value.into(), "%", "%")
     }
@@ -103,3 +107,17 @@ pub trait TextFieldExt: Into<Expr> + Sized {
 
 impl<E: Entity> TextFieldExt for Field<E, String> {}
 impl<E: Entity> TextFieldExt for Field<E, Option<String>> {}
+
+/// SUM over a numeric field, including its nullable form.
+pub trait NumericFieldExt: Into<Expr> + Sized {
+    fn sum_expr(self) -> sql_orm_query::AggregateExpr {
+        sql_orm_query::AggregateExpr::sum(self)
+    }
+}
+macro_rules! numeric_fields {
+    ($($ty:ty),+) => {$(
+        impl<E: Entity> NumericFieldExt for Field<E, $ty> {}
+        impl<E: Entity> NumericFieldExt for Field<E, Option<$ty>> {}
+    )+};
+}
+numeric_fields!(i32, i64, f64, rust_decimal::Decimal);

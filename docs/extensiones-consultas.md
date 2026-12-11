@@ -75,6 +75,28 @@ Para proyectar filas con un join, `left_join_relation(ruta)?` e `inner_join_rela
 
 El primer alcance propuesto conserva la restricción del cargador por lotes a claves simples. Cada camino tiene una longitud explícita y finita. [Carga de relaciones actual](navigation.md) · [Ficha API-004](tareas-mejoras-orm.md#api-004)
 
+## Consultas a DTO y reportes agrupados
+
+En el checkout de desarrollo, `select_as::<D>(campos)` fija el tipo de salida. Después de seleccionar se pueden encadenar filtros, joins, orden y página. `all()` devuelve `Vec<D>` y `first()` devuelve `Option<D>`. En un `LEFT JOIN`, el DTO declara `Option<T>` para los campos del destino que puede faltar. `as_("nombre")` da a la columna de salida el nombre que lee `FromRow`.
+
+Este reporte suma el gasto de cada cliente y ordena los clientes por esa misma suma. El filtro de facturas activas va a `WHERE` y el mínimo de gasto va a `HAVING`. La página se aplica a los grupos resultantes.
+
+```rust,ignore
+let factura = Invoice::fields();
+let gasto = factura.amount_cents.sum_expr();
+let filas = db.invoices.query().composed()
+    .group_by(factura.customer_id)
+    .filter(factura.active.eq(true))
+    .having(gasto.clone().gte(SqlValue::I64(1500)))
+    .select_as::<CustomerSpend>((factura.customer_id, gasto.as_("spend")))
+    .order_by(gasto.desc())
+    .order_by(AggregateExpr::group_key(factura.customer_id).asc())
+    .paginate(PageRequest::new(1, 20))
+    .all().await?;
+```
+
+`CustomerSpend` declara `spend: Option<i64>` para una suma sobre `BIGINT`. Para un total sin grupos se usa `composed().select_aggregate_as::<D>(...)`. Si agrupar descartaría una proyección, un orden o una ventana de filas, el terminal devuelve un error antes de ejecutar SQL. [Ejemplos compilados del ORM](../crates/sql-orm/src/query_contract.md#current-consumer-compile-checked)
+
 ## CASE
 
 **Caso.** Etiquetar cada factura como vencida, pendiente o pagada en la proyección del listado. La primera propuesta cubre `CASE WHEN` sobre filas. El orden de las ramas decide el resultado.

@@ -1,0 +1,25 @@
+error[E0599]: no method named `select_as` found for struct `DbSetQueryIncludes<E>` in the current scope
+  --> tests/ui/dto_shapes_invalid.rs:24:43
+   |
+24 |     let _ = authors.query().with(f.books).select_as::<IdRow>(f.id);
+   |                     -------               ^^^^^^^^^ method not found in `DbSetQueryIncludes<Author>`
+   |                     |
+   |                     method `select_as` is available on `DbSetQuery<Author>`
+
+error[E0599]: no method named `with` found for struct `ComposedQuery<DbSetQuery<Author>, Dto<IdRow>>` in the current scope
+  --> tests/ui/dto_shapes_invalid.rs:25:54
+   |
+25 |     let _ = authors.query().select_as::<IdRow>(f.id).with(f.books);
+   |                                                      ^^^^ method not found in `ComposedQuery<DbSetQuery<Author>, Dto<IdRow>>`
+   |
+   = note: the method was found for `ComposedQuery<DbSetQuery<E>>`
+
+error[E0599]: no method named `select_as` found for struct `ComposedQuery<DbSetQuery<Author>, Dto<IdRow>>` in the current scope
+  --> tests/ui/dto_shapes_invalid.rs:26:54
+   |
+26 |     let _ = authors.query().select_as::<IdRow>(f.id).select_as::<IdRow>(f.id);
+   |                                                      ^^^^^^^^^ method not found in `ComposedQuery<DbSetQuery<Author>, Dto<IdRow>>`
+   |
+   = note: the method was found for
+           - `ComposedQuery<DbSetGroupedQuery<E>>`
+           - `ComposedQuery<DbSetQuery<E>>`

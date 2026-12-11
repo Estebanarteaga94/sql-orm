@@ -46,9 +46,9 @@ pub use context::{
     connect_shared_with_config, connect_shared_with_options,
 };
 pub use dbset_query::{
-    AggregateProjections, CollectionIncludeStrategy, DbSetGroupedQuery, DbSetQuery,
-    DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes, GroupByExpressions,
-    IncludeCardinality, IncludePath, Then,
+    AggregateProjections, CollectionIncludeStrategy, ComposedQuery, DbSetGroupedQuery, DbSetQuery,
+    DbSetQueryIncludeMany, DbSetQueryIncludeOne, DbSetQueryIncludes, Dto, GroupByExpressions,
+    IncludeCardinality, IncludePath, Then, Unselected,
 };
 pub use page_request::PageRequest;
 pub use predicate_composition::PredicateCompositionExt;
@@ -83,7 +83,9 @@ pub use tracking::{
     TrackedEntityRegistration, TrackingRegistry, TrackingRegistryHandle,
     save_changes_operation_plan,
 };
-pub use typed_fields::{FieldOperand, FieldPredicateExt, NullableFieldExt, TextFieldExt};
+pub use typed_fields::{
+    FieldOperand, FieldPredicateExt, NullableFieldExt, NumericFieldExt, TextFieldExt,
+};
 
 /// Provides entity metadata for code-first migration snapshot generation.
 ///
@@ -979,8 +981,8 @@ pub mod prelude {
         resolve_audit_values,
     };
     pub use crate::{
-        EntityFields, Field, FieldPredicateExt, NullableFieldExt, Relation, ScalarExprExt,
-        TextFieldExt, ToMany, ToOne,
+        EntityFields, Field, FieldPredicateExt, NullableFieldExt, NumericFieldExt, Relation,
+        ScalarExprExt, TextFieldExt, ToMany, ToOne,
     };
     #[cfg(feature = "pool-bb8")]
     pub use crate::{MssqlPool, MssqlPoolBuilder, MssqlPooledConnection};

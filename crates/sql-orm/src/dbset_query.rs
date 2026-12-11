@@ -1,3 +1,5 @@
+mod composed;
+pub use composed::{ComposedQuery, Dto, Unselected};
 mod split_collection;
 pub use split_collection::{DbSetQueryIncludes, IncludeCardinality, IncludePath, Then};
 
@@ -440,6 +442,16 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
         G: GroupByExpressions,
     {
+        self.group_scope(group_by)?.validate_input_scope()
+    }
+
+    fn group_scope(
+        self,
+        group_by: impl GroupByExpressions,
+    ) -> Result<DbSetGroupedQuery<E>, OrmError>
+    where
+        E: SoftDeleteEntity + TenantScopedEntity,
+    {
         let group_by = group_by.into_group_by_expressions();
         if group_by.is_empty() {
             return Err(OrmError::compile(
@@ -459,6 +471,7 @@ impl<E: Entity> DbSetQuery<E> {
         E: SoftDeleteEntity + TenantScopedEntity,
     {
         self.aggregate_builder(Vec::new())?
+            .validate_input_scope()?
             .try_select_aggregate(projection)
     }
 
@@ -469,13 +482,10 @@ impl<E: Entity> DbSetQuery<E> {
         // Keep user filters ahead of mandatory policies regardless of when filter() is called.
         let predicate = self.select_query.predicate.take();
         let effective = self.effective_select_query()?;
-        self.joined_types
-            .validate_filters(effective.from, &effective.joins, predicate.as_ref())?;
-        if let Some(policy) = &effective.predicate {
-            self.joined_types
-                .validate_filters(effective.from, &[], Some(policy))?;
-        }
+        let discarded_input = self.group_input_conflict();
         Ok(DbSetGroupedQuery {
+            discarded_input,
+            active_tenant: self.active_tenant,
             joined_types: self.joined_types,
             connection: self.connection,
             root_policy: effective.predicate,
@@ -920,6 +930,22 @@ impl AggregateProjections for AggregateProjection {
     }
 }
 
+impl<E: Entity, T> AggregateProjections for crate::Field<E, T> {
+    fn into_aggregate_projections(self) -> Vec<AggregateProjection> {
+        vec![self.into()]
+    }
+}
+impl<E: Entity> AggregateProjections for EntityColumn<E> {
+    fn into_aggregate_projections(self) -> Vec<AggregateProjection> {
+        vec![self.into()]
+    }
+}
+impl<E: Entity> AggregateProjections for AliasedEntityColumn<E> {
+    fn into_aggregate_projections(self) -> Vec<AggregateProjection> {
+        vec![self.into()]
+    }
+}
+
 impl<P> AggregateProjections for Vec<P>
 where
     P: Into<AggregateProjection>,
@@ -968,6 +994,8 @@ impl_aggregate_projections_tuple!(A, B, C, D, E, F, G, H, I, J, K, L);
 
 /// Query builder returned by `DbSetQuery::group_by(...)`.
 pub struct DbSetGroupedQuery<E: Entity> {
+    discarded_input: Option<&'static str>,
+    active_tenant: Option<ActiveTenant>,
     root_policy: Option<Predicate>,
     joined_types: ReadOperandTypes,
     connection: Option<SharedConnection>,
@@ -975,7 +1003,34 @@ pub struct DbSetGroupedQuery<E: Entity> {
     _entity: core::marker::PhantomData<fn() -> E>,
 }
 
+impl<E: Entity> Clone for DbSetGroupedQuery<E> {
+    fn clone(&self) -> Self {
+        Self {
+            discarded_input: self.discarded_input,
+            active_tenant: self.active_tenant.clone(),
+            root_policy: self.root_policy.clone(),
+            joined_types: self.joined_types.clone(),
+            connection: self.connection.clone(),
+            aggregate_query: self.aggregate_query.clone(),
+            _entity: core::marker::PhantomData,
+        }
+    }
+}
+
 impl<E: Entity> DbSetGroupedQuery<E> {
+    // Legacy transitions report an invalid input scope immediately. The composed
+    // path validates the final AST, so a later join can supply a filtered column.
+    fn validate_input_scope(self) -> Result<Self, OrmError> {
+        let input = &self.aggregate_query;
+        self.joined_types
+            .validate_filters(input.from, &input.joins, input.predicate.as_ref())?;
+        if let Some(policy) = &self.root_policy {
+            self.joined_types
+                .validate_filters(input.from, &[], Some(policy))?;
+        }
+        Ok(self)
+    }
+
     /// Filters input rows before SQL grouping. Group-level conditions use `having`.
     pub fn filter(mut self, predicate: Predicate) -> Self {
         self.aggregate_query = self.aggregate_query.filter(predicate);

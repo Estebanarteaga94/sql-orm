@@ -124,6 +124,7 @@ async fn navigation_runtime_loads_graph_shapes_against_real_sql_server() -> Resu
 
     let result = async {
         let db = RuntimeNavigationDb::connect(&connection_string).await?;
+        api005_check_flat_dto(&db).await?;
         qry009_check_join_cardinality(&db).await?;
         qry010_check_complete_collection(&db).await?;
         qry011_check_split_graph_and_statement_counts(&connection_string).await?;
@@ -487,6 +488,39 @@ async fn drop_navigation_tables(connection: &mut MssqlConnection) -> Result<(), 
             .await?;
     }
 
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, FromRow)]
+struct ProfileSummary {
+    id: i64,
+    bio: Option<String>,
+}
+
+async fn api005_check_flat_dto(db: &RuntimeNavigationDb) -> Result<(), OrmError> {
+    let user = RuntimeUser::fields();
+    let bio = RuntimeProfile::fields().bio.aliased("profile");
+    let rows = db
+        .users
+        .query()
+        .select_as::<ProfileSummary>((user.id, bio.upper().as_("bio")))
+        .left_join_relation(user.profile)
+        .filter(user.id.gt(0))
+        .order_by(user.id.asc());
+    assert_eq!(
+        rows.clone().all().await?,
+        vec![
+            ProfileSummary {
+                id: 1,
+                bio: Some("PROFILE ANA".into())
+            },
+            ProfileSummary { id: 2, bio: None }
+        ]
+    );
+    assert_eq!(
+        rows.paginate(PageRequest::new(2, 1)).first().await?,
+        Some(ProfileSummary { id: 2, bio: None })
+    );
     Ok(())
 }
 
