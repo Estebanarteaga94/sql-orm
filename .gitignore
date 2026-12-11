@@ -11,3 +11,5 @@ docs/plan_orm_sqlserver_tiberius_code_first.md
 prompt
 site/**
 docs/landing/**
+
+/.idea/
