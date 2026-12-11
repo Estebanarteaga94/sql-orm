@@ -4,6 +4,8 @@
 
 Para incorporar el mapeo entidad por entidad, sigue el ejemplo de un contexto mixto que conserva oficinas con derive y mapea departamentos y empleados desde infraestructura. Incluye el dominio independiente, un identificador privado, una relación con una sola navegación y la migración ejecutable. [Guía de adopción](../examples/external-mapping/README.md)
 
+Para crear tu primer mapa desde cero, sigue la [guía de configuración de entidades y conexión](configuracion.md).
+
 ## Mapeo manual disponible
 
 `EntityMapping` asocia el tipo de infraestructura con el modelo que produce. El método `metadata()` devuelve los metadatos estáticos del mapa y `from_row(&row)` construye el modelo. Por ejemplo, una columna SQL `employee_id` puede alimentar el constructor público de un `Employee` con un campo privado:
@@ -45,7 +47,7 @@ const name: MappedField<EmployeeMap, Option<String>> =
 
 ## Punto de partida
 
-Hoy se puede aislar el dominio con un `EmployeeRow` local que derive `Entity` y un repositorio que lo convierta en `Employee`. Eso exige mantener dos representaciones. El mapeo externo ofrecería una segunda vía junto a `#[derive(Entity)]`. Ambos caminos deben producir los mismos metadatos y usar el mismo constructor, compilador SQL Server y ejecutor.
+Hoy se puede aislar el dominio con un `EmployeeRow` local que derive `Entity` y un repositorio que lo convierta en `Employee`. Eso exige mantener dos representaciones. El mapeo externo permite registrar el tipo del dominio directamente mediante su configuración. Comparte con `#[derive(Entity)]` el constructor de consultas, el compilador SQL Server y el ejecutor.
 
 | Componente actual | Qué se aprovecha y qué debe cambiar |
 | --- | --- |

@@ -8,6 +8,8 @@ With `#[derive(Entity)]`, attributes on the struct declare its table, keys and n
 
 On `main`, infrastructure can instead declare `#[entity_mapping(Employee, writable)]` on an `impl EntityConfiguration<Employee> for EmployeeMap`. Register `MappedDbSet<EmployeeMap>` in the same context as existing derived sets. A query returns domain values such as `Vec<Employee>`; the domain crate needs no ORM dependency. The configuration supplies the mapped fields. A public getter and a factory can read and reconstruct private state. Both kinds of set contribute to the context's migration snapshot. [Working mixed context](../examples/external-mapping/src/lib.rs) · [Adoption guide](../examples/external-mapping/README.md)
 
+For a complete setup, follow the [entity and connection configuration guide](configuracion.md). It covers column options, context registration and verifying the generated schema.
+
 ## Entity
 
 ```rust

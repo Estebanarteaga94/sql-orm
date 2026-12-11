@@ -531,6 +531,8 @@ Generated artifacts:
 
 ## Transactions and Pooling
 
+For a worked example of mapping an entity, registering its set and setting connection and query timeouts, see the [configuration guide](docs/configuracion.md).
+
 `db.transaction(...)` is available on contexts created from a direct connection.
 
 With the optional `pool-bb8` feature, `db.transaction(...)` is also supported
