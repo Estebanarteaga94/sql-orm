@@ -109,6 +109,8 @@ La [matriz de compatibilidad y sus ejemplos](../crates/sql-orm/src/query_contrac
 - Entregable: Añadir a la CLI una comprobación explícita para vistas y objetos externos al snapshot mediante descripción de resultados; definir cómo versionar/refrescar la metadata y cómo informar SQL no describible.
 - Aceptación: Una vista válida y otra con forma cambiada producen resultados distinguibles. La compilación offline usa la metadata guardada. Sin conexión se obtiene un diagnóstico en el comando que la requiere; consultas, tokens y credenciales sensibles quedan fuera del informe.
 
+Implementado en la CLI con `catalog describe` y `catalog check`. La integración describe una vista en SQL Server, valida el catálogo guardado, detecta un cambio de tipo y comprueba el diagnóstico al desaparecer el objeto. [Uso y actualización del catálogo](raw-sql.md#external-view-and-table-catalogs) · [Prueba de integración](../crates/sql-orm-cli/tests/external_catalog.rs)
+
 ### SQL-005
 
 **P3 · Resaltar el rango exacto del error en el editor.**

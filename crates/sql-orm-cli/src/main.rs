@@ -1,3 +1,4 @@
+mod catalog;
 use sql_orm_migrate::{
     MigrationOperation, ModelSnapshot, build_database_downgrade_script,
     build_database_update_script, create_migration_scaffold,
@@ -117,6 +118,7 @@ fn run(args: Vec<String>, root: &Path) -> Result<String, String> {
 
             Ok(output)
         }
+        CliCommand::Catalog(command) => catalog::run(command, root),
         CliCommand::MigrationList => {
             let migrations = list_migrations(root).map_err(|error| error.to_string())?;
             if migrations.is_empty() {
@@ -489,6 +491,7 @@ fn resolve_project_path(root: &Path, path: &Path) -> PathBuf {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliCommand {
+    Catalog(catalog::Command),
     MigrationAdd {
         name: String,
         options: MigrationAddOptions,
@@ -504,6 +507,7 @@ enum CliCommand {
 
 fn parse_command(args: &[String]) -> Result<CliCommand, String> {
     match args {
+        [_bin, group, rest @ ..] if group == "catalog" => catalog::parse(rest).map(CliCommand::Catalog),
         [_bin, group, action, name, rest @ ..] if group == "migration" && action == "add" => {
             Ok(CliCommand::MigrationAdd {
                 name: name.clone(),
@@ -524,7 +528,7 @@ fn parse_command(args: &[String]) -> Result<CliCommand, String> {
             })
         }
         _ => Err(
-            "Usage:\n  sql-orm-cli migration add <Name> [--model-snapshot <Path>] [--snapshot-bin <BinName> [--manifest-path <Path>]] [--allow-destructive]\n  sql-orm-cli migration list\n  sql-orm-cli database update [--execute [--connection-string <ConnectionString>]]\n  sql-orm-cli database downgrade --target <MigrationId|0> [--execute [--connection-string <ConnectionString>]]".to_string(),
+            "Usage:\n  sql-orm-cli catalog describe <schema.object>...\n  sql-orm-cli catalog check <catalog.json>\n  sql-orm-cli migration add <Name> [--model-snapshot <Path>] [--snapshot-bin <BinName> [--manifest-path <Path>]] [--allow-destructive]\n  sql-orm-cli migration list\n  sql-orm-cli database update [--execute [--connection-string <ConnectionString>]]\n  sql-orm-cli database downgrade --target <MigrationId|0> [--execute [--connection-string <ConnectionString>]]".to_string(),
         ),
     }
 }

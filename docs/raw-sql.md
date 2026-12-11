@@ -348,3 +348,31 @@ or `.all().await` executes it. `FromRow` maps returned column names and types
 at execution time. The macro does not check DTO field compatibility or
 server-side implicit type conversions. As with `raw()`, write tenant and
 soft-delete predicates explicitly. Retry behavior follows the raw query default.
+
+### External view and table catalogs
+
+The optional CLI commands read the declared result columns of named SQL Server
+objects. Set `DATABASE_URL` in the command environment. Supply every view or
+table referenced by queries that will use this catalog, including ordinary
+tables joined to a view.
+
+```bash
+sql-orm-cli catalog describe reporting.open_orders sales.customers > external_catalog.new.json &&
+    mv external_catalog.new.json external_catalog.json
+sql-orm-cli catalog check external_catalog.json
+```
+
+Commit the generated file with the consumer. Select it in the macro with
+`snapshot = "external_catalog.json",` before the SQL literal. Compilation reads
+the saved file offline. Keep this read catalog separate from migration
+snapshots, since the migration planner treats table entries as managed objects.
+
+`catalog check` returns a nonzero exit status on drift. Refresh by running
+`describe` again and reviewing the JSON diff. Schema and object order are
+deterministic. Column order, names, mapped SQL types, nullability, length,
+precision and scale participate in comparison. Supply two-part names with a
+literal dot between schema and object. The command describes a parameterized,
+identifier-quoted SELECT using SQL Server result metadata and retrieves no
+application rows. Unavailable objects, insufficient description permissions and
+unsupported result types fail the command. Diagnostics omit connection strings,
+statement text and server error details.
