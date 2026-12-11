@@ -34,6 +34,8 @@ The [guide home page](README.md) organizes chapters by reader intent. The [chapt
 
 **Document macros and raw SQL.** Depends on DOC-007. Compare a fluent query with `query!`. Cover `sql!`, parameter binding, typed reads and command execution. Explain grammar, features, catalogs, diagnostics and caller-managed policies. Include a reproducible compile error and a raw SQL example. Identify what is checked during compilation and what requires execution.
 
+Verified locally. The [query macro guide](macro-consultas.md) compares fluent and macro results on SQL Server. The [raw SQL guide](raw-sql.md) covers the compile-fail diagnostics, offline catalog rebuild, bound reads and command execution checked by the public fixtures.
+
 ### DOC-013
 
 **Integrate relationships and navigation.** Depends on DOC-010 and DOC-011. Build on REL-011 through REL-014 and DOC-004 through DOC-005. Cover foreign keys with zero, one or two navigation fields, cardinality, link entities, optional references, collections, wrappers, loading strategies and explicit loading. Show the roots and children returned by `where_has`, `where_missing` and `include_filtered`. Identify alias, visibility and mapping limits.

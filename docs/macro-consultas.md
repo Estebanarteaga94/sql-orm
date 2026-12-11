@@ -6,20 +6,45 @@
 
 ## Find orders containing a product
 
-On main, `where exists` selects qualifying orders, `include` loads their lines, products and payments, and `page` counts orders. Choose the terminal after the macro block.
+On main, import `sql_orm::prelude::*` to use `query!`. It takes an existing builder and returns a deferred query. Pick the terminal after the block. The macro uses the same mappings, policies and execution path as the fluent builder. It is available with the default features on main. For SQL string literals, see [checked and raw SQL](raw-sql.md#choose-an-entry-point).
+
+Suppose you want a page of orders containing product 1, together with **all visible lines and payments** for each qualifying order. For a one-based page number `number: u64`, these two queries produce the same graph.
 
 ```rust
-let orders = query! {
+let fluent = db.orders.query()
+    .where_has(Order::Lines, Line::product_id.eq(1_i64))?
+    .include(Order::Lines)
+    .include(Order::Payments)
+    .order_by(Order::id.asc())
+    .paginate(PageRequest::new(number, 3));
+
+let from_macro = query! {
     from o: Order in (db.orders.query());
-    include o.lines.product, o.payments;
-    where exists o.lines.product as product (product.name == "shared");
+    where exists o.lines as l (l.product_id == 1_i64);
+    include o.lines, o.payments;
     order by o.id asc;
-    page 1 size 1;
-}
-.all().await?;
+    page @number size 3;
+};
+
+let orders = from_macro.all().await?;
 ```
 
-Each returned order can also contain lines for other products. The [SQL Server fixture](../crates/sql-orm/tests/stage20/nested_paths.rs) compares the fluent and macro queries and counts database reads. Use the [fluent builder](diseno-constructor-consultas.md#query-on-main) and its `where_missing` method for absence on a nested path.
+The existence predicate qualifies roots. An order that also contains other products keeps those lines. The page size counts orders. In the SQL Server fixture a nonempty page needs one root read and two batch reads, while an empty page needs only the root read. To qualify by absence on a nested path, use the fluent builder's `where_missing`. [Fluent and macro comparison on SQL Server](../crates/sql-orm/tests/stage20/nested_paths.rs) · [Navigation composition](query-builder.md#navigation-composition-on-main)
+
+## Supported clauses on main
+
+Start with `from alias: Model in (builder);` and terminate each clause with a semicolon. Pass a previously filtered builder in the parentheses to reuse a query. In value positions, use a literal, `@name` for a Rust variable or `@{expression}` for a Rust expression. Predicate values become SQL parameters. A value such as the page number configures the builder's pagination.
+
+| Goal | Clause | Scope |
+| --- | --- | --- |
+| Filter roots | `where o.id == @id;` | Comparisons, boolean operators, parentheses, null tests and list membership are supported. |
+| Test related rows | `where exists o.lines.product as p (p.name == @name);` | The target alias is local to the predicate. |
+| Load or join | `include o.lines.product, o.payments;`, `left join o.customer as c;` | Includes populate entity fields. Inner and left relationship joins introduce aliases for a flat result. |
+| Project rows | `select Summary { id: o.id };`, `distinct;` | A DTO selects named output fields. Use a join to project related columns. |
+| Report on groups | `group by o.customer_id;`, `having count_rows() > 1_i64;` | Select group keys and aggregates. Supported functions include count, count_distinct, sum, avg, min and max. |
+| Order and page | `order by o.id asc;`, `take 10;` or `page @number size 3;` | Each order key has a direction. Choose one window per block. |
+
+The compiler checks the macro grammar, aliases, incompatible clause combinations and generated Rust field accesses. For example, `take 10; page 1 size 2;` fails with `only one page or take clause is allowed`. Run `cargo test --locked -p sql-orm --test trybuild query_macro_ui -- --exact` from the repository root to reproduce the diagnostics. Executing the terminal still requires valid runtime policies and a working connection. [Compile-fail cases](../crates/sql-orm/tests/ui/query_macro_shapes.rs) · [Parser](../crates/sql-orm-macros/src/query_dsl.rs)
 
 <a id="diseño-original"></a>
 

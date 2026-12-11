@@ -10,6 +10,17 @@ This API does not change the architecture:
 
 See also [Core concepts](core-concepts.md).
 
+## Choose an entry point
+
+| Entry point | Availability | What gets checked and when |
+| --- | --- | --- |
+| [`query!`](macro-consultas.md) | Main, default features | The compiler checks the query DSL and typed selectors. The builder applies its policies and executes when you await a terminal. |
+| `sql!(db, Dto, literal, args...)` | Main, `static-sql` feature | During compilation, checks one supported SELECT, its names against an offline catalog and its placeholder count. At execution, SQL Server evaluates it and `FromRow` reads the DTO. |
+| `db.raw::<Dto>(text)` | Published rc.2 and main | Accepts SQL text at runtime. The ORM validates binds before sending the statement. SQL Server resolves the query and the DTO reads the returned columns. |
+| `db.raw_exec(text)` | Published rc.2 and main | Binds command parameters at runtime. Await `execute()` and inspect the affected-row count with `total()`. |
+
+For all three raw SQL entry points, supply tenant and soft-delete predicates explicitly for the tables involved. A snapshot describes the schema used for compilation. It does not supply request-specific visibility rules. [Read policies](entity-policies.md#read-policies-by-query-path)
+
 ## When to Use It
 
 Prefer `DbSetQuery` when you can express the operation with filters, ordering, joins, pagination, projections, and `count`.
@@ -196,6 +207,8 @@ Raw SQL can run inside `db.transaction(...)` when using the transaction context 
 
 ## Limits
 
+These limits describe plain `raw` and `raw_exec`. The optional checked macro adds the offline SELECT analysis described below.
+
 - No identifier builder or automatic identifier quoting.
 - No safe format-string interpolation.
 - No semantic validation of columns, tables, aliases, or DTOs before execution.
@@ -348,6 +361,18 @@ or `.all().await` executes it. `FromRow` maps returned column names and types
 at execution time. The macro does not check DTO field compatibility or
 server-side implicit type conversions. As with `raw()`, write tenant and
 soft-delete predicates explicitly. Retry behavior follows the raw query default.
+
+### Reproduce a binding error
+
+In the lookup above, add `AND o.id = @P2` to the SQL while supplying only `customer_id`. With the same snapshot and `static-sql` enabled, `cargo check` reports `SQL expects 2 parameter(s), received 1` and marks the location of `@P2` in the diagnostic excerpt. Pass the order ID as the second Rust argument to fix it. The compiler can reproduce this error without a database connection.
+
+From the ORM checkout, run the compile-test suite. It checks a valid expansion and the diagnostics for missing arguments, unknown columns, dynamic strings and invalid syntax.
+
+```sh
+cargo test --locked -p sql-orm --features static-sql --test sql_macro_ui
+```
+
+At runtime the integration fixture binds `41_i64 + 1`, a label containing both a quote and the text `@P3`, and `42_i64`. Selecting `@P1` twice returns 42 in both columns and preserves the label verbatim. The same test module also runs an ordinary parameterized update, checks that it affects one row, and reads the changed value into a DTO. [Expected compile error](../crates/sql-orm/tests/ui/sql003_missing_parameter.stderr) · [SQL Server reads and writes](../crates/sql-orm/tests/stage17_raw_sql.rs)
 
 ### Highlight SQL errors in the editor
 
