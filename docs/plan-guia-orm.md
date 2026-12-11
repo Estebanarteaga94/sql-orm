@@ -52,6 +52,8 @@ Verified locally. The [write comparison](tracking-unit-of-work.md#choose-when-to
 
 **Document policies and auditing.** Depends on DOC-010 and DOC-013. Explain how to declare and activate tenant, soft-delete and audit policies. For reads and writes, identify who supplies predicates and values. Verify a hidden target, a visible root and an audited write. Include joins, eager loading, tracking and raw SQL.
 
+Verified locally. The [audited employee example](entity-policies.md#configure-a-request-and-verify-an-audited-write) shows the values stored by each operation. The [read matrix](entity-policies.md#read-policies-by-query-path) identifies who supplies target predicates and shows the rows returned for hidden departments.
+
 ### DOC-016
 
 **Document connections, transactions and diagnostics.** Depends on DOC-009. Cover direct and pooled connections, features, context lifetime, timeouts, retries, tracing, slow queries, health and errors. Demonstrate commit and rollback, explain where SQL and parameters can be inspected, and tie common failures to reproducible checks.

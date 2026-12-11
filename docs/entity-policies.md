@@ -1,10 +1,47 @@
 # Entity Policies
 
-This document describes the public concept, architectural boundaries, implemented behavior, and deferred work for `Entity Policies` in `sql-orm`.
+Declare a policy on each table that participates. A tenant policy scopes rows to the active tenant. A soft-delete policy controls which rows ordinary reads see and how the ORM removes a row. An audit policy declares columns that can receive values when the application inserts or updates a model.
 
-The initial MVP implemented audit as metadata/schema through `#[derive(AuditFields)]` and `#[orm(audit = Audit)]`. Later cuts added runtime behavior for `soft_delete`, mandatory tenant filters for `tenant`, and the public runtime contract for `AuditProvider`. Audit metadata ownership, context transport, and insert/update auto-fill are implemented on the main persistence paths.
+## Configure a request and verify an audited write
 
-For externally mapped entities, see [Register policies in the map and supply request values on the context](configuracion.md#extend-the-configuration). See also [Core concepts](core-concepts.md).
+On main, a derived entity can declare `#[orm(tenant = Tenant, audit = Audit, soft_delete = SoftDelete)]`. For an external model, register the same three policy types inside its writable map. The domain employee in this example contains only its ID, name and active flag.
+
+```rust
+b.has_tenant::<Tenant>()
+    .has_soft_delete::<SoftDelete>()
+    .has_audit::<Audit>();
+```
+
+In this map, `tenant_id` is an integer. The audit type declares `created_by` for inserts and `updated_by` for updates. Its soft-delete type declares a nullable `deleted_by` string. An active row has SQL NULL in that column. The two mapping styles produce the same snapshot. [Complete policy types and map](../crates/sql-orm/tests/ui/support/employee_policy_map.rs) · [Derived equivalent and snapshot test](../crates/sql-orm/tests/external_policies.rs)
+
+Supply the tenant and actors on the context used by the operation. The following excerpt uses the values asserted by the SQL Server integration test.
+
+```rust
+let db = db.with_tenant(Tenant { tenant_id: 7 })
+    .with_audit_request_values(AuditRequestValues::new(vec![
+        ColumnValue::new("created_by", SqlValue::String("creator".into())),
+    ]));
+let mut employee = db.employees.insert(&input).await?;
+
+let db = db.with_audit_request_values(AuditRequestValues::new(vec![
+    ColumnValue::new("updated_by", SqlValue::String("editor".into())),
+])).with_soft_delete_values(SoftDelete {
+    deleted_by: Some("archivist".into()),
+});
+employee.active = false;
+let updated = db.employees.update(&employee).await?.expect("employee exists");
+assert!(!updated.active);
+assert!(db.employees.delete(updated.id).await?);
+```
+
+| Operation | Values and predicates | Observed result |
+| --- | --- | --- |
+| Insert | The ORM supplies the active tenant and uses the insert audit values. | The database assigns the employee ID and stores tenant 7 and creator `creator`. Without an active tenant, the scoped insert fails. |
+| Update | The ORM scopes the key lookup to tenant 7. The request supplies `editor` for the update. | The employee becomes inactive. An attempt to update the tenant 8 employee from this context returns `None`. |
+| Delete | The ORM scopes the delete to the tenant and uses the soft-delete values. This logical deletion uses the delete policy even though it emits SQL UPDATE. | The row remains in SQL Server. Its creator, editor and deletion actor are `creator`, `editor` and `archivist`, respectively. |
+| Read after deletion | Ordinary queries apply default visibility. `only_deleted()` and `with_deleted()` change deletion visibility while retaining the tenant predicate. | Tenant 7's default count is zero and its deleted query returns the employee. Tenant 8 sees only its own employee, even with `with_deleted()`. |
+
+The same ownership rules apply to tracked writes. The tracked context supplies policy values when `save_changes()` executes the pending operation. Marking a tracked entity for deletion uses the delete policy. For audit columns, values already supplied by the write take precedence over request values, which take precedence over provider values. When issuing raw commands, include the tenant and visibility predicates, and assign and bind any required audit or deletion values yourself. [Audited write assertions](../crates/sql-orm/tests/external_policies.rs) · [Tracked delete tests](../crates/sql-orm/tests/stage16_soft_delete_runtime.rs) · [Raw SQL](raw-sql.md#tenant-and-soft-delete)
 
 ## Goal
 
@@ -354,12 +391,15 @@ Implemented behavior:
 Assume `Order` belongs to `Customer` through `customer_id`. Both entities
 declare tenant and soft-delete policies, with mapped columns `tenant_id` and
 nullable `deleted_at`. The context has tenant 7 and uses default visibility.
-This contract applies to rc.2 and the development checkout.
+The typed navigation and relationship calls below use main. For the named include methods in rc.2, see the [loader migration table](query-builder.md#migrating-relation-names).
 
 | Read path | Predicates supplied by the ORM | What the caller supplies |
 | --- | --- | --- |
 | Root, `db.orders.query()` | `orders.tenant_id = @Pn AND orders.deleted_at IS NULL` in `WHERE`. A missing required tenant fails before execution. | Business filters on the order. |
 | Navigation, `.include(Order::fields().customer.joined())` | The root filters above, plus the FK match, customer tenant and customer visibility in the `LEFT JOIN … ON`. Collection includes apply the same destination rules. | The navigation to load. A visible order with a missing, deleted or other-tenant customer still appears with an empty navigation. |
+| Batched `include(Order::Customer)` | Target policies are applied in the child read for the selected root keys. | The path to populate. An absent visible target leaves the reference empty. |
+| `where_has` and `where_missing` | Destination visibility is applied inside the correlated existence check. | The relationship path and business predicate. A hidden destination cannot satisfy the match. |
+| `left_join_relation` and `inner_join_relation` | Target policies are applied in ON. A left join retains an unmatched root. | A typed link or navigation and, when needed, an alias for projected columns. The older `try_*_join_navigation` methods require caller-supplied target filters. |
 | Manual `left_join::<Customer>(on)` | The root filters above. | The full `on` predicate: FK match, `customers.tenant_id = @Pn` and `customers.deleted_at IS NULL`. A join adds a row source; use a projection for related fields. |
 | `db.raw::<OrderCard>(sql)` | The raw query preserves the supplied SQL. | Write and bind both sides' predicates, including the root filters in `WHERE`. Binding the same tenant at both references can use one repeated placeholder. |
 
@@ -392,6 +432,8 @@ LEFT JOIN sales.customers AS c
   ON c.id = o.customer_id AND c.tenant_id = @P1 AND c.deleted_at IS NULL
 WHERE o.tenant_id = @P1 AND o.deleted_at IS NULL
 ```
+
+In the external mapping fixture, employee 12 references department 3, which is soft-deleted. A joined include returns employee 12 with `department == None`. In the FK report fixture, tenant 7 sees employees 10, 11, 12 and 13 with a left relationship join, but only employee 10 has a visible home department. Derived and external maps return the same report. [Joined include assertions](../crates/sql-orm/tests/external_relationships.rs) · [FK report assertions](../crates/sql-orm/tests/foreign_key_queries.rs)
 
 If order 40 belongs to tenant 7 and points to a customer from tenant 8, the
 join above returns order 40 with a null customer ID. Moving the customer tenant
