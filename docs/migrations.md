@@ -1,60 +1,67 @@
 # Migrations
 
-A migration captures the difference between two **local model snapshots**. The CLI writes editable SQL to Git. SQL Server enters the workflow when you apply that SQL and record the migration in the database history.
+Your `DbContext` is the source of the migration. Change a registered Rust model, then run `migration add` with the context's exporter. The ORM builds the current snapshot from metadata, compares it with the last migration and writes the new snapshot and SQL files under `migrations/`. You can generate and review these files offline. SQL Server is needed when you apply them.
 
-The migration commands below apply to `0.2.0-rc.2` and to the development CLI. The directory example uses the external mappings on `main`. Install the CLI from the same release or revision as the library. [Installation](use-without-downloading.md#cli) · [First project](quickstart.md)
+The walkthrough uses the published `0.2.0-rc.2` quickstart and matching CLI. The same workflow on main includes external maps registered in a mixed context. [Installation](use-without-downloading.md#cli) · [Mixed context exporter](../examples/external-mapping/src/bin/model_snapshot.rs)
 
 <a id="current-surface"></a>
 
 ## Recommended flow
 
-1. Change the entity or external mapping and register it in the context.
-2. From the project directory that owns `migrations/`, run `migration add` with a snapshot exporter or a JSON file. The working directory determines where the CLI reads and writes migrations, even when the exporter lives elsewhere.
-3. Review the generated files, including the rollback, and commit them with the model change.
-4. Generate the update script, apply it to a disposable database, inspect its schema and rehearse the downgrade before deploying.
+1. Register the entity's set in your context. The quickstart's `AppDb` contains `users: DbSet<User>`, which maps to `sales.users`.
+2. Set up one exporter binary for that context. Reuse it every time the model changes.
+3. Run `migration add` from the directory that owns the application's migration history. Review the generated SQL and commit the migration directory with the Rust change.
+4. Use `database update` to inspect or execute the pending changes.
 
 ## Snapshot binary
 
-A consumer binary can print the JSON for its registered context. Replace `Directory` with your context type.
+The quickstart already includes this file at `src/bin/model_snapshot.rs`. In your own application, import your context type here. The derive supplies the metadata for its registered sets. The exporter prints that metadata and the CLI handles the files. Creating a live context or connecting to a database is unnecessary for this step. [AppDb and User](../examples/quickstart/src/lib.rs) · [Complete exporter](../examples/quickstart/src/bin/model_snapshot.rs)
 
 ```rust
+use orm_quickstart::AppDb;
+
 fn main() -> Result<(), sql_orm::core::OrmError> {
-    println!(
-        "{}",
-        sql_orm::model_snapshot_json_from_source::<directory_storage::Directory>()?
-    );
+    println!("{}", sql_orm::model_snapshot_json_from_source::<AppDb>()?);
     Ok(())
 }
 ```
 
-The exporter must write only snapshot JSON to standard output. A mixed context can export derived entities and external maps together. [Complete exporter](../examples/external-mapping/src/bin/model_snapshot.rs) · [Verify a registered map](configuracion.md#4-verify-the-map-before-migrating)
-
 <a id="recreating-the-todo-app-migration-flow"></a>
+<a id="migration-artifact"></a>
 
-## Migration artifact
+## Generate two migrations from the same context
 
-To reproduce this walkthrough, start in the ORM checkout with the development CLI on your path. Use an empty temporary directory to keep the example's migrations separate from your own.
+From the ORM checkout, copy the example into a fresh working directory. With the matching CLI on your path, generate the initial migration.
 
 ```sh
-manifest="$PWD/examples/external-mapping/Cargo.toml"
-cd "$(mktemp -d)"
-sql-orm-cli migration add CreateDirectory --manifest-path "$manifest" --snapshot-bin model_snapshot
+work=$(mktemp -d)
+cp -R examples/quickstart "$work/app"
+cd "$work/app"
+sql-orm-cli migration add CreateUsers --snapshot-bin model_snapshot
 first=$(basename migrations/*)
 ```
 
-Open `migrations/$first/`. Review `up.sql` for the SQL that creates the mapped objects, `down.sql` for the SQL that removes them, and `model_snapshot.json` for the baseline used by the next diff. The directory model creates three tables in `dbo` and a foreign key from employees to departments. **Remove the generated `DROP SCHEMA [dbo];` from the initial `down.sql` before using it.** SQL Server owns this schema and rejects that statement. Keep the constraint and table drops.
+The CLI runs the Cargo binary, creates `migrations/<id>_createusers/` and writes `up.sql`, `down.sql` and `model_snapshot.json`. Open `up.sql` to see the creation of `sales.users`.
 
-For the next migration, an application would add a nullable nickname to its employee mapping and run the exporter again. To reproduce the same schema change from this checkout, use `jq` to prepare a second snapshot as a separate input file. This also exercises the file-based CLI workflow.
+Now add this field to **`User`** in `src/lib.rs`. Its existing `DbSet<User>` registration already covers the new field.
+
+```rust
+#[orm(length = 100)]
+pub nickname: Option<String>,
+```
 
 ```sh
-jq '(.schemas[].tables[] | select(.name == "employees").columns) |=
-    . + [(.[] | select(.name == "name") | .name = "nickname" | .nullable = true)]' \
-    "migrations/$first/model_snapshot.json" > current.json
-sql-orm-cli migration add AddNickname --model-snapshot current.json
+sql-orm-cli migration add AddUserNickname --snapshot-bin model_snapshot
 sql-orm-cli migration list
 ```
 
-Expect two local migration IDs and paths. The second `up.sql` adds one nullable column. Its `down.sql` drops that column. Providing neither snapshot option to `migration add` creates an editable scaffold with a default snapshot. Use an explicit snapshot for model-driven diffs.
+The CLI rebuilds the exporter from the changed Rust model and compares its output with the snapshot in the first migration. A second directory contains the updated snapshot and the following forward SQL. Its rollback drops only `nickname`. Both snapshots are generated by the ORM.
+
+```sql
+ALTER TABLE [sales].[users] ADD [nickname] nvarchar(100) NULL;
+```
+
+If the exporter belongs to another Cargo project, add `--manifest-path path/to/Cargo.toml`. The working directory still determines where the CLI reads and writes migrations. For tooling that already supplies snapshot JSON, `--model-snapshot <file>` is an alternative input. A bare `migration add <Name>` creates a scaffold with a default snapshot.
 
 ## Destructive changes
 
@@ -62,7 +69,7 @@ The CLI rejects a destructive diff before writing its migration directory. Examp
 
 ## `down.sql`
 
-The CLI writes reverse operations when it has enough information to reverse the entire plan. Removing a table, column, index or foreign key can leave a manual rollback scaffold. Replace its template with executable SQL before relying on downgrade. Recreating a dropped column cannot restore its previous values. Even an automatically generated rollback can discard data or refer to a pre-existing schema, as in the directory example.
+The CLI writes reverse operations when it has enough information to reverse the entire plan. Removing a table, column, index or foreign key can leave a manual rollback scaffold. Replace its template with executable SQL before relying on downgrade. Recreating a dropped column cannot restore its previous values. Even an automatically generated rollback can discard data or refer to a pre-existing schema, for example, a model using SQL Server’s built-in `dbo` schema. If the initial rollback contains `DROP SCHEMA [dbo];`, remove that statement before using the rollback.
 
 ## Listing migrations
 
@@ -86,8 +93,8 @@ Run these queries in the target database after each step.
 
 ```sql
 SELECT id, name, checksum FROM dbo.__sql_orm_migrations ORDER BY id;
-SELECT OBJECT_ID(N'dbo.employees', N'U') AS employees_object_id,
-       COL_LENGTH(N'dbo.employees', N'nickname') AS nickname_bytes;
+SELECT OBJECT_ID(N'sales.users', N'U') AS users_object_id,
+       COL_LENGTH(N'sales.users', N'nickname') AS nickname_bytes;
 ```
 
 After the update, expect two history rows and two non-null values in the second query. Each migration's transaction stores its history row along with its schema changes. The checksum covers the bytes of `up.sql`, so even a formatting edit after deployment can trigger a mismatch. Make subsequent changes in a new migration.
@@ -101,13 +108,13 @@ sql-orm-cli database downgrade --target "$first" > rollback.sql
 sql-orm-cli database downgrade --target "$first" --execute
 ```
 
-The history query now returns one row. The employee table still exists and `nickname_bytes` is null. To undo the initial migration too, first verify that its reviewed rollback preserves `dbo`, then run:
+The history query now returns one row. The user table still exists and `nickname_bytes` is null. To undo the initial migration too, review the initial rollback, then run:
 
 ```sh
 sql-orm-cli database downgrade --target 0 --execute
 ```
 
-Expect zero history rows. The employee, department and office tables are gone. The history table remains.
+Expect zero history rows. The `sales.users` table is gone. The history table remains.
 
 ### Downgrade safety rules
 

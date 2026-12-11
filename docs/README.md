@@ -10,7 +10,8 @@ sql-orm maps Rust models to SQL Server. Register entities or external mappings i
 | Use an existing domain model | [Declare a mapping in infrastructure](mapeo-externo-de-entidades.md) and follow the [runnable example](../examples/external-mapping/README.md). |
 | Load related records | [Choose the relationship direction](relationships.md), then [compare root and child filters on the same orders](navigation.md#what-comes-back-for-the-same-product-filter). |
 | Save an order and its lines | [Choose immediate insertion or a tracked graph](relaciones-y-escritura-de-grafos.md). |
-| Change the database schema | [Generate a migration, review the SQL and apply it](migrations.md). |
+| Set tenant and actor values | [Configure policies when creating the context](entity-policies.md#configure-policies-when-creating-a-context). |
+| Change the database schema | [Generate migrations from the context after each model change](migrations.md#generate-two-migrations-from-the-same-context). |
 
 The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the development branch. Choose an example using the [version matrix](version-compatibility.md). For exact released signatures, consult the [rc.2 rustdoc](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/).
 

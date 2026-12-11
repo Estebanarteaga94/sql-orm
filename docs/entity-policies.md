@@ -2,6 +2,48 @@
 
 Declare a policy on each table that participates. A tenant policy scopes rows to the active tenant. A soft-delete policy controls which rows ordinary reads see and how the ORM removes a row. An audit policy declares columns that can receive values when the application inserts or updates a model.
 
+## Configure policies when creating a context
+
+Declare policy columns once on each participating entity or external map. Supply the active tenant and actors when you create the context for a request. For example, with the `Db`, `Tenant`, `Audit` and `SoftDelete` types from the [employee policy fixture](../crates/sql-orm/tests/external_policies.rs), this factory configures every set before the first query:
+
+```rust
+use sql_orm::prelude::*;
+use std::sync::Arc;
+
+struct RequestActor(String);
+
+impl AuditProvider for RequestActor {
+    fn values(&self, ctx: AuditContext<'_>) -> Result<Vec<ColumnValue>, OrmError> {
+        let column = match ctx.operation {
+            AuditOperation::Insert => "created_by",
+            AuditOperation::Update => "updated_by",
+        };
+        Ok(vec![ColumnValue::new(column, SqlValue::String(self.0.clone()))])
+    }
+}
+
+async fn open_for_request(url: &str, tenant_id: i64, actor: &str) -> Result<Db, OrmError> {
+    let db = Db::connect(url).await?
+        .with_tenant(Tenant { tenant_id })
+        .with_audit_provider(Arc::new(RequestActor(actor.to_owned())))
+        .with_soft_delete_values(SoftDelete {
+            deleted_by: Some(actor.to_owned()),
+        });
+    Ok(db)
+}
+```
+
+For these policy definitions, inserting an employee supplies the tenant and creator, updating supplies the editor, and a logical delete records the deletion actor. The provider chooses the column by operation because this mapping marks the creator as insert-only and the editor as update-only. Supplying an audit value for a disallowed operation can produce a validation error. The context's model snapshot contains the column definitions. The request's tenant ID and actor values are runtime inputs.
+
+| What you have at construction time | API on a derived context |
+| --- | --- |
+| Tenant identity | `with_tenant(tenant)` scopes participating sets. `clear_tenant()` returns a context without an active tenant. Scoped operations require one. |
+| Typed values for this request | `with_audit_values(audit)` and `with_soft_delete_values(deletion)` use the column mappings declared on the policy types. |
+| A subset of physical column values | Use `with_audit_request_values(AuditRequestValues)` or `with_soft_delete_request_values(SoftDeleteRequestValues)`. A later call replaces that request's value set for the corresponding policy. |
+| Values resolved at write time | Install an `Arc<dyn AuditProvider>` with `with_audit_provider` or an `Arc<dyn SoftDeleteProvider>` with `with_soft_delete_provider`. Use `clear_audit_request_values()` or `clear_soft_delete_request_values()` to clear the request override while retaining the provider. |
+
+Each helper returns a configured context. Use that returned value for reads and writes. Contexts derived from an existing instance share its connection and tracking registry. For independent requests, create a fresh context per request, for example with `Db::from_pool(pool.clone())` when pooling is enabled, then apply the policy chain. If your factory already holds a `SharedConnection`, you can configure the same policies there and pass it to `Db::from_shared_connection(shared)`. [Connection setup](transactions.md#pool-support) · [Generated context methods](../crates/sql-orm-macros/src/lib.rs) · [Policy types and per-operation column flags](../crates/sql-orm/tests/ui/support/employee_policy_map.rs)
+
 ## Configure a request and verify an audited write
 
 On main, a derived entity can declare `#[orm(tenant = Tenant, audit = Audit, soft_delete = SoftDelete)]`. For an external model, register the same three policy types inside its writable map. The domain employee in this example contains only its ID, name and active flag.

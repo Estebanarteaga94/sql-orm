@@ -25,7 +25,7 @@
 
 A `DbContext` gives your application a typed set for each table. On `main`, you can derive `Entity` on a Rust struct or keep the domain crate independent and declare its table, keys and relationships in an infrastructure crate. Both approaches build parameterized SQL for SQL Server, materialize Rust values and contribute to the same migration snapshot.
 
-Browse the [complete ORM guide](https://github.com/Estebanarteaga94/sql-orm/blob/main/docs/README.md) for the topic menu and examples.
+Browse the [complete ORM guide](docs/README.md) for the topic menu and examples.
 
 - **Start with a published package.** The quickstart uses `0.2.0-rc.2` and walks through creating a table, inserting a row and reading it back. [Published quickstart](docs/quickstart.md)
 - **Start with the API on main.** The directory example depends on this checkout by path. It applies a migration for a mixed context, inserts a department with its employees and saves an edit to one employee. [Runnable external mapping example](examples/external-mapping/README.md)
@@ -474,7 +474,7 @@ let result = db
 
 ## Migrations
 
-The migration flow is based on snapshots and reviewable SQL.
+Generate migrations from your registered `DbContext`. The CLI runs the same exporter after each Rust model change, compares against the last migration and writes the snapshot and SQL files automatically. [Generate an initial and incremental migration](docs/migrations.md#generate-two-migrations-from-the-same-context)
 
 ```mermaid
 sequenceDiagram

@@ -101,6 +101,8 @@ The application reads `DATABASE_URL` and passes it to the context. The five- and
 
 The `employees: MappedDbSet<EmployeeMap>` field registers the map. Importing `EmployeeFields` makes `Employee::id` refer to the mapped `employee_id` column. The query returns domain models.
 
+To supply tenant and actor values when constructing a context, see [Configure policies when creating a context](entity-policies.md#configure-policies-when-creating-a-context).
+
 <a id="4-comprueba-el-mapa-antes-de-aplicar-la-migración"></a>
 
 ## 4. Verify the map before migrating
