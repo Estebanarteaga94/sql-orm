@@ -44,6 +44,8 @@ The macros crate has an optional dependency on the SQL Server compiler for
 
 ## Release Notes
 
+- Unreleased entity derives map annotated `Option<T>` and `Vec<T>` navigation fields. The compile tests cover inferred targets, repeated foreign keys and invalid declarations. [Mapping example](docs/navigation.md#native-navigation-fields)
+
 - SQL Server is the supported backend. In rc.1 and rc.2, explicit single-primary-key tracking and `save_changes()` are stable. Relationship mutations listed under Unreleased require a later commit.
 - For `pool-bb8`, verify commit and rollback on the pinned connection. [Transaction guarantees](docs/transactions.md#pool-support)
 - For the CLI, verify both the downgrade script and the explicit `--execute` path using a reversible migration and matching checksums. [Migration guide](docs/migrations.md)
@@ -56,5 +58,5 @@ when the implementation and its acceptance tests land.
 | Capability | Release evidence |
 | --- | --- |
 | External entity maps | A separate domain crate compiles independently of the ORM, and the mapped query materializes its domain type. [External mapping design](docs/mapeo-externo-de-entidades.md) |
-| Rust-native navigation fields and graph writes | SQL Server tests cover `Option` and `Vec` loading, graph insert, tracked edits and transaction rollback. [Relationship write design](docs/relaciones-y-escritura-de-grafos.md) |
+| Loading and writing graphs with native navigation fields | SQL Server tests cover `Option` and `Vec` loading, graph insert, tracked edits and transaction rollback. [Relationship write design](docs/relaciones-y-escritura-de-grafos.md) |
 | Queries over a foreign key without a navigation field | For both derive and external maps, verify `where_has`, `where_missing` and inferred joins. Compile tests must reject `include` and `then` in directions without a loadable field. [MAP-010 acceptance criteria](docs/tareas-mejoras-orm.md#map-010) |

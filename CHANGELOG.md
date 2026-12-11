@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Entity derives support annotated native `Option<T>` and `Vec<T>` navigation fields and infer the target from the field type. [Mapping example](docs/navigation.md#native-navigation-fields)
+
 - Active Record and `save_changes` support composite primary keys. `find_tracked_by_key` accepts named components in any order. [Usage](docs/api.md#composite-keys-in-dbset-crud)
 
 - DbSet CRUD supports composite primary keys. Use `find_by_key`, `update_by_key` and `delete_by_key` with named components in any order. [Examples](docs/api.md#composite-keys-in-dbset-crud)

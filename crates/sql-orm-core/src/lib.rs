@@ -901,6 +901,62 @@ pub enum NavigationKind {
     ManyToMany,
 }
 
+/// Compile-time check used by the entity derive for native navigation fields.
+#[doc(hidden)]
+pub const fn validate_navigation_key(
+    fk: &ForeignKeyMetadata,
+    dependent: &[ColumnMetadata],
+    principal: &[ColumnMetadata],
+    schema: &str,
+    table: &str,
+) {
+    const fn find<'a>(columns: &'a [ColumnMetadata], name: &str) -> &'a ColumnMetadata {
+        let mut index = 0;
+        while index < columns.len() {
+            if column_name_eq(columns[index].column_name, name) {
+                return &columns[index];
+            }
+            index += 1;
+        }
+        panic!("navigation foreign key refers to an unmapped column")
+    }
+    assert!(
+        column_name_eq(fk.referenced_schema, schema) && column_name_eq(fk.referenced_table, table),
+        "navigation foreign key points to a different table"
+    );
+    assert!(
+        fk.columns.len() == 1 && fk.referenced_columns.len() == 1,
+        "navigation requires a single-column foreign key"
+    );
+    let local = find(dependent, fk.columns[0]).sql_type;
+    let target = find(principal, fk.referenced_columns[0]).sql_type;
+    use SqlServerType::*;
+    let compatible = match (local, target) {
+        (Custom(a), Custom(b)) => column_name_eq(a, b),
+        (BigInt, BigInt)
+        | (Int, Int)
+        | (SmallInt, SmallInt)
+        | (TinyInt, TinyInt)
+        | (Bit, Bit)
+        | (UniqueIdentifier, UniqueIdentifier)
+        | (Date, Date)
+        | (Time, Time)
+        | (DateTime2, DateTime2)
+        | (DateTimeOffset, DateTimeOffset)
+        | (Decimal, Decimal)
+        | (Float, Float)
+        | (Money, Money)
+        | (NVarChar, NVarChar)
+        | (VarBinary, VarBinary)
+        | (RowVersion, RowVersion) => true,
+        _ => false,
+    };
+    assert!(
+        compatible,
+        "navigation foreign key and referenced column have incompatible SQL types"
+    );
+}
+
 /// Navigation property metadata attached to an entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NavigationMetadata {

@@ -219,6 +219,8 @@ PK-002 verificada localmente en SQL Server Developer. Los casos cubren claves as
 - Inferir el destino y la cardinalidad en campos anotados. Generar un único descriptor para la constante y fields(). Una columna Option sin atributo de navegación conserva su mapeo escalar.
 - Criterio de aceptación. trybuild compila belongs_to y has_one con Option, has_many con Vec, dos FK al mismo destino y modelos con wrappers. Rechaza una colección en belongs_to y una FK incompatible señalando el campo.
 
+Implementada en el derive. La prueba de compilación cubre referencias nativas, colecciones, wrappers y dos FK al mismo destino. Los casos negativos comprueban el diagnóstico en el campo y en la FK. [Modelo de ejemplo](../crates/sql-orm/tests/ui/entity_native_navigation.rs) · [Guía de navegación](navigation.md#native-navigation-fields)
+
 ### REL-002
 
 **P2 · Cargar relaciones nativas desde el constructor existente.**

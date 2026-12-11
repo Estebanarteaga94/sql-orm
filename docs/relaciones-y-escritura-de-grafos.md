@@ -31,9 +31,9 @@ Hoy `db.orders.insert(entrada).await?` devuelve la orden insertada. Para crear t
 
 Un modelo derivado también puede declarar únicamente la FK. Hoy eso ya permite filtrar por su valor y hacer un join con un predicado explícito. En cambio, `where_has`, `where_missing` y los joins inferidos buscan una navegación declarada. MAP-010 propone que estas consultas también acepten un selector generado a partir de la FK, compartido con la modalidad de mapeo externo. Para cargar con `include` o `then` se sigue requiriendo un campo en la dirección recorrida. [Pruebas actuales de metadata](../crates/sql-orm/tests/stage9_relationship_metadata.rs) · [Alcance de MAP-010](tareas-mejoras-orm.md#map-010)
 
-## Modelo propuesto con tipos de Rust
+## Modelo con tipos nativos de Rust
 
-Los ejemplos restantes describen la API objetivo. La macro inferiría el destino de la navegación a partir del tipo del campo y conservaría la FK explícita para resolver relaciones distintas entre las mismas entidades.
+En la versión de desarrollo, el derive infiere el destino a partir del campo anotado y utiliza la FK indicada para distinguir relaciones entre las mismas entidades. Los ejemplos de escritura de grafos de las secciones posteriores describen la API propuesta.
 
 ```rust,ignore
 #[derive(Entity, Debug, Clone)]
@@ -61,7 +61,7 @@ struct Line {
 }
 ```
 
-La nulabilidad de la **columna** la expresa `customer_id`. La **navegación** `customer` empieza como `None` y `lines` como un vector vacío. Al incluirlas, el ORM asigna la referencia visible y las líneas recuperadas. El contexto debe registrar por separado qué rutas y qué identidades cargó, incluso cuando el resultado fue vacío. Esto permite editar grafos parciales sin confundir una relación omitida con una relación eliminada. Los wrappers existentes siguen siendo válidos, incluidas las variantes lazy que distinguen explícitamente el estado de carga.
+La nulabilidad de la **columna** la expresa `customer_id`. La **navegación** `customer` empieza como `None` y `lines` como un vector vacío. Al incluirlas, el ORM asigna la referencia visible y las líneas recuperadas. El diseño de seguimiento de grafos prevé que el contexto registre por separado qué rutas y qué identidades cargó, incluso cuando el resultado fue vacío. Esto permite editar grafos parciales sin confundir una relación omitida con una relación eliminada. Los wrappers existentes siguen siendo válidos, incluidas las variantes lazy que distinguen explícitamente el estado de carga.
 
 ## Crear una orden con insert
 

@@ -32,9 +32,40 @@ The current implementation intentionally does not support:
   relationship commands and reusing already tracked related snapshots during
   navigation materialization.
 
+## Native navigation fields
+
+`#[derive(Entity)]` accepts `Option<T>` for `belongs_to` and `has_one`,
+and `Vec<T>` for `has_many`. The field type supplies the target entity.
+The attribute names the FK so two references to the same table can use
+different columns.
+
+```rust
+#[derive(Entity, Clone)]
+struct Order {
+    id: i64,
+    #[orm(foreign_key(entity = Customer, column = id))]
+    customer_id: i64,
+    #[orm(belongs_to(foreign_key = customer_id))]
+    customer: Option<Customer>,
+}
+
+#[derive(Entity, Clone)]
+struct Customer {
+    id: i64,
+    #[orm(has_many(foreign_key = customer_id))]
+    orders: Vec<Order>,
+}
+```
+
+Use `Order::Customer` or `Order::fields().customer` to select the same
+relation. Materializing the root initializes the reference to `None` and
+the collection to an empty vector. Scalar fields such as `Option<String>`
+and `Vec<u8>` keep their column mappings. Saving edits to the contents of a
+native navigation is planned in the graph-writing tasks.
+
 ## Wrapper Types
 
-Navigation fields use wrapper types from `sql_orm::prelude`:
+Navigation fields can also use wrapper types from `sql_orm::prelude`:
 
 - `Navigation<T>`: eager single navigation value, empty until loaded.
 - `Collection<T>`: eager collection navigation value, empty until loaded.
