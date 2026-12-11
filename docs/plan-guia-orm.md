@@ -70,6 +70,8 @@ Verified locally. The [migration walkthrough](migrations.md#recommended-flow) us
 
 **Publish a version and upgrade reference.** Depends on DOC-006, DOC-011 and DOC-013. Build a feature and compatibility matrix with links to tags, changelog, rustdoc and tests. Give before-and-after examples for replaced methods and list retained aliases and removals. Assign each difference to a release or Unreleased and identify replacements where available.
 
+Verified locally. The [version reference](version-compatibility.md) identifies published APIs, intermediate development spellings and current replacements. Both collection-read examples compiled in separate consumers against their stated dependencies.
+
 ### DOC-019
 
 **Migrate content and preserve historical links.** Depends on DOC-008 through DOC-018. Keep the root README as the entry point. Connect chapters, crate and example READMEs, rustdoc and contributor information. Index design proposals and audits separately. Each old URL or fragment in the inventory should lead to current content or its replacement.

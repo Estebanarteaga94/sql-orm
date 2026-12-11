@@ -61,6 +61,7 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 
 ## Reference
 
+- [Version compatibility and upgrades](version-compatibility.md)
 - [Public API and CRUD](api.md)
 - [Architecture and crate responsibilities](architecture/overview.md)
 - [Change tracking support](tracking-stability.md)

@@ -59,7 +59,8 @@ pre-release surfaces.
 - Chain `include` for sibling navigations and `then` for nested paths. Windowed
   collection reads page root identities before loading their children. On
   derived models, a scalar FK already supports filters and explicit joins.
-  Inferred joins and `where_has` currently require a declared navigation.
+  Structured foreign keys also support inferred joins and existence predicates
+  without a navigation field. [Version compatibility](docs/version-compatibility.md)
 - `query!` composes typed entity reads, nested graphs and DTO or aggregate
   projections. `inspect` exposes parameterized read plans before execution.
   The optional `static-sql` feature provides `sql!` for checked SELECT literals.
