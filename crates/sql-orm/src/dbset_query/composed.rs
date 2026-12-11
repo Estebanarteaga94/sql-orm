@@ -197,13 +197,17 @@ macro_rules! scope_methods {
             pub fn order_by(self, order: impl Into<$order>) -> Self {
                 self.map(|q| q.order_by(order.into()))
             }
-            pub fn left_join_relation(self, path: impl IncludePath<E>) -> Self {
+            pub fn left_join_relation<Mode>(self, path: impl QueryPath<E, Mode>) -> Self {
                 Self::new(self.query.and_then(|q| q.left_join_relation(path)))
             }
-            pub fn inner_join_relation(self, path: impl IncludePath<E>) -> Self {
+            pub fn inner_join_relation<Mode>(self, path: impl QueryPath<E, Mode>) -> Self {
                 Self::new(self.query.and_then(|q| q.inner_join_relation(path)))
             }
-            pub fn where_has_path(self, path: impl IncludePath<E>, filter: Predicate) -> Self {
+            pub fn where_has_path<Mode>(
+                self,
+                path: impl QueryPath<E, Mode>,
+                filter: Predicate,
+            ) -> Self {
                 Self::new(self.query.and_then(|q| q.where_has_path(path, filter)))
             }
             fn window(self, apply: impl FnOnce($builder<E>) -> $builder<E>) -> Self {

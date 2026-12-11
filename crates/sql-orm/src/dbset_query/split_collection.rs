@@ -1,6 +1,6 @@
 mod graph;
 pub use graph::{
-    DbSetQueryIncludes, IncludeCardinality, IncludePath, IncludeRequest, JoinedRelation,
+    DbSetQueryIncludes, IncludeCardinality, IncludePath, IncludeRequest, JoinedRelation, QueryPath,
     RelationLoadExt, Then,
 };
 

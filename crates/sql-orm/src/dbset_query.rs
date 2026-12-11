@@ -5,7 +5,7 @@ pub use composed::{ComposedQuery, Dto, Unselected};
 mod split_collection;
 pub(crate) use split_collection::Key as GraphKey;
 pub use split_collection::{
-    DbSetQueryIncludes, IncludeCardinality, IncludePath, IncludeRequest, JoinedRelation,
+    DbSetQueryIncludes, IncludeCardinality, IncludePath, IncludeRequest, JoinedRelation, QueryPath,
     RelationLoadExt, Then,
 };
 
@@ -156,7 +156,7 @@ impl<E: Entity> DbSetQuery<E> {
     /// Filters by a generated relation, inferring its target from the descriptor.
     pub fn where_has_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         self,
-        relation: crate::Relation<E, J, C>,
+        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
         self.where_has(relation, filter)
@@ -165,7 +165,7 @@ impl<E: Entity> DbSetQuery<E> {
     /// Keeps roots with a matching related row, independently of any include.
     pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         self,
-        relation: crate::Relation<E, J, C>,
+        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
         let sub = self.related_subquery(relation, filter)?;
@@ -175,7 +175,7 @@ impl<E: Entity> DbSetQuery<E> {
     /// Keeps roots for which no related row matches the filter.
     pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         self,
-        relation: crate::Relation<E, J, C>,
+        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
         let sub = self.related_subquery(relation, filter)?;
@@ -196,17 +196,15 @@ impl<E: Entity> DbSetQuery<E> {
     /// Builds the policy-filtered, correlated body for EXISTS, NOT EXISTS or IN.
     pub fn related_subquery<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         &self,
-        relation: crate::Relation<E, J, C>,
+        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
         filter: Predicate,
     ) -> Result<sql_orm_query::Subquery, OrmError> {
-        let navigation = relation.name();
-        let alias = relation.alias();
-        let join = DbSetQuery::<E>::navigation_join::<J>(
-            self.select_query.from,
-            navigation,
-            JoinType::Inner,
-            alias,
-        )?;
+        let relation = relation.into();
+        let alias = match &relation {
+            sql_orm_core::QueryRelation::Navigation(nav) => nav.alias(),
+            sql_orm_core::QueryRelation::ForeignKey(link) => link.alias(),
+        };
+        let join = Self::relation_join(self.select_query.from, relation, JoinType::Inner, alias)?;
         if join.table == self.select_query.from
             || join
                 .table
@@ -660,6 +658,32 @@ impl<E: Entity> DbSetQuery<E> {
         Ok(self)
     }
 
+    fn relation_join<J: Entity, C>(
+        root: TableRef,
+        relation: sql_orm_core::QueryRelation<E, J, C>,
+        kind: JoinType,
+        alias: Option<&'static str>,
+    ) -> Result<Join, OrmError> {
+        match relation {
+            sql_orm_core::QueryRelation::ForeignKey(link) => {
+                let fk = link.metadata;
+                Self::column_join::<J>(
+                    root,
+                    kind,
+                    alias,
+                    fk.name,
+                    fk.referenced_schema,
+                    fk.referenced_table,
+                    fk.columns,
+                    fk.referenced_columns,
+                )
+            }
+            sql_orm_core::QueryRelation::Navigation(nav) => {
+                Self::navigation_join::<J>(root, nav.name(), kind, alias)
+            }
+        }
+    }
+
     fn navigation_join<J: Entity>(
         root: TableRef,
         navigation: &'static str,
@@ -667,7 +691,6 @@ impl<E: Entity> DbSetQuery<E> {
         alias: Option<&'static str>,
     ) -> Result<Join, OrmError> {
         let root_metadata = E::metadata();
-        let target_metadata = J::metadata();
         let navigation = root_metadata.navigation(navigation).ok_or_else(|| {
             OrmError::compile(format!(
                 "entity `{}` does not declare navigation `{}`",
@@ -675,27 +698,48 @@ impl<E: Entity> DbSetQuery<E> {
             ))
         })?;
 
-        if navigation.target_schema != target_metadata.schema
-            || navigation.target_table != target_metadata.table
-        {
+        Self::column_join::<J>(
+            root,
+            join_type,
+            alias,
+            navigation.rust_field,
+            navigation.target_schema,
+            navigation.target_table,
+            navigation.local_columns,
+            navigation.target_columns,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn column_join<J: Entity>(
+        root: TableRef,
+        join_type: JoinType,
+        alias: Option<&'static str>,
+        name: &str,
+        schema: &str,
+        table: &str,
+        local_columns: &[&str],
+        target_columns: &[&str],
+    ) -> Result<Join, OrmError> {
+        let root_metadata = E::metadata();
+        let target_metadata = J::metadata();
+        if schema != target_metadata.schema || table != target_metadata.table {
             return Err(OrmError::compile(format!(
                 "navigation `{}` on `{}` targets `{}.{}`, not entity `{}` (`{}.{}`)",
-                navigation.rust_field,
+                name,
                 root_metadata.rust_name,
-                navigation.target_schema,
-                navigation.target_table,
+                schema,
+                table,
                 target_metadata.rust_name,
                 target_metadata.schema,
                 target_metadata.table
             )));
         }
 
-        if navigation.local_columns.is_empty()
-            || navigation.local_columns.len() != navigation.target_columns.len()
-        {
+        if local_columns.is_empty() || local_columns.len() != target_columns.len() {
             return Err(OrmError::compile(format!(
                 "navigation `{}` on `{}` has invalid join column metadata",
-                navigation.rust_field, root_metadata.rust_name
+                name, root_metadata.rust_name
             )));
         }
 
@@ -704,10 +748,9 @@ impl<E: Entity> DbSetQuery<E> {
             None => TableRef::for_entity::<J>(),
         };
 
-        let predicates = navigation
-            .local_columns
+        let predicates = local_columns
             .iter()
-            .zip(navigation.target_columns.iter())
+            .zip(target_columns.iter())
             .map(|(local_column, target_column)| {
                 Ok(Predicate::eq(
                     metadata_column_expr(root_metadata, root, local_column)?,

@@ -890,6 +890,18 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         field_initializers.push(quote!(#field: #value));
     }
 
+    for (field, fk) in &field_foreign_keys {
+        let Some(target) = &fk.structured_target else {
+            continue;
+        };
+        let symbol = foreign_key_symbol(field, |s| symbol_counts.contains_key(s));
+        symbol_counts.insert(symbol.to_string(), 1);
+        let accessor = format_ident!("__sql_orm_fk_{}", field.trim_start_matches("r#"));
+        associated_symbols.push(quote! {
+            pub const #symbol: ::sql_orm::core::ForeignKeyLink<Self, #target> =
+                ::sql_orm::core::ForeignKeyLink::new(#field, Self::#accessor());
+        });
+    }
     validate_repeated_structured_foreign_keys(&field_foreign_keys)?;
 
     let native_key_checks = navigations
@@ -2908,6 +2920,21 @@ fn parse_navigation_config(
         target,
         foreign_key,
     })
+}
+
+fn foreign_key_symbol(field: &str, occupied: impl Fn(&str) -> bool) -> Ident {
+    let field = field.trim_start_matches("r#");
+    let mut name = field
+        .strip_suffix("_id")
+        .unwrap_or(field)
+        .to_upper_camel_case();
+    if syn::parse_str::<Ident>(&name).is_err() {
+        name.insert_str(0, "Fk");
+    }
+    while occupied(&name) {
+        name.push_str("Link");
+    }
+    format_ident!("{}", name)
 }
 
 fn validate_repeated_structured_foreign_keys(

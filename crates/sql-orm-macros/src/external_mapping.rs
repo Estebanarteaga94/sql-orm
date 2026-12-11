@@ -404,6 +404,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
     let relationship::Links {
         checks,
         declarations,
+        selectors,
         forward_fields,
         forward_indices,
         indexes,
@@ -445,7 +446,9 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         #write_impl
         #primary_target
         #(#checks)*
+        #[allow(non_upper_case_globals)]
         impl #map {
+            #(#selectors)*
             const __SQL_ORM_RELATIONSHIPS: &'static [::sql_orm::core::MappedRelationship] = &[#(#declarations),*];
         }
         #policy_checks

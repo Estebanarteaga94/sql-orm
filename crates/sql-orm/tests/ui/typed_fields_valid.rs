@@ -49,6 +49,12 @@ fn by_people(query: DbSetQuery<Review>, text: &str) -> Result<DbSetQuery<Review>
         .where_has_relation(review.reviewer, people.nickname.contains(text))
 }
 
+fn query_and_load(query: DbSetQuery<Review>) -> Result<DbSetQueryIncludes<Review>, OrmError> {
+    // The existing Author navigation keeps its name when the FK is author_id.
+    Ok(query.where_has(Review::AuthorLink, Person::id.gt(0_i64))?
+        .include(Review::Author))
+}
+
 fn after_include(
     query: DbSetQuery<Review>,
     text: &str,

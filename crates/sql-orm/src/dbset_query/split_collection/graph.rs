@@ -3,7 +3,7 @@ mod strategy;
 use super::*;
 use crate::context::SharedConnectionGuard;
 use crate::{DbSetQuery, IncludeNavigation, PageRequest, TrackingRegistryHandle};
-pub use relation_path::{IncludePath, Then};
+pub use relation_path::{IncludePath, QueryPath, Then};
 use sql_orm_query::{Join, SortExpr};
 use sql_orm_tiberius::MssqlRow;
 use std::{any::Any, future::Future, pin::Pin};
@@ -516,7 +516,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
     }
     pub fn where_missing<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         mut self,
-        relation: crate::Relation<E, J, C>,
+        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
         predicate: Predicate,
     ) -> Result<Self, OrmError> {
         self.query = self.query.where_missing(relation, predicate)?;
@@ -559,7 +559,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
     /// Filters by a generated relation, inferring its target from the descriptor.
     pub fn where_has_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         self,
-        relation: crate::Relation<E, J, C>,
+        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
         self.where_has(relation, filter)
@@ -567,7 +567,7 @@ impl<E: Entity + SoftDeleteEntity + TenantScopedEntity> DbSetQueryIncludes<E> {
 
     pub fn where_has<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
         mut self,
-        relation: crate::Relation<E, J, C>,
+        relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
         predicate: Predicate,
     ) -> Result<Self, OrmError> {
         self.query = self.query.where_has(relation, predicate)?;

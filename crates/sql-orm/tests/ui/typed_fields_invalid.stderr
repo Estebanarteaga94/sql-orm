@@ -1,18 +1,28 @@
-error[E0308]: mismatched types
+error[E0277]: the trait bound `QueryRelation<Author, _, _>: From<Relation<Article, Author, ToOne>>` is not satisfied
   --> tests/ui/typed_fields_invalid.rs:20:38
    |
 20 |     let _ = query.where_has_relation(Article::fields().author, Author::fields().id.eq(1));
-   |                   ------------------ ^^^^^^^^^^^^^^^^^^^^^^^^ expected `Relation<Author, _, _>`, found `Relation<Article, Author, ToOne>`
+   |                   ------------------ ^^^^^^^^^^^^^^^^^^^^^^^^ the trait `From<Relation<Article, Author, ToOne>>` is not implemented for `QueryRelation<Author, _, _>`
    |                   |
-   |                   arguments to this method are incorrect
+   |                   required by a bound introduced by this call
    |
-   = note: expected struct `Relation<Author, _, _>`
-              found struct `Relation<Article, Author, ToOne>`
-note: method defined here
+help: the following other types implement trait `From<T>`
+  --> $WORKSPACE/crates/sql-orm-core/src/lib.rs
+   |
+   | impl<E: Entity, T: Entity, C> From<Relation<E, T, C>> for QueryRelation<E, T, C> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `QueryRelation<E, T, C>` implements `From<Relation<E, T, C>>`
+...
+   | impl<E: Entity, T: Entity> From<ForeignKeyLink<E, T>> for QueryRelation<E, T, ForeignKeyOnly> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `QueryRelation<E, T, ForeignKeyOnly>` implements `From<ForeignKeyLink<E, T>>`
+   = note: required for `Relation<Article, Author, ToOne>` to implement `Into<QueryRelation<Author, _, _>>`
+note: required by a bound in `sql_orm::DbSetQuery::<E>::where_has_relation`
   --> src/dbset_query.rs
    |
    |     pub fn where_has_relation<J: Entity + SoftDeleteEntity + TenantScopedEntity, C>(
-   |            ^^^^^^^^^^^^^^^^^^
+   |            ------------------ required by a bound in this associated function
+   |         self,
+   |         relation: impl Into<sql_orm_core::QueryRelation<E, J, C>>,
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `DbSetQuery::<E>::where_has_relation`
 
 error[E0599]: no method named `contains` found for struct `sql_orm::Field<E, T>` in the current scope
   --> tests/ui/typed_fields_invalid.rs:25:16

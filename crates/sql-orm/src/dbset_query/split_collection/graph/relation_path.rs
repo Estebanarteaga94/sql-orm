@@ -13,6 +13,69 @@ pub struct Then<A, B> {
 
 type Continuation<'a, J> = &'a mut dyn FnMut(&mut DbSetQueryIncludes<J>) -> Result<(), OrmError>;
 
+/// A relationship usable in a predicate or join. Mode distinguishes a loadable path from a scalar FK.
+pub trait QueryPath<E: Entity, Mode>: Copy {
+    #[doc(hidden)]
+    fn query_joins(
+        self,
+        from: TableRef,
+        kind: JoinType,
+        tenant: Option<&ActiveTenant>,
+        types: Option<&mut ReadOperandTypes>,
+        steps: &mut Vec<(Join, &'static EntityMetadata)>,
+    ) -> Result<TableRef, OrmError>;
+}
+
+#[doc(hidden)]
+pub enum NavigationPathMode {}
+
+impl<E: Entity, P: IncludePath<E>> QueryPath<E, NavigationPathMode> for P {
+    fn query_joins(
+        self,
+        from: TableRef,
+        kind: JoinType,
+        tenant: Option<&ActiveTenant>,
+        types: Option<&mut ReadOperandTypes>,
+        steps: &mut Vec<(Join, &'static EntityMetadata)>,
+    ) -> Result<TableRef, OrmError> {
+        self.joins(from, kind, tenant, types, steps)
+    }
+}
+
+impl<E: Entity, J: Entity + TenantScopedEntity + SoftDeleteEntity>
+    QueryPath<E, sql_orm_core::ForeignKeyOnly> for sql_orm_core::ForeignKeyLink<E, J>
+{
+    fn query_joins(
+        self,
+        from: TableRef,
+        kind: JoinType,
+        tenant: Option<&ActiveTenant>,
+        types: Option<&mut ReadOperandTypes>,
+        steps: &mut Vec<(Join, &'static EntityMetadata)>,
+    ) -> Result<TableRef, OrmError> {
+        let alias = self
+            .alias()
+            .or_else(|| types.is_some().then_some(self.name()));
+        let join = DbSetQuery::<E>::relation_join(from, self.into(), kind, alias)?;
+        push_visible_join::<J>(join, tenant, types, steps)
+    }
+}
+
+fn push_visible_join<J: Entity + TenantScopedEntity + SoftDeleteEntity>(
+    mut join: Join,
+    tenant: Option<&ActiveTenant>,
+    types: Option<&mut ReadOperandTypes>,
+    steps: &mut Vec<(Join, &'static EntityMetadata)>,
+) -> Result<TableRef, OrmError> {
+    let table = join.table;
+    crate::dbset_query::apply_target_policies::<J>(&mut join, tenant)?;
+    if let Some(types) = types {
+        types.bind_join::<J>(table.alias);
+    }
+    steps.push((join, J::metadata()));
+    Ok(table)
+}
+
 /// Navigation paths start at E and end at Target. Each hop retains its cardinality.
 pub trait IncludePath<E: Entity>: Copy {
     type Target: Entity + FromRow + Clone + SoftDeleteEntity + TenantScopedEntity;
@@ -90,20 +153,14 @@ where
         let alias = self
             .alias()
             .or_else(|| types.is_some().then_some(self.name()));
-        let mut join = DbSetQuery::<E>::navigation_join::<J>(from, self.name(), kind, alias)?;
+        let join = DbSetQuery::<E>::navigation_join::<J>(from, self.name(), kind, alias)?;
         if !C::supports(self.metadata().kind) {
             return Err(OrmError::compile(format!(
                 "incompatible cardinality for navigation `{}`",
                 self.name()
             )));
         }
-        let table = join.table;
-        crate::dbset_query::apply_target_policies::<J>(&mut join, tenant)?;
-        if let Some(types) = types {
-            types.bind_join::<J>(alias);
-        }
-        steps.push((join, J::metadata()));
-        Ok(table)
+        push_visible_join::<J>(join, tenant, types, steps)
     }
 }
 
@@ -138,16 +195,16 @@ impl<E: Entity, A: IncludePath<E>, B: IncludePath<A::Target>> IncludePath<E> for
     }
 }
 
-fn relation_steps<E: Entity>(
+fn relation_steps<E: Entity, Mode>(
     from: TableRef,
     joins: &[Join],
     tenant: Option<&ActiveTenant>,
-    path: impl IncludePath<E>,
+    path: impl QueryPath<E, Mode>,
     kind: JoinType,
     types: Option<&mut ReadOperandTypes>,
 ) -> Result<Vec<(Join, &'static EntityMetadata)>, OrmError> {
     let mut steps = Vec::new();
-    path.joins(from, kind, tenant, types, &mut steps)?;
+    path.query_joins(from, kind, tenant, types, &mut steps)?;
     let mut names: std::collections::HashSet<_> = std::iter::once(from)
         .chain(joins.iter().map(|j| j.table))
         .map(|t| t.alias.unwrap_or(t.table).to_ascii_lowercase())
@@ -167,9 +224,9 @@ macro_rules! relation_scope {
     ($builder:ident, $ast:ident) => {
         impl<E: Entity> $builder<E> {
             /// Matches roots by existence along a path. Unaliased paths accept the destination entity’s fields directly.
-            pub fn where_has_path(
+            pub fn where_has_path<Mode>(
                 self,
-                path: impl IncludePath<E>,
+                path: impl QueryPath<E, Mode>,
                 mut filter: Predicate,
             ) -> Result<Self, OrmError> {
                 let steps = relation_steps(
@@ -194,9 +251,9 @@ macro_rules! relation_scope {
                 Ok(self.filter(filter))
             }
 
-            fn join_relation(
+            fn join_relation<Mode>(
                 mut self,
-                path: impl IncludePath<E>,
+                path: impl QueryPath<E, Mode>,
                 kind: JoinType,
             ) -> Result<Self, OrmError> {
                 for (join, _) in relation_steps(
@@ -212,10 +269,16 @@ macro_rules! relation_scope {
                 Ok(self)
             }
 
-            pub fn inner_join_relation(self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+            pub fn inner_join_relation<Mode>(
+                self,
+                path: impl QueryPath<E, Mode>,
+            ) -> Result<Self, OrmError> {
                 self.join_relation(path, JoinType::Inner)
             }
-            pub fn left_join_relation(self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+            pub fn left_join_relation<Mode>(
+                self,
+                path: impl QueryPath<E, Mode>,
+            ) -> Result<Self, OrmError> {
                 self.join_relation(path, JoinType::Left)
             }
         }
@@ -225,9 +288,9 @@ relation_scope!(DbSetQuery, select_query);
 relation_scope!(DbSetGroupedQuery, aggregate_query);
 
 impl<E: Entity> DbSetQueryIncludes<E> {
-    pub fn where_has_path(
+    pub fn where_has_path<Mode>(
         mut self,
-        path: impl IncludePath<E>,
+        path: impl QueryPath<E, Mode>,
         filter: Predicate,
     ) -> Result<Self, OrmError> {
         if self.error.is_some() {
@@ -236,14 +299,20 @@ impl<E: Entity> DbSetQueryIncludes<E> {
         self.query = self.query.where_has_path(path, filter)?;
         Ok(self)
     }
-    pub fn inner_join_relation(mut self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+    pub fn inner_join_relation<Mode>(
+        mut self,
+        path: impl QueryPath<E, Mode>,
+    ) -> Result<Self, OrmError> {
         if self.error.is_some() {
             return Ok(self);
         }
         self.query = self.query.inner_join_relation(path)?;
         Ok(self)
     }
-    pub fn left_join_relation(mut self, path: impl IncludePath<E>) -> Result<Self, OrmError> {
+    pub fn left_join_relation<Mode>(
+        mut self,
+        path: impl QueryPath<E, Mode>,
+    ) -> Result<Self, OrmError> {
         if self.error.is_some() {
             return Ok(self);
         }

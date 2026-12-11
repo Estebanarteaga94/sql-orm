@@ -546,6 +546,59 @@ impl<E: Entity, T: Entity, C> Relation<E, T, C> {
     }
 }
 
+/// Marks the query-only direction of a structured foreign key.
+pub enum ForeignKeyOnly {}
+
+/// A typed scalar foreign key usable in joins and existence predicates.
+pub struct ForeignKeyLink<E: Entity, T: Entity> {
+    descriptor: Relation<E, T, ForeignKeyOnly>,
+    pub metadata: &'static ForeignKeyMetadata,
+}
+
+impl<E: Entity, T: Entity> Copy for ForeignKeyLink<E, T> {}
+impl<E: Entity, T: Entity> Clone for ForeignKeyLink<E, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<E: Entity, T: Entity> ForeignKeyLink<E, T> {
+    #[doc(hidden)]
+    pub const fn new(name: &'static str, metadata: &'static ForeignKeyMetadata) -> Self {
+        Self {
+            descriptor: Relation::new(name),
+            metadata,
+        }
+    }
+    pub const fn aliased(self, alias: &'static str) -> Self {
+        Self {
+            descriptor: self.descriptor.aliased(alias),
+            ..self
+        }
+    }
+    pub const fn alias(self) -> Option<&'static str> {
+        self.descriptor.alias()
+    }
+    pub const fn name(self) -> &'static str {
+        self.descriptor.name()
+    }
+}
+
+/// Source of the correlation columns for a relationship predicate.
+pub enum QueryRelation<E: Entity, T: Entity, C> {
+    Navigation(Relation<E, T, C>),
+    ForeignKey(ForeignKeyLink<E, T>),
+}
+impl<E: Entity, T: Entity, C> From<Relation<E, T, C>> for QueryRelation<E, T, C> {
+    fn from(nav: Relation<E, T, C>) -> Self {
+        Self::Navigation(nav)
+    }
+}
+impl<E: Entity, T: Entity> From<ForeignKeyLink<E, T>> for QueryRelation<E, T, ForeignKeyOnly> {
+    fn from(link: ForeignKeyLink<E, T>) -> Self {
+        Self::ForeignKey(link)
+    }
+}
+
 /// Static column symbol generated for entities and consumed later by the query builder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntityColumn<E: Entity> {

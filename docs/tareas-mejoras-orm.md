@@ -380,6 +380,8 @@ Implementada. La CLI genera la migración de un contexto mixto y la comparación
 - **Aceptación en SQL Server.** Ejecutar la misma consulta con ambos modelos y comparar filas, SQL parametrizado y parámetros. Cubrir filtro escalar por ID, existencia y ausencia por un atributo del destino, y proyección mediante los dos tipos de join. Incluir una FK nula, un destino oculto, dos tenants, un catálogo global y dos FK hacia la misma tabla. Verificar la correlación por el campo correcto y que el filtro de visibilidad de un destino unido por `LEFT JOIN` preserve la raíz.
 - **Aceptación en compilación.** Para ambos modos, un modelo con solo la FK permite esas consultas. Un fixture negativo rechaza `include` sobre el selector de vínculo y su uso como salto de carga en `then`. Otro positivo carga la dirección que sí declara un campo. REL-001 y REL-002 conservan el alcance de materializar `Option` y `Vec`.
 
+- Implementada. `foreign_key_queries::map010_query_parity` compara ambos modos en SQL Server. `query_only_link_invalid` verifica los límites de carga en compilación.
+
 ### MAP-011
 
 **P2 · Habilitar include y then solo en direcciones materializables.**

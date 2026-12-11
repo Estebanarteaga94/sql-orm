@@ -1,6 +1,6 @@
 # Mapeo de entidades desde infraestructura
 
-**MAP-001 a MAP-006 y MAP-009 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
+**MAP-001 a MAP-006, MAP-009 y MAP-010 están implementadas.** Infraestructura puede definir un mapa externo, registrarlo como `MappedDbSet<EmployeeMap>` en el contexto y obtener empleados de dominio con `.first()` y `.all()`.
 
 ## Mapeo manual disponible
 
@@ -194,11 +194,31 @@ builder.belongs_to::<DepartmentMap>()
 
 Al leer los escalares, el materializador generado inicializa una navegación directa opcional en `None`. En el mapa principal se puede usar `factory` para construir el departamento con `employees: Vec::new()`. Para una relación uno a uno, `.unique()` genera el índice único sobre la FK. Si el principal tiene además una referencia singular al dependiente, se declara con `.inverse_one(Department::Employee)` junto a `.unique()`.
 
-MAP-010 cubrirá los joins inferidos y los predicados de existencia por FK incluso sin campos de navegación. MAP-011 cubrirá `include` y `then` en mapas externos. Así, cargar empleados desde departamentos mediante `include(Department::Employees)` requerirá que el dominio tenga la colección y que el mapa declare esa inversa.
+### Consultar por una FK sin navegación
+
+La FK `department_id` genera el selector `EmployeeMap::Department` en el mapa externo. En un modelo con `#[derive(Entity)]` y una FK estructurada hacia `Department`, se usa `Employee::Department`. El nombre procede del campo local. Por ejemplo, `billing_department_id` y `shipping_department_id` generan `BillingDepartment` y `ShippingDepartment`. Si un símbolo ya existe, el derive conserva el existente y añade `Link` al nuevo selector de FK.
+
+```rust,ignore
+let activos = db.employees.query()
+    .where_has(EmployeeMap::Department, Department::active.eq(true))?
+    .all().await?;
+
+let resumen = db.employees.query()
+    .left_join_relation(EmployeeMap::Department.aliased("d"))?
+    .select_as::<EmployeeSummary>((
+        Employee::id.as_("id"),
+        Department::id.aliased("d").as_("department_id"),
+    ))
+    .all().await?;
+```
+
+El ejemplo supone que `Department` tiene una propiedad escalar `active: bool` registrada y que el DTO declara `department_id: Option<i64>`. `where_missing` devuelve las raíces para las que ningún destino visible cumple el predicado, incluidas las que tienen FK nula. `inner_join_relation` exige una coincidencia visible. `left_join_relation` mantiene al empleado y devuelve `None` en la columna del departamento cuando falta esa coincidencia.
+
+El compilador rechaza un selector de FK en `include` o como salto de carga en `then`. MAP-011 cubre la carga desde campos de navegación declarados en mapas externos.
 
 ### Políticas y auditoría en ambos extremos
 
-Cada mapa ya puede configurar las políticas de su propia tabla. Para las relaciones previstas en MAP-009 a MAP-011, el contrato de lectura debe aplicar las políticas en cada extremo. Consultar su departamento con `where_has` también debe respetar las políticas configuradas en el mapa de destino. Con un include singular, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
+Cada mapa ya puede configurar las políticas de su propia tabla. Los predicados de existencia aplican las políticas del destino dentro de la subconsulta. Los joins inferidos las aplican en la cláusula ON. Para la carga singular prevista en MAP-011, un departamento oculto deja la referencia vacía y conserva el empleado visible. Un departamento de catálogo global puede omitir la política de tenant. [Políticas actuales del ORM](entity-policies.md)
 
 [Declaración del vínculo, consultas y materialización por dirección](tareas-mejoras-orm.md#map-009)
 

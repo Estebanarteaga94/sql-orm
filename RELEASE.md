@@ -64,11 +64,4 @@ The macros crate has an optional dependency on the SQL Server compiler for
 - For `pool-bb8`, verify commit and rollback on the pinned connection. [Transaction guarantees](docs/transactions.md#pool-support)
 - For the CLI, verify both the downgrade script and the explicit `--execute` path using a reversible migration and matching checksums. [Migration guide](docs/migrations.md)
 
-## Roadmap for future candidates
-
-The following designs are pending. Move individual capabilities into Unreleased
-when the implementation and its acceptance tests land.
-
-| Capability | Release evidence |
-| --- | --- |
-| Queries over a foreign key without a navigation field | For both derive and external maps, verify `where_has`, `where_missing` and inferred joins. Compile tests must reject `include` and `then` in directions without a loadable field. [MAP-010 acceptance criteria](docs/tareas-mejoras-orm.md#map-010) |
+- The SQL Server release suite compares typed foreign-key queries for derived entities and external maps, including nullable keys, multiple tenants, a global catalog and soft-deleted targets. [Parity test](crates/sql-orm/tests/foreign_key_queries.rs)

@@ -15,6 +15,11 @@ accepts a borrowed `&str`. It returns the same builder shape, including when
 used after a single or collection include. Typed comparisons share the SQL
 compiler and parameter binding path with existing column predicates.
 
+A structured scalar FK such as `department_id` also generates a query-only selector
+(`Employee::Department` for a derived entity or `EmployeeMap::Department` for an external map).
+Pass it to `where_has`, `where_missing`, `inner_join_relation` or `left_join_relation`.
+The scalar column remains available for filtering by ID.
+
 Chain descriptors with `then` to load descendants. A shared prefix is fetched
 once. The loader visits each depth in batches on the same connection and
 attaches the graph after every batch succeeds. `where_has_path` filters roots

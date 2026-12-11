@@ -124,6 +124,7 @@ impl Link {
 #[derive(Default)]
 pub(super) struct Links {
     pub checks: Vec<TokenStream>,
+    pub selectors: Vec<TokenStream>,
     pub declarations: Vec<TokenStream>,
     pub forward_fields: Vec<Ident>,
     pub forward_indices: Vec<usize>,
@@ -141,6 +142,7 @@ impl Links {
         let mut out = Self::default();
         let mut keys = HashSet::new();
         let mut names = HashSet::new();
+        let mut selector_names = HashSet::new();
         let mut inverses = HashSet::new();
         let model_name = &model.segments.last().unwrap().ident;
         for (i, link) in links.iter().enumerate() {
@@ -165,6 +167,13 @@ impl Links {
                     "duplicate foreign key column or constraint name",
                 ));
             }
+            let field_name = field.name.unraw().to_string();
+            let selector = crate::foreign_key_symbol(&field_name, |s| selector_names.contains(s));
+            selector_names.insert(selector.to_string());
+            out.selectors.push(quote! {
+                pub const #selector: ::sql_orm::core::ForeignKeyLink<::sql_orm::core::MappingSource<Self>, ::sql_orm::core::MappingSource<#target>> =
+                    ::sql_orm::core::ForeignKeyLink::new(#field_name, &Self::__SQL_ORM_RELATIONSHIPS[#i].foreign_key);
+            });
             let key = quote!(<#target as ::sql_orm::core::MappedPrimaryKey>);
             let principal = quote!(<#target as ::sql_orm::EntityMapping>::Model);
             out.checks.push(quote! {
