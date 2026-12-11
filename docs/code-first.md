@@ -2,7 +2,11 @@
 
 `sql-orm` treats Rust code as the source of truth for the model. Entities, policies, relationships, and contexts are declared in Rust and expanded into static metadata by proc macros.
 
-See also [Core concepts](core-concepts.md). The [external mapping proposal](mapeo-externo-de-entidades.md) describes a planned alternative for domain types declared in a separate crate.
+## Choose where the mapping lives
+
+With `#[derive(Entity)]`, attributes on the struct declare its table, keys and navigation fields. Register it as `DbSet<User>`. This is the approach used by the published rc.2 quickstart.
+
+On `main`, infrastructure can instead declare `#[entity_mapping(Employee, writable)]` on an `impl EntityConfiguration<Employee> for EmployeeMap`. Register `MappedDbSet<EmployeeMap>` in the same context as existing derived sets. A query returns domain values such as `Vec<Employee>`; the domain crate needs no ORM dependency. The configuration supplies the mapped fields. A public getter and a factory can read and reconstruct private state. Both kinds of set contribute to the context's migration snapshot. [Working mixed context](../examples/external-mapping/src/lib.rs) · [Adoption guide](../examples/external-mapping/README.md)
 
 ## Entity
 

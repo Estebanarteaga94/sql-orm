@@ -13,7 +13,7 @@ The current implementation supports:
 
 - `belongs_to` single navigation metadata and eager loading.
 - `has_one` single navigation metadata and eager loading.
-- `has_many` collection navigation metadata and join-based eager loading.
+- `has_many` collection navigation metadata and batched or joined eager loading.
 - explicit collection loading from a materialized entity or `Tracked<T>`.
 - table aliases for repeated joins and self-joins.
 - navigation join inference from `EntityMetadata.navigations`.
@@ -31,6 +31,10 @@ The current implementation intentionally does not support:
 - stable graph tracking or relationship identity semantics beyond simple-FK
   relationship commands and reusing already tracked related snapshots during
   navigation materialization.
+
+## Relationships without navigation fields
+
+A structured foreign key is enough to create a database constraint and query for matching or missing related rows. A navigation field adds a place to store the loaded model and a selector for `include` in that direction. For example, an external `Department` with `employees: Vec<Employee>` can load `Department::Employees` even when an employee stores only `department_id`. The inverse collection is declared with `.inverse_many(Department::Employees)` on the employee's FK configuration. [Domain fields](../examples/external-mapping/domain/src/lib.rs) · [Relationship declaration](../examples/external-mapping/src/lib.rs)
 
 ## Native navigation fields
 

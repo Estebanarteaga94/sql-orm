@@ -23,23 +23,10 @@
 
 `sql-orm` is a code-first ORM for Rust applications that use Microsoft SQL Server.
 
-It lets you define your database model using Rust structs, derive metadata from those structs, build typed queries, generate SQL Server-specific SQL, run migrations, and execute everything through Tiberius.
+A `DbContext` gives your application a typed set for each table. On `main`, you can derive `Entity` on a Rust struct or keep the domain crate independent and declare its table, keys and relationships in an infrastructure crate. Both approaches build parameterized SQL for SQL Server, materialize Rust values and contribute to the same migration snapshot.
 
-```text
-Rust structs
-    ↓
-Entity metadata
-    ↓
-Query AST
-    ↓
-SQL Server SQL
-    ↓
-Tiberius
-    ↓
-Entity / DTO
-```
-
-The goal is to keep application code strongly typed, expressive, and close to your domain while still producing real parameterized SQL Server SQL.
+- **Start with a published package.** The quickstart uses `0.2.0-rc.2` and walks through creating a table, inserting a row and reading it back. [Published quickstart](docs/quickstart.md)
+- **Start with the API on main.** The directory example depends on this checkout by path. It applies a migration for a mixed context, inserts a department with its employees and saves an edit to one employee. [Runnable external mapping example](examples/external-mapping/README.md)
 
 ---
 
@@ -114,6 +101,15 @@ With optional `bb8` pooling support:
 [dependencies]
 sql-orm = { version = "0.2.0-rc.2", features = ["pool-bb8"] }
 ```
+
+To use the API described here for `main` in another Cargo project, pin the integrated revision:
+
+```toml
+[dependencies]
+sql-orm = { git = "https://github.com/Estebanarteaga94/sql-orm", rev = "6af6893ec7f0a88b92fb319b253d14169d1551a2" }
+```
+
+Use the CLI from the same revision when generating migrations for external maps. The directory example shows how to run both components from a checkout. [Example commands](examples/external-mapping/README.md)
 
 Import the prelude:
 
@@ -247,6 +243,21 @@ order with `take(n)`. To have SQL Server return at most one ordered row on
 that version, use `.order_by(User::id.asc()).take(1).first()`. The development
 version adds a SQL limit to `first()` itself. [Rust and SQL examples](docs/query-builder.md#read-guarantees-by-version) · [Read policies by query path](docs/entity-policies.md#read-policies-by-query-path)
 
+On `main`, a query stays composable after an include. For example, a sales report needs the first page of orders containing a product named “shared”, with lines, products and payments loaded for each matching order. The macro expresses both the condition for selecting orders and the paths to load:
+
+```rust
+let orders = query! {
+    from o: Order in (db.orders.query());
+    include o.lines.product, o.payments;
+    where exists o.lines.product as product (product.name == "shared");
+    order by o.id asc;
+    page 1 size 20;
+}
+.all().await?;
+```
+
+The page counts orders. Each matching order carries all its visible lines, including lines for other products. The fluent builder expresses the same operations with `where_has_path`, `include`, `order_by` and `paginate`. [Fluent and macro versions tested together](crates/sql-orm/tests/stage20/nested_paths.rs)
+
 The query builder produces a neutral AST. SQL Server SQL is generated only by `sql-orm-sqlserver`.
 
 ```mermaid
@@ -306,67 +317,47 @@ DTO projections can use:
 
 ## Relationships
 
-Relationships are explicit and metadata-driven.
+On `main`, declare a foreign key for the database relationship and add a navigation field for each direction your application needs to load. An order can expose its lines even when a line stores only the order ID.
 
 ```rust
 use sql_orm::prelude::*;
 
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "users", schema = "dbo")]
-pub struct User {
-    #[orm(primary_key)]
-    pub id: i64,
-
-    pub email: String,
-
-    #[orm(has_many(Post, foreign_key = user_id))]
-    pub posts: Collection<Post>,
+#[derive(Entity, Clone)]
+struct Order {
+    #[orm(primary_key, identity)]
+    id: i64,
+    #[orm(has_many(foreign_key = order_id))]
+    lines: Vec<Line>,
 }
 
-#[derive(Entity, Debug, Clone)]
-#[orm(table = "posts", schema = "dbo")]
-pub struct Post {
-    #[orm(primary_key)]
-    pub id: i64,
-
-    #[orm(foreign_key(entity = User, column = id))]
-    pub user_id: i64,
-
-    pub title: String,
-
-    #[orm(belongs_to(User, foreign_key = user_id))]
-    pub user: Navigation<User>,
+#[derive(Entity, Clone)]
+struct Line {
+    #[orm(primary_key, identity)]
+    id: i64,
+    #[orm(foreign_key(entity = Order, column = id))]
+    order_id: i64,
+    title: String,
 }
 ```
 
-Include a related entity:
-
 ```rust
-let posts = db
-    .posts
-    .query()
-    .include(Post::fields().user)
-    .all()
-    .await?;
-
-let author = posts[0].user.as_ref();
+let orders = db.orders.query()
+    .include(Order::Lines)
+    .order_by(Order::id.asc())
+    .all().await?;
 ```
 
-Include a collection:
+A reference can use `Option<T>` and a collection can use `Vec<T>`. A declared navigation provides the typed selector for `include`; chain `then` for a nested path. A structured foreign key without a navigation still supports existence filters and inferred joins. [Navigation fields and queries](docs/navigation.md) · [External relationships](docs/mapeo-externo-de-entidades.md#relaciones-con-navegaciones-opcionales)
 
-```rust
-let users = db
-    .users
-    .query()
-    .include(User::fields().posts)
-    .all()
-    .await?;
+For writes, choose the operation by when you want SQL to run:
 
-let posts = users[0].posts.as_slice();
-```
+| Intent | Operation on main |
+| --- | --- |
+| Insert an order and its lines immediately | Define a derived `Insertable` input with `#[orm(relation = Order::Lines)]` on the child inputs and call `db.orders.insert(input).await?`. |
+| Stage a new aggregate in the context | Call `db.orders.add_tracked(order)`, then `db.save_changes().await?`. The context propagates the generated parent key to new children. |
+| Edit a loaded child | Load the relevant path with `include(...).first_tracked().await?`, edit the child through the returned handle and call `save_changes()`. |
 
-> [!IMPORTANT]
-> Navigation fields do not trigger hidden database I/O when accessed. Lazy wrappers represent loaded or not-loaded state, but they do not store context or execute SQL by themselves.
+The order example implements all three paths. For external maps, `MappedDbSet::insert` writes a single model; use `add_tracked` with writable maps for a new aggregate. [Order example](crates/sql-orm/examples/order_graph.rs) · [External graph writes](docs/mapeo-externo-de-entidades.md#seguimiento-y-escritura-de-grafos-externos)
 
 ---
 
@@ -440,7 +431,7 @@ Reads and writes on the root entity apply tenant scoping automatically.
 
 ## Raw SQL
 
-Use raw SQL when the query builder does not model the statement you need yet.
+Use `raw::<Dto>()` for SQL supplied at runtime. On `main`, the optional `static-sql` feature also provides `sql!` for supported literal SELECT queries. The macro checks the SQL against a model snapshot during compilation and binds the arguments at execution. [Checked SQL and editor diagnostics](docs/raw-sql.md#using-the-checked-sql-macro)
 
 ```rust
 let rows = db
@@ -612,8 +603,8 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | Area | Current status |
 |---|---|
 | Backend support | SQL Server only |
-| `Tracked<T>` | Stable for explicit single-primary-key tracking |
-| `save_changes()` | Stable for explicit single-primary-key tracking |
+| `Tracked<T>` | Tracks scalar changes for simple or named composite keys on main |
+| `save_changes()` | Persists staged entity changes and supported simple-key graph operations on main |
 | Composite primary keys | DbSet, Active Record and explicit tracking support named composite keys. Graph mutations require simple keys. [Examples](docs/api.md#composite-keys-in-dbset-crud) |
 | Tracking ownership | Pending `Added`, `Modified`, and `Deleted` work is registry-owned after wrapper drop/consume; detached loaded identities can reattach to registry snapshots; one live tracked handle per persisted identity is allowed per context |
 | Relationship graph persistence | In rc.2, persist dependents explicitly. The development branch adds tracked dependent inserts, FK moves and optional removal via `SET NULL` for simple foreign keys. See [when writes occur](docs/api.md#when-writes-occur). |
@@ -637,6 +628,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 | [CLI package](https://crates.io/crates/sql-orm-cli) | Installable migration and database command-line tool |
 | [Core concepts](docs/core-concepts.md) | Repository guide for the mental model and end-to-end flow |
 | [Quickstart](docs/quickstart.md) | Repository guide for connection, CRUD, and query builder |
+| [External mapping](examples/external-mapping/README.md) | Domain models, private fields, infrastructure maps and gradual adoption alongside derive |
 | [Code-first guide](docs/code-first.md) | Repository guide for entities, derives, `DbContext`, and metadata |
 | [Public API](docs/api.md) | Repository guide for the public surface exported from the root crate |
 | [Query builder](docs/query-builder.md) | Repository guide for filters, ordering, pagination, joins, includes, and projections |
@@ -656,23 +648,10 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 
 ## Examples
 
-- [Examples overview](examples/README.md)
-- [Todo app example](examples/todo-app/README.md)
-
-> [!NOTE]
-> Last real SQL Server validation for the `todo-app` smoke flow was run on
-> 2026-05-17 against local `tempdb` with `DATABASE_URL`: fixture setup, ignored
-> smoke test, HTTP read endpoints and migration script apply all passed. Rerun
-> the integration tests and smoke flow before treating a future release
-> candidate as freshly validated.
-
-> [!NOTE]
-> The post-rc.2 relationship tracking runtime matrix was validated against a real SQL
-> Server instance on 2026-06-20 with `SQL_ORM_TEST_CONNECTION_STRING` and
-> `cargo test -p sql-orm --test stage21_graph_runtime`. The passing scenarios
-> covered dependent insert from a tracked relationship mutation, FK move,
-> optional removal as `SET NULL`, required-removal rejection and conflicting
-> assignment rejection.
+- [Published quickstart](docs/quickstart.md) creates a table and exercises CRUD.
+- [Order graph](crates/sql-orm/examples/order_graph.rs) inserts, loads and edits an order with its lines.
+- [External mapping](examples/external-mapping/README.md) keeps domain types independent of the ORM.
+- [Examples overview](examples/README.md) lists the application examples and their setup.
 
 ---
 

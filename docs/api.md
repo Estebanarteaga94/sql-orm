@@ -13,6 +13,19 @@ The root crate concentrates the user API and reexports selected internals for te
 See also [Core concepts](core-concepts.md) and
 [Navigation properties](navigation.md).
 
+## Choose an entry point on main
+
+| Application task | Public API | Result |
+| --- | --- | --- |
+| Query a derived entity or externally mapped domain type | `DbSet<E>::query()` or `MappedDbSet<M>::query()` | A deferred builder. Use `all()` for a list or `first()` for an optional result. |
+| Load related domain objects | `include(Order::Lines.then(Line::Product))` | The root with its declared navigation fields populated. |
+| Test for a related row | `where_has`, `where_missing` | Filters roots through a declared relationship, including a structured FK without a navigation. |
+| Return a report | `select_as::<Dto>(...)` | Rows mapped to the selected DTO. |
+| Save edits to a loaded graph | `first_tracked()` followed by `save_changes()` | Persists tracked changes in the context's unit of work. |
+| Write a literal SELECT against a known schema | `sql!` with the `static-sql` feature | Checks supported SQL against a snapshot during compilation and returns a typed query. |
+
+For the crates.io rc.2 surface, start with the [published quickstart](quickstart.md). For the API on main, see the [external mapping consumer](../examples/external-mapping/README.md) and [query builder](query-builder.md).
+
 ## Public Derives
 
 The following derives are available from the public crate:

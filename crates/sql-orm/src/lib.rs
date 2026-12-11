@@ -1,9 +1,14 @@
 //! Public API surface for the SQL Server code-first ORM.
 //!
-//! Most applications should import [`prelude`] and define entities with the
-//! derive macros re-exported there. The crate root also exposes advanced
-//! modules for users who need direct access to metadata, query ASTs,
-//! migrations, SQL Server compilation, or the Tiberius adapter.
+//! Import [`prelude`] to define a [`DbContext`] and compose typed queries.
+//! Use [`DbSet`] for entities declared with the `Entity` derive. To keep domain
+//! structs in an independent crate, declare an [`entity_mapping`] in infrastructure
+//! and register its [`MappedDbSet`] in the same context.
+//!
+//! Start with `.query()`, add predicates and navigation paths, then execute
+//! `.all().await?` or `.first().await?`. [`query!`] also constructs a deferred
+//! query. Use `first_tracked()` and `save_changes()` when editing a loaded graph.
+//! [`migrate`] provides schema snapshots and migration operations for both mapping styles.
 
 extern crate self as sql_orm;
 

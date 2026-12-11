@@ -5,7 +5,7 @@
 The main flow is:
 
 ```text
-Entity -> Metadata -> Query AST -> SQL Server SQL -> Tiberius -> Row -> Entity
+Derived entity or external map -> Metadata -> Query AST -> SQL Server SQL -> Tiberius -> Row -> Model
 ```
 
 For typed projections and raw SQL, the last step can materialize a DTO instead of the full entity:
@@ -39,7 +39,9 @@ The root crate reexports the public API while preserving the internal boundaries
 
 ## Entities
 
-An entity is a Rust struct that represents a persisted table row. `#[derive(Entity)]` generates:
+An entity is a Rust struct that represents a table row. On main, a separate configuration can map that row to a domain type through its fields or a factory. The context exposes `MappedDbSet<EmployeeMap>`, and an ordinary list query returns `Vec<Employee>`. [Code-first mapping options](code-first.md#choose-where-the-mapping-lives)
+
+For structs mapped in place, `#[derive(Entity)]` generates:
 
 - an implementation of the `Entity` contract,
 - static `EntityMetadata`,
@@ -374,14 +376,13 @@ Implemented policy areas include:
 
 Important limits:
 
-- audit columns are metadata/schema only,
 - audit columns do not become Rust fields on the entity,
 - audit columns do not generate column symbols such as `Todo::created_at`,
 - audited entities expose audit-owned columns through `AuditEntity::audit_policy()`,
 - audit insert/update auto-fill is implemented on the main `DbSet`, Active
   Record and `save_changes()` write paths when an audited entity has missing
   audit-owned values,
-- soft-delete automatic filters apply to the root entity of a `DbSetQuery`, not every joined entity,
+- root queries and navigation loads apply the mapped visibility policies. Manual joins require an explicit predicate for the joined table,
 - raw SQL does not apply policy filters automatically.
 
 ## Current Limits
@@ -395,18 +396,18 @@ For the criteria used to stabilize `Tracked<T>` and `save_changes()`, see
 
 - SQL Server is the only supported database target.
 - Public persistence supports scalar and named composite keys.
-- `Tracked<T>` and `save_changes()` are stable for explicit tracking with simple primary keys.
+- Scalar tracking supports simple and named composite keys. Relationship writes use simple keys. [Tracking and writes](api.md#when-writes-occur)
 - `db.transaction(...)` supports contexts created from a pool when
   `pool-bb8` is enabled by pinning one physical connection for the whole
   closure.
 - Navigation properties are implemented for metadata, inferred explicit joins,
-  single-navigation includes, join-based `has_many` includes, explicit
+  nested includes, batched or joined collection loads, explicit
   `has_many` collection loading, and a validated simple-FK graph-persistence
   slice for tracked relationship mutations.
 - Table aliases are implemented for explicit aliases, repeated joins and
   self-joins; fully automatic alias assignment is not implemented.
 - Typed scalar and grouped aggregate builders are implemented; window
-  functions, rollups, cubes and distinct aggregate APIs are not implemented.
+  functions, rollups and cubes remain outside the grouped builder. Use `count_distinct` for a single expression.
 - Lazy navigation wrappers are state containers only and never query by
   themselves.
 - `migration.rs` is not implemented.

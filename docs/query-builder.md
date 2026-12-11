@@ -5,10 +5,7 @@ The public query builder does not build SQL directly from the root crate. It pro
 See also [Core concepts](core-concepts.md) and
 [Navigation properties](navigation.md).
 
-This guide describes the local `0.2.0-rc.2` implementation reviewed on
-2026-10-17. Corrections and extensions are tracked as QRY-001 through QRY-017
-in [the agent backlog](query-construction-tasks.md).
-Task status is tracked separately. Local changes since that review are identified below.
+This guide describes the public builder on `main`. The version comparison below identifies behavior specific to the published rc.2 package. Start with `.query()`, compose filters, ordering and navigation paths, then execute a terminal such as `.all().await?`. Use an include to populate an entity graph, a projection for a DTO and an existence predicate to select parents by their children. [Complete order example](../crates/sql-orm/examples/order_graph.rs)
 
 ## Migrating relation names
 
