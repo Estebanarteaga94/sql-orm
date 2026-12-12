@@ -66,15 +66,16 @@ ungrouped and grouped reports against the server.
 
 ## Documentation
 
-Documentation should describe implemented behavior accurately. If a claim is not verified in the current repository state, mark it as pending verification or keep it out of public docs.
+For a public change, update the chapter named in the [guide inventory](docs/inventario-guia.md) in the same PR. Use the following sources to decide what the guide can promise.
 
-Keep public docs aligned with:
+| Change | Source of the claim | What to update and verify |
+| --- | --- | --- |
+| Method signature, return type or derive output | Public facade, prelude and generated impl at the target revision | Update rustdoc and the chapter example. For a replacement, give the old and new calls, the dependency for each, and any change to execution or error timing. Compile both sides of the [upgrade example](docs/version-compatibility.md). |
+| Cargo feature or dependency requirement | The affected crate's manifest and the consumer's manifest and lockfile | Show the dependency declaration in the installation or feature chapter. Compile with the documented feature configuration, including any feature forwarded by a consumer derive. |
+| CLI command or flag | Parser and command handler in the matching CLI revision | Update the command in the walkthrough. Run it from the documented working directory and verify the resulting artifacts or database state. |
+| Runtime behavior with the same signature | A fixture that exercises the operation against the supported backend | State the observable result, such as which child rows load or which tenant can update a row. Link the fixture and run the relevant SQL Server check. |
 
-- `README.md`
-- `docs/core-concepts.md`
-- `docs/repository-audit.md`
-- feature guides under `docs/`
-- examples under `examples/`
+Put changes introduced since the latest release under [Unreleased](CHANGELOG.md#unreleased). Keep examples for a published dependency pinned to that package. For changes to the advertised capabilities or starting commands, also update the root README. For a new chapter, add it to the [guide menu](docs/README.md).
 
 ## Git Hygiene
 
@@ -90,7 +91,7 @@ A useful PR should include:
 - a clear problem statement;
 - a small implementation scope;
 - tests or a reason tests are not applicable;
-- documentation updates when public behavior changes;
+- for a public change, the affected chapter, supported dependency or revision, and the command or fixture used to verify the example;
 - notes about any remaining limits or risks.
 
 

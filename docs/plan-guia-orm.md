@@ -93,3 +93,5 @@ Verified revision `6e28527` through the [GitHub reader permalink](https://github
 ### DOC-022
 
 **Integrate maintenance with pull requests and releases.** Depends on DOC-018 and DOC-020. Update contributor and release guidance for changes to signatures, features, CLI commands and behavior. Identify which source determines each versioned fact. Rehearse replacing a method and promoting Unreleased to a tag, checking affected pages, examples and references for users of the previous release.
+
+The [contributor guide](../CONTRIBUTING.md#documentation) identifies the evidence for signatures, features, CLI commands and runtime behavior. The [release checklist](../RELEASE.md#promote-the-guide-to-a-release) covers promotion and previous-version links. In an isolated clone, the obsolete collection call failed on the development dependency. After restoring the replacement, a local rehearsal tag built the guide and compiled both consumers with the rc.2 lockfile and reference links preserved.

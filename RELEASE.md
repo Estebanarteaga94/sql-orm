@@ -21,6 +21,18 @@ Before the first dependent crate is published, `cargo package` / `cargo publish
 `no matching package named ... found`. Publish in dependency order below and
 rerun `cargo publish --dry-run` for each crate immediately before publishing it.
 
+## Promote the guide to a release
+
+1. Compare the candidate commit with the previous release tag. Match the public changes to the [changelog](CHANGELOG.md#unreleased) and the [version matrix](docs/version-compatibility.md). Move entries included in the candidate into its version section and leave later changes under Unreleased. The workspace version alone cannot establish which commits a package contains.
+2. Check the affected chapters, root README, [installation instructions](docs/use-without-downloading.md) and [quickstart](docs/quickstart.md). For example, promoting typed collection includes changes the dependency label for the new call. Keep the old `include_many::<Post>("posts")?` example tied to rc.2, including its tag and version-specific rustdoc link. Maintain existing chapter fragments used by prior release notes.
+3. Before publication, exercise the candidate using a path or pinned Git dependency and the CLI from the same revision. When changing a dependency label in the upgrade chapter, update the label-to-consumer pairing in the [guide example check](.github/scripts/check-guide-examples.py). Keep a locked consumer for each version the walkthrough compares. Run the guide checks below and the affected runtime fixtures.
+4. Once the release artifacts are available, verify the tag resolves to the intended commit and the published crate's `.cargo_vcs_info.json` identifies the packaged source. Confirm the version-specific docs.rs link opens, pin the registry dependency and matching CLI in the released walkthrough, refresh its lockfile, then repeat that walkthrough from an empty project or database. The tagged sources and previous version's guide remain the reference for users staying on that release.
+
+```sh
+uvx --with mkdocs-material==9.6.21 --from mkdocs==1.6.1 mkdocs build --strict
+python3 .github/scripts/check-guide-examples.py
+```
+
 ## Publish Order
 
 ```bash
