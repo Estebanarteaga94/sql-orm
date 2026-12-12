@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Status" src="https://img.shields.io/badge/status-experimental-orange">
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-blue">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-blue">
   <img alt="Database" src="https://img.shields.io/badge/database-SQL%20Server-red">
   <a href="https://crates.io/crates/sql-orm"><img alt="Crates.io" src="https://img.shields.io/crates/v/sql-orm"></a>
   <a href="https://docs.rs/sql-orm"><img alt="Docs.rs" src="https://img.shields.io/docsrs/sql-orm"></a>
@@ -86,9 +86,8 @@ Use `sql-orm` if you want:
 > SQL Server is currently the only supported backend.
 
 > [!WARNING]
-> This project is currently published as the `0.2.0-rc.2` pre-release. That version supports explicit
-> single-key tracking, pooled transactions and migration downgrade. Features added
-> after the tag are listed under [Unreleased](CHANGELOG.md#unreleased).
+> Version `0.2.0-rc.3` changes collection includes to typed descriptors and adds external mapping.
+> See the [upgrade examples](docs/version-compatibility.md) before updating from rc.2.
 
 ---
 
@@ -98,14 +97,14 @@ Use the public root crate from crates.io:
 
 ```toml
 [dependencies]
-sql-orm = "0.2.0-rc.2"
+sql-orm = "=0.2.0-rc.3"
 ```
 
 With optional `bb8` pooling support:
 
 ```toml
 [dependencies]
-sql-orm = { version = "0.2.0-rc.2", features = ["pool-bb8"] }
+sql-orm = { version = "=0.2.0-rc.3", features = ["pool-bb8"] }
 ```
 
 To use the API described here for `main` in another Cargo project, pin the integrated revision:
@@ -126,7 +125,7 @@ use sql_orm::prelude::*;
 Install the migration CLI from crates.io when you need migration commands:
 
 ```bash
-cargo install sql-orm-cli --version '=0.2.0-rc.2' --locked
+cargo install sql-orm-cli --version '=0.2.0-rc.3' --locked
 ```
 
 <details>
@@ -641,7 +640,7 @@ See [docs/stability-audit.md](docs/stability-audit.md) for the updated stability
 
 ## Documentation
 
-Browse the [ORM guide by topic](docs/README.md) for installation, modeling, queries, writes and operations. Check the [version reference](docs/version-compatibility.md) when upgrading from the published package. For type signatures, open the [published API reference](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/).
+Browse the [ORM guide by topic](docs/README.md) for installation, modeling, queries, writes and operations. Check the [version reference](docs/version-compatibility.md) when upgrading from the published package. For type signatures, open the [published API reference](https://docs.rs/sql-orm/0.2.0-rc.3/sql_orm/).
 
 The workspace crates share this README. The [crate overview](docs/architecture/overview.md#crate-boundaries) identifies the crate responsible for each layer. Contributors can find [design proposals](docs/README.md#design-and-history), [audits](docs/README.md#audits-and-planning) and the [local guide preview](CONTRIBUTING.md#preview-the-guide).
 

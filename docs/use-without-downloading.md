@@ -6,7 +6,9 @@ Choose a dependency source before configuring entities. The [quickstart](quickst
 
 ## crates.io
 
-To reproduce the published example, add these dependencies to a Rust 2024 edition project.
+For a new rc.3 consumer, use `sql-orm = "=0.2.0-rc.3"` and install the matching CLI with `cargo install sql-orm-cli --version '=0.2.0-rc.3' --locked`.
+
+To reproduce the rc.2 quickstart, add these dependencies to a Rust 2024 edition project.
 
 ```toml
 [dependencies]

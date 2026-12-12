@@ -12,9 +12,9 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/Estebanarteaga94/sql-orm"
 homepage = "https://github.com/Estebanarteaga94/sql-orm"
@@ -24,11 +24,11 @@ keywords = ["mssql", "sqlserver", "orm", "tiberius", "database"]
 categories = ["database", "asynchronous"]
 
 [workspace.dependencies]
-sql-orm = { path = "crates/sql-orm", version = "0.2.0-rc.2" }
-sql-orm-core = { path = "crates/sql-orm-core", version = "0.2.0-rc.2" }
-sql-orm-macros = { path = "crates/sql-orm-macros", version = "0.2.0-rc.2" }
-sql-orm-query = { path = "crates/sql-orm-query", version = "0.2.0-rc.2" }
-sql-orm-sqlserver = { path = "crates/sql-orm-sqlserver", version = "0.2.0-rc.2" }
-sql-orm-tiberius = { path = "crates/sql-orm-tiberius", version = "0.2.0-rc.2" }
-sql-orm-migrate = { path = "crates/sql-orm-migrate", version = "0.2.0-rc.2" }
-sql-orm-cli = { path = "crates/sql-orm-cli", version = "0.2.0-rc.2" }
+sql-orm = { path = "crates/sql-orm", version = "0.2.0-rc.3" }
+sql-orm-core = { path = "crates/sql-orm-core", version = "0.2.0-rc.3" }
+sql-orm-macros = { path = "crates/sql-orm-macros", version = "0.2.0-rc.3" }
+sql-orm-query = { path = "crates/sql-orm-query", version = "0.2.0-rc.3" }
+sql-orm-sqlserver = { path = "crates/sql-orm-sqlserver", version = "0.2.0-rc.3" }
+sql-orm-tiberius = { path = "crates/sql-orm-tiberius", version = "0.2.0-rc.3" }
+sql-orm-migrate = { path = "crates/sql-orm-migrate", version = "0.2.0-rc.3" }
+sql-orm-cli = { path = "crates/sql-orm-cli", version = "0.2.0-rc.3" }

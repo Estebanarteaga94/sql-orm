@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "sql-orm"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "sql-orm-core"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -1378,8 +1378,9 @@ dependencies = [
 
 [[package]]
 name = "sql-orm-macros"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
+ "heck",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
@@ -1387,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "sql-orm-migrate"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1396,14 +1397,14 @@ dependencies = [
 
 [[package]]
 name = "sql-orm-query"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "sql-orm-core",
 ]
 
 [[package]]
 name = "sql-orm-sqlserver"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "sql-orm-core",
  "sql-orm-migrate",
@@ -1412,12 +1413,13 @@ dependencies = [
 
 [[package]]
 name = "sql-orm-tiberius"
-version = "0.2.0-rc.2"
+version = "0.2.0-rc.3"
 dependencies = [
  "async-trait",
  "bb8",
  "chrono",
  "futures-io",
+ "futures-util",
  "rust_decimal",
  "sql-orm-core",
  "sql-orm-query",

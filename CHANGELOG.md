@@ -8,6 +8,10 @@ pre-release surfaces.
 
 ## Unreleased
 
+## [0.2.0-rc.3] - 2026-12-11
+
+- The workspace requires Rust 1.88 or later. The CLI uses Rust 2024 let chains.
+
 - Navigation predicates `where_has` and `where_missing` accept nested paths. `include_filtered(path, predicate)` restricts a specific loaded edge. Existing method signatures for fallible joins retain their error timing. [Navigation composition](docs/query-builder.md#navigation-composition-on-main)
 
 - Derived contexts support `entry(&mut entity).load(collection)` for ordinary and tracked entities. For inferred joins, `inner_join_relation` and `left_join_relation` accept navigation paths and structured FKs. Existing loaders and caller-scoped navigation joins retain their behavior. [Migration guide](docs/relationships.md#migrating-existing-calls)

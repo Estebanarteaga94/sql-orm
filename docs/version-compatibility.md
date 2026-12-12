@@ -1,10 +1,10 @@
 # Version compatibility and upgrades
 
-Check the dependency source in your application's `Cargo.lock` before copying a query. The published package and the development checkout both declare `0.2.0-rc.2`. A registry dependency selects the published API. A Git revision or path selects the API in that checkout. For development features, pin the library and CLI together using the [installation guide](use-without-downloading.md). For the published API, consult the [tagged source](https://github.com/Estebanarteaga94/sql-orm/tree/v0.2.0-rc.2) and [versioned rustdoc](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/).
+Check the dependency source in your application's `Cargo.lock` before copying a query. The table compares the `0.2.0-rc.2` and `0.2.0-rc.3` APIs. A registry dependency selects the published API. A Git revision or path selects the API in that checkout. For development features, pin the library and CLI together using the [installation guide](use-without-downloading.md). For the published API, consult the [tagged source](https://github.com/Estebanarteaga94/sql-orm/tree/v0.2.0-rc.2) and [versioned rustdoc](https://docs.rs/sql-orm/0.2.0-rc.2/sql_orm/).
 
 ## Choose the API for your dependency
 
-| Capability | Published 0.2.0-rc.2 | Unreleased on main |
+| Capability | Published 0.2.0-rc.2 | 0.2.0-rc.3 |
 | --- | --- | --- |
 | Model and context | Derive `Entity` and register `DbSet<E>`. | Same path, plus infrastructure-owned mappings and mixed contexts. [External mapping consumer](../examples/external-mapping/README.md) |
 | Read related rows | String navigation names, target type arguments and separate reference and collection builders. | One typed `include`, sibling and nested paths, filtered children, and native `Option<T>` / `Vec<T>` alongside wrappers. [Navigation](navigation.md) |
@@ -29,7 +29,7 @@ let users = db.users.query()
     .all().await?;
 ```
 
-**Unreleased on main**
+**0.2.0-rc.3**
 
 ```rust
 let users = db.users.query()

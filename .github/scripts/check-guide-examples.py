@@ -67,4 +67,4 @@ def check_example(label, consumer):
 
 if __name__ == "__main__":
     check_example("Published 0.2.0-rc.2", "quickstart")
-    check_example("Unreleased on main", "external-mapping")
+    check_example("0.2.0-rc.3", "external-mapping")
