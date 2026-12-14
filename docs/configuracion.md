@@ -50,7 +50,7 @@ impl EntityConfiguration<Employee> for EmployeeMap {
 }
 ```
 
-For a value object such as `Customer::email`, use `b.property(Customer::email).has_conversion(Email::value, Email::new)`. The domain constructor validates text read from SQL Server. A named `ValueConverter` can serve multiple maps. [Configuration and rc.3 equivalent](mapeo-externo-de-entidades.md#map-a-single-column-value-object) · [Run the full Customer workflow](customer-workflow.md)
+For the runnable Customer model, register `b.property(Customer::email).has_converter(EmailConverter).has_max_length(100)`. The converter validates stored text through `Email::new`. On published rc.3, use a string getter and a validating model factory. A property spanning several columns currently needs an infrastructure row and repository mapping. [Customer mappings for both versions](customer-workflow.md) · [Multi-column design decision](multi-column-value-objects.md)
 
 The mapping produces the following schema.
 

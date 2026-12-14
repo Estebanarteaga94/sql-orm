@@ -95,49 +95,20 @@ Register each field and physical column once using direct builder calls. Propert
 
 ## Map a single-column value object
 
-In the development version after rc.3, a domain model can declare `pub email: Email`. Its constructor `Email::new(String) -> Result<Email, InvalidEmail>` validates incoming text, and `Email::value(&self) -> String` returns the text to persist. Infrastructure registers both functions on the property.
+In the development version after rc.3, the [Customer domain crate](../examples/customer/domain/src/lib.rs) defines `email: Email`. Its constructor validates incoming text. Infrastructure registers an `EmailConverter` with `Model = Email` and `Storage = String`. The ORM infers the selector type from the mapping.
 
 ```rust
-#[entity_mapping(Customer, writable)]
-impl EntityConfiguration<Customer> for CustomerMap {
-    fn configure(b: &mut EntityBuilder<Customer>) {
-        b.to_table("customers");
-        b.has_key(Customer::id);
-        b.property(Customer::email)
-            .has_conversion(Email::value, Email::new)
-            .column_name("email_address")
-            .has_max_length(100);
-    }
-}
-
-let customer = Customer { id: 1, email: Email::new("ana@example.org".into())? };
-let saved: Customer = db.customers.insert(&customer).await?;
-```
-
-The encoder's return type determines the SQL storage type. Here the column is `nvarchar(100)`. A full-model write calls the encoder. Reading a row or the result of an insert calls the decoder before constructing the model. A decoder failure returns a mapping error naming the physical column and exposes the domain error through `Error::source`. Decoder errors implement `std::error::Error + Send + Sync + 'static`. A function pair with inferred field type accepts storage operands such as `Customer::email.eq("ana@example.org")`. To pass an `Email` directly, register a named converter or declare the function pair on `property::<Email>(Customer::email)`. [Filtering by a domain value](query-builder.md#filter-by-a-converted-domain-value)
-
-To share a named conversion, implement `ValueConverter` in infrastructure with `Model = Email`, `Storage = String`, and `Error = InvalidEmail`. Implement `encode` and `decode` by delegating to the same domain methods. A second map can register it on a private, optional field.
-
-```rust
-b.property(Contact::email)
+b.has_key(Customer::id).has_default(Sql::new_sequential_id);
+b.property(Customer::email)
     .has_converter(EmailConverter)
-    .getter(Contact::email)
-    .has_max_length(180);
-```
-
-For `Option<Email>`, the ORM maps `None` to SQL NULL and skips the decoder when reading NULL. Each map controls its own column name and length. A model factory receives the decoded domain values and can enforce invariants across several fields or initialize private state. [Domain types](../tests/fixtures/domain/src/lib.rs) · [Converter implementation and SQL Server test](../crates/sql-orm/tests/value_conversion.rs)
-
-On published rc.3, register the storage type explicitly and perform the conversions in an infrastructure getter and factory. For the same two-field Customer the configuration uses `#[entity_mapping(Customer, writable, factory = restore_customer)]` with these registrations:
-
-```rust
-b.has_key::<i64>(Customer::id);
-b.property::<String>(Customer::email)
-    .getter(email_text)
-    .column_name("email_address")
     .has_max_length(100);
 ```
 
-Here `email_text(&Customer) -> String` reads `customer.email.value()`. The factory `restore_customer(id: i64, text: String) -> Result<Customer, OrmError>` calls `Email::new(text)` and translates a validation failure to a mapping error.
+The converter's encoder returns owned text from `email.value()`. Its decoder calls `Email::new` on reads and on the row returned by a write. The column is `nvarchar(100)`. A decoder failure identifies the column and retains the domain error as its source. The same converter can serve multiple mappings, including optional fields: `Option<Email>::None` maps to SQL NULL, and reading NULL skips the decoder. For a function-pair conversion, use `.has_conversion(encode, decode)`. A pair on an inferred property accepts scalar query operands. A named converter or `property::<Email>` with the pair also accepts domain operands. [Customer converter](../examples/customer/src/lib.rs) · [Nullable converter tests](../crates/sql-orm/tests/value_conversion.rs) · [Converted predicates](query-builder.md#filter-by-a-converted-domain-value)
+
+On published rc.3 the same domain model uses an infrastructure getter and a whole-model factory. Register `has_key::<Uuid>(Customer::id)` and `property::<String>(Customer::email).getter(email_text).has_max_length(100)`. The getter returns an owned string. The factory receives all scalar values in registration order, validates the email and preserves the stored active flag. The development version also accepts a whole-model factory when several fields participate in one invariant. [Compiled rc.3 mapping](../examples/customer/rc3/src/lib.rs) · [Create, partially edit and reload a Customer](customer-workflow.md)
+
+For a value that spans several columns, use a scalar infrastructure row and assemble the domain value at the repository boundary. First-class support is deferred. [Money design and SQL example](multi-column-value-objects.md)
 
 <a id="consultas-desde-dbcontext"></a>
 

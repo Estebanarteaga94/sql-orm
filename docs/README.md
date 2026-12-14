@@ -72,6 +72,7 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 
 ## Design and history
 
+- [Mapping Money to two columns](multi-column-value-objects.md)
 - [Query builder design](diseno-constructor-consultas.md)
 - [Query extensions](extensiones-consultas.md)
 

@@ -54,3 +54,5 @@ cargo run --locked --bin customer-storage
 ```
 
 The exporter prints the schema derived from `CustomerDb`. The CLI writes `model_snapshot.json`, `up.sql` and `down.sql`. In the generated table, `id` is a `uniqueidentifier` with `DEFAULT NEWSEQUENTIALID()` and `is_active` is a `bit` with `DEFAULT 1`. [Snapshot exporter](../examples/customer/src/bin/model_snapshot.rs) · [Incremental migrations](migrations.md#change-a-default-constraint-from-the-context)
+
+An email fits one SQL column. For a value such as Money that occupies two, see the [multi-column design decision and current workaround](multi-column-value-objects.md).

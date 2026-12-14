@@ -25,3 +25,5 @@ This inventory compares the `v0.2.0-rc.2` tag with the development API at `ece0c
 The rc.2 release provides `pool-bb8` and the named loaders `include::<T>`, `include_many::<T>` and `include_many_as`. Main uses relationship descriptors, enables `sql!` with `static-sql` and adds `catalog describe` and `catalog check` to the CLI. [rc.2 loaders](https://github.com/Estebanarteaga94/sql-orm/blob/v0.2.0-rc.2/crates/sql-orm/src/dbset_query.rs) · [Development CLI](../crates/sql-orm-cli/src/main.rs)
 
 The menu preserves existing page paths. An **entity** is a model, a **relationship** links rows, and a **navigation** is a field that receives loaded models. Examples use the public Rust identifiers.
+
+The [Money design decision](multi-column-value-objects.md) records the current scalar-row workaround, proposed pair semantics and migration implications.

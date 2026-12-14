@@ -596,6 +596,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Record a worked two-column example, its migration and query implications, and an explicit implementation or deferral decision. This evaluation can proceed independently of shipping the single-column Customer workflow.
 
+**Evaluated.** First-class multi-column mapping is deferred. The [Money design decision](multi-column-value-objects.md) defines the storage pair, query semantics, atomic updates, migration requirements and current workaround.
+
 ## Documentation tasks for Customer mapping and SQL defaults
 
 Update the English chapters alongside each verified implementation. MAP-016 supplies the shared runnable Customer example for these chapters. Keep examples labeled by dependency until a release contains the new API.
@@ -605,6 +607,8 @@ Update the English chapters alongside each verified implementation. MAP-016 supp
 **P1 · Document inferred selectors and value objects.** For MAP-012 and MAP-013, update the [configuration walkthrough](configuracion.md) and [external mapping guide](mapeo-externo-de-entidades.md). Show the same Customer with rc.3's explicit types, getter and factory, then with inferred selectors and a property converter. Explain storage type, nullability, reusable converters and when a whole-model factory still enforces cross-field invariants.
 
 **Acceptance.** Compile the examples against their advertised dependencies. Demonstrate creating an active customer through its domain constructor, reloading an inactive customer and surfacing invalid stored email. After MAP-017, link its multi-column design decision and label its implementation status.
+
+**Documented.** The configuration and external mapping chapters use the [verified Customer workflow](customer-workflow.md) for both dependency versions and link the [multi-column decision](multi-column-value-objects.md).
 
 ### DOC-024
 
