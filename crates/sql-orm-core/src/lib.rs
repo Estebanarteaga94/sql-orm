@@ -1,6 +1,8 @@
 //! Core contracts and shared types for the ORM.
 
 mod configuration;
+pub mod conversion;
+pub use conversion::ValueConverter;
 #[doc(hidden)]
 pub mod field_inference;
 pub use configuration::*;

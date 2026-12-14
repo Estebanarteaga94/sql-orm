@@ -1,3 +1,4 @@
+mod conversion;
 mod relationship;
 use std::collections::HashSet;
 
@@ -48,11 +49,21 @@ impl Parse for Arguments {
 struct Property {
     name: Ident,
     ty: Type,
+    conversion: Option<conversion::Conversion>,
     column: LitStr,
     getter: Option<Path>,
     default: Option<LitStr>,
     key: bool,
     rowversion: bool,
+}
+
+impl Property {
+    fn decode(&self, value: TokenStream) -> TokenStream {
+        match &self.conversion {
+            Some(c) => c.decode(value, &self.column),
+            None => value,
+        }
+    }
 }
 
 fn literal(call: &ExprMethodCall) -> Result<&Lit> {
@@ -111,16 +122,31 @@ fn property(
         return Err(Error::new_spanned(selector, "expected Model::field"));
     }
     let name = segments[1].ident.clone();
-    let ty = match &call.turbofish {
+    let explicit = match &call.turbofish {
         Some(args) => match args.args.first() {
-            Some(GenericArgument::Type(ty)) if args.args.len() == 1 => ty.clone(),
+            Some(GenericArgument::Type(ty)) if args.args.len() == 1 => Some(ty.clone()),
             _ => return Err(Error::new_spanned(args, "expected a single field type")),
         },
-        None => {
-            let inference = quote!(::sql_orm::core::field_inference);
-            let witness = if let Some(call) = options.iter().find(|call| call.method == "getter") {
-                let args = &call.args;
-                quote!(#inference::getter::<#model_path, _>(#args))
+        None => None,
+    };
+    let getter = options
+        .iter()
+        .find(|call| call.method == "getter")
+        .map(|call| match call.args.first() {
+            Some(Expr::Path(path)) if call.args.len() == 1 => Ok(path.path.clone()),
+            _ => Err(Error::new_spanned(call, "expected getter(path)")),
+        })
+        .transpose()?;
+    let conversion = conversion::Conversion::parse(options, explicit.clone())?;
+    let inference = quote!(::sql_orm::core::field_inference);
+    let ty = match (&conversion, explicit) {
+        (None, Some(ty)) => ty,
+        _ => {
+            let witness = if let Some(conversion) = &conversion {
+                let encoded = conversion.encode(&name, getter.as_ref());
+                quote!(#inference::getter::<#model_path, _>(|record| #encoded))
+            } else if let Some(path) = &getter {
+                quote!(#inference::getter::<#model_path, _>(#path))
             } else {
                 quote!(#inference::field::<#model_path, _>(|record| &record.#name))
             };
@@ -132,7 +158,8 @@ fn property(
         name,
         ty,
         column,
-        getter: None,
+        getter,
+        conversion,
         default: None,
         rowversion: false,
         key: call.method == "has_key",
@@ -156,10 +183,7 @@ fn configure_field(
         let args = &call.args;
         match method.to_string().as_str() {
             "column_name" => field.column = string(call)?,
-            "getter" => match args.first() {
-                Some(Expr::Path(path)) if args.len() == 1 => field.getter = Some(path.path.clone()),
-                _ => return Err(Error::new_spanned(call, "expected getter(path)")),
-            },
+            "getter" | "has_conversion" | "has_converter" => {}
             "generated_on_insert" if args.len() == 1 => {
                 expr = quote!(#expr.#method(#args));
             }
@@ -400,9 +424,12 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         let read = |field: &Property| {
             let name = &field.name;
             let ty = &field.ty;
-            let value = match &field.getter {
-                Some(getter) => quote!(#getter(record)),
-                None => quote!(::core::clone::Clone::clone(&record.#name)),
+            let value = if let Some(conversion) = &field.conversion {
+                conversion.encode(name, field.getter.as_ref())
+            } else if let Some(getter) = &field.getter {
+                quote!(#getter(record))
+            } else {
+                quote!(::core::clone::Clone::clone(&record.#name))
             };
             quote!(<#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(#value))
         };
@@ -421,8 +448,9 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
             .filter(|f| f.getter.is_none() && links.iter().any(|link| link.foreign_key == f.name))
             .map(|f| {
                 let (name, ty, col) = (&f.name, &f.ty, &f.column);
+                let decoded = f.decode(quote!(<#ty as ::sql_orm::core::SqlTypeMapping>::from_sql_value(value.value.clone())?));
                 quote!(#col => {
-                    record.#name = <#ty as ::sql_orm::core::SqlTypeMapping>::from_sql_value(value.value.clone())?;
+                    record.#name = #decoded;
                     Ok(())
                 })
             });
@@ -458,7 +486,9 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         let (name, ty, col) = (&f.name, &f.ty, &f.column);
         let rust_name = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
         let column = quote!(&::sql_orm::core::EntityColumn::new(#rust_name, #col));
-        let init = if let Some(getter) = &f.getter {
+        let init = if f.conversion.is_some() {
+            quote!(::sql_orm::MappedField::new(#column))
+        } else if let Some(getter) = &f.getter {
             quote!({ let _: fn(&#model) -> #ty = #getter; ::sql_orm::MappedField::new(#column) })
         } else {
             quote!(::sql_orm::MappedField::mapped(#column, |record| &record.#name))
@@ -498,7 +528,8 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
     });
     let reads = fields.iter().map(|f| {
         let (ty, col) = (&f.ty, &f.column);
-        quote!(::sql_orm::core::Row::get_mapped::<#ty>(row, #col)?)
+        let value = quote!(::sql_orm::core::Row::get_mapped::<#ty>(row, #col)?);
+        f.decode(value)
     });
     let result = if let Some(factory) = args.factory {
         quote!(#factory(#(#reads),*))

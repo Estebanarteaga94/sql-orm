@@ -5,7 +5,9 @@ fn projected_shapes_ui() {
 
 #[test]
 fn inferred_fields_ui() {
-    trybuild::TestCases::new().compile_fail("tests/ui/inferred_fields_invalid.rs");
+    let tests = trybuild::TestCases::new();
+    tests.compile_fail("tests/ui/inferred_fields_invalid.rs");
+    tests.compile_fail("tests/ui/value_conversion_invalid.rs");
 }
 
 #[test]

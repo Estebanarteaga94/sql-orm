@@ -540,6 +540,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Map the same domain `Email` on two entities without adding ORM traits to the domain. Construct public-field models with a converted property automatically. Preserve explicit factories for private state or cross-field invariants. On invalid stored text, return a mapping error identifying the column and carrying the domain error. Cover optional value objects, SQL NULL and incompatible converter signatures.
 
+**Implemented after rc.3.** Configuration supports function pairs and reusable converters, including nullable fields and validating factories. The SQL Server test exercises full-model writes, reads and invalid stored text. [Mapping guide](mapeo-externo-de-entidades.md#map-a-single-column-value-object) · [Tests](../crates/sql-orm/tests/value_conversion.rs)
+
 ### MAP-014
 
 **P2 · Use conversions consistently in queries, writes and tracking.** Depends on MAP-013. Bind `Customer::email.eq(email)` through the same converter used for persistence. Use the storage representation in schema metadata and convert returned rows back into the domain representation.

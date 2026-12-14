@@ -93,6 +93,52 @@ By default the materializer initializes public struct fields. For domain invaria
 
 Register each field and physical column once using direct builder calls. Property options include `column_name`, `getter`, `is_identity`, `has_max_length`, `has_default` and `is_rowversion`. Supported default literals include booleans, integers and strings. Metadata is evaluated once per map.
 
+## Map a single-column value object
+
+In the development version after rc.3, a domain model can declare `pub email: Email`. Its constructor `Email::new(String) -> Result<Email, InvalidEmail>` validates incoming text, and `Email::value(&self) -> String` returns the text to persist. Infrastructure registers both functions on the property.
+
+```rust
+#[entity_mapping(Customer, writable)]
+impl EntityConfiguration<Customer> for CustomerMap {
+    fn configure(b: &mut EntityBuilder<Customer>) {
+        b.to_table("customers");
+        b.has_key(Customer::id);
+        b.property(Customer::email)
+            .has_conversion(Email::value, Email::new)
+            .column_name("email_address")
+            .has_max_length(100);
+    }
+}
+
+let customer = Customer { id: 1, email: Email::new("ana@example.org".into())? };
+let saved: Customer = db.customers.insert(&customer).await?;
+```
+
+The encoder's return type determines the SQL storage type. Here the column is `nvarchar(100)`. A full-model write calls the encoder. Reading a row or the result of an insert calls the decoder before constructing the model. A decoder failure returns a mapping error naming the physical column and exposes the domain error through `Error::source`. Decoder errors implement `std::error::Error + Send + Sync + 'static`. Predicates currently accept the storage representation, for example `Customer::email.eq("ana@example.org")`.
+
+To share a named conversion, implement `ValueConverter` in infrastructure with `Model = Email`, `Storage = String`, and `Error = InvalidEmail`. Implement `encode` and `decode` by delegating to the same domain methods. A second map can register it on a private, optional field.
+
+```rust
+b.property(Contact::email)
+    .has_converter(EmailConverter)
+    .getter(Contact::email)
+    .has_max_length(180);
+```
+
+For `Option<Email>`, the ORM maps `None` to SQL NULL and skips the decoder when reading NULL. Each map controls its own column name and length. A model factory receives the decoded domain values and can enforce invariants across several fields or initialize private state. [Domain types](../tests/fixtures/domain/src/lib.rs) · [Converter implementation and SQL Server test](../crates/sql-orm/tests/value_conversion.rs)
+
+On published rc.3, register the storage type explicitly and perform the conversions in an infrastructure getter and factory. For the same two-field Customer the configuration uses `#[entity_mapping(Customer, writable, factory = restore_customer)]` with these registrations:
+
+```rust
+b.has_key::<i64>(Customer::id);
+b.property::<String>(Customer::email)
+    .getter(email_text)
+    .column_name("email_address")
+    .has_max_length(100);
+```
+
+Here `email_text(&Customer) -> String` reads `customer.email.value()`. The factory `restore_customer(id: i64, text: String) -> Result<Customer, OrmError>` calls `Email::new(text)` and translates a validation failure to a mapping error.
+
 <a id="consultas-desde-dbcontext"></a>
 
 ## Query from a context
@@ -314,4 +360,4 @@ Each map configures its own table. Existence queries apply target policies insid
 
 Separate application crates verify domain independence and `Vec<Employee>` results. Tests compare parameterized SQL and rows with a derived equivalent and exercise scalar writes, policies and snapshots. MAP-008 covers incremental adoption. [Implementation tasks](tareas-mejoras-orm.md#map-001)
 
-For proposed value converters, partial update inputs and the full typed-default catalog, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).
+For proposed domain-value query operands, partial update inputs and the full typed-default catalog, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).

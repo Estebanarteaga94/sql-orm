@@ -1,0 +1,16 @@
+error[E0308]: mismatched types
+  --> tests/ui/value_conversion_invalid.rs:14:43
+   |
+ 9 | #[entity_mapping(Customer)]
+   | --------------------------- arguments to this function are incorrect
+...
+14 |             .has_conversion(Email::value, wrong_decoder);
+   |                                           ^^^^^^^^^^^^^ expected fn pointer, found fn item
+   |
+   = note: expected fn pointer `fn(std::string::String) -> Result<Email, _>`
+                 found fn item `fn(i64) -> Result<Email, InvalidEmail> {wrong_decoder}`
+note: associated function defined here
+  --> $WORKSPACE/crates/sql-orm-core/src/conversion.rs
+   |
+   |     pub fn new(encode: fn(&D) -> S, decode: fn(S) -> Result<D, E>) -> Self {
+   |            ^^^

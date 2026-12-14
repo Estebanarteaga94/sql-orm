@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- External maps can store domain value objects in scalar columns using a pair of conversion functions or a reusable converter. [Value objects](docs/mapeo-externo-de-entidades.md#map-a-single-column-value-object)
+
 - External maps infer built-in scalar types in `property(Model::field)` and `has_key(Model::id)`, including private fields exposed by getters. [External mapping guide](docs/mapeo-externo-de-entidades.md#generate-the-mapping)
 
 - Derived entities and writable external maps support SQL Server-generated UUIDs and UTC timestamps. Mapped sets accept scalar insert inputs that omit defaulted columns. [Insert examples](docs/api.md#database-generated-values-on-insert)

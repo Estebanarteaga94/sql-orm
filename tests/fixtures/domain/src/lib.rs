@@ -78,3 +78,50 @@ pub struct CustomerRecord<Key> {
     pub active: bool,
     pub phone: Option<String>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Email(String);
+
+#[derive(Debug)]
+pub struct InvalidEmail;
+
+impl std::fmt::Display for InvalidEmail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("email requires @")
+    }
+}
+impl std::error::Error for InvalidEmail {}
+
+impl Email {
+    pub fn new(value: String) -> Result<Self, InvalidEmail> {
+        if value.contains('@') {
+            Ok(Self(value))
+        } else {
+            Err(InvalidEmail)
+        }
+    }
+
+    pub fn value(&self) -> String {
+        self.0.clone()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Customer {
+    pub id: i64,
+    pub email: Email,
+}
+
+pub struct Contact {
+    pub id: i64,
+    email: Option<Email>,
+}
+
+impl Contact {
+    pub fn email(&self) -> Option<Email> {
+        self.email.clone()
+    }
+    pub fn restore(id: i64, email: Option<Email>) -> Self {
+        Self { id, email }
+    }
+}
