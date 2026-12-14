@@ -8,7 +8,15 @@ This walkthrough uses the development API on main. Choose [direct CRUD or a trac
 
 ## Server-generated UUIDs
 
-In the development version after rc.3, a tracked parent with a server-generated UUID can start with `Uuid::nil()`. Configure its key with `generated_on_insert(Sql::new_sequential_id)` or the equivalent derive attribute. Register the parent with its children using `add_tracked`. On `save_changes().await?`, the ORM reads the inserted parent, assigns its UUID to the child foreign keys and persists the children. After a confirmed transaction rollback, the pending graph can be saved again. Use the key returned by the successful save. [Insert configuration](api.md#database-generated-values-on-insert) · [SQL Server graph test](../crates/sql-orm/tests/generated_defaults.rs)
+In the development version after rc.3, the tracked Customer example uses `generated_on_insert(Sql::new_sequential_id)` for the parent key and `generated_on_insert(Sql::utc_now)` for its creation time. The child's own `id` is application-assigned. The map registers `CustomerNote::customer_id` as the foreign key and `Customer::Notes` as its inverse collection. [Context migration](migrations.md#change-a-default-constraint-from-the-context) · [Complete maps and SQL Server test](../crates/sql-orm/tests/generated_defaults.rs)
+
+| Step | Parent | Child |
+| --- | --- | --- |
+| Register with `add_tracked` | Starts with `Uuid::nil()` and a placeholder timestamp. | Both its own UUID and its parent FK start as nil in this example. |
+| Await `save_changes()` | The INSERT sends `active` and `note`. SQL Server returns `id` and `created_at` through `OUTPUT INSERTED.*`. | The ORM uses the returned parent ID for `customer_id`. It sends the child's own `id` unchanged. |
+| After commit | The tracked parent exposes its assigned UUID. | Both the stored row and `parent.notes[0]` have `customer_id == parent.id`. The child's primary key is still the explicitly supplied nil UUID. |
+
+This example uses one child. A second child with the same nil primary key would violate uniqueness. Give each application-keyed child its own ID. With immediate **derived** graph insertion, `db.orders.insert(input).await?` returns the order with populated lines, including each line's FK. With a writable **external** map, use `add_tracked` and `save_changes` for the populated graph. [Immediate order input](#run-the-example) · [Rollback and retry](tracking-unit-of-work.md#retry-a-tracked-insert-with-a-generated-key)
 
 ## Run the example
 

@@ -25,6 +25,14 @@ let updated = db.users.update(saved.id, UpdateUser {
 
 **Transaction boundary.** Immediate writes issue SQL inside the current transaction. A result can contain generated keys before the outer transaction commits. For tracked writes, a confirmed rollback restores pending work. See the [order example and rollback results](relaciones-y-escritura-de-grafos.md#what-survives-a-rollback).
 
+## Retry a tracked insert with a generated key
+
+On the development branch, `add_tracked` registers the Customer and its notes in memory. The save sends the parent's insertable scalar values, reads the generated UUID and UTC creation time, and uses that UUID to insert its dependents. An explicit `false` or nullable `None` on the tracked model is still a value sent to SQL Server. Use a scalar insert input when you need to omit a defaulted field. [Actual INSERT columns and returned values](api.md#database-generated-values-on-insert) · [Generate the database constraints](migrations.md#change-a-default-constraint-from-the-context)
+
+The SQL Server regression registers one parent and one note, calls `tx.save_changes().await?` inside an outer transaction and observes two writes. It then returns an error to trigger rollback. After the confirmed rollback, the parent handle again contains its original nil UUID and the notes table is empty. Calling `db.save_changes().await?` on the same context retries both pending writes. The committed note's FK matches the UUID on the parent handle. Keep the key from the successful save. [Tracked Customer regression](../crates/sql-orm/tests/generated_defaults.rs)
+
+An immediate graph insert has a different retry point. If the second child fails validation in SQL Server, the root and its first child roll back together. Submit a corrected input through `insert` to retry. A successful immediate insert already executed its writes, so a subsequent `save_changes()` has zero pending inserts from that call. [Immediate order regression](../crates/sql-orm/tests/stage21_graph_runtime.rs)
+
 ## Edit a converted scalar
 
 With a writable external map, `db.customers.update(&customer).await?` sends the current updatable columns and returns the decoded row. For a name-only edit, `update_input(id, UpdateCustomer { name: Some(name), ..Default::default() }).await?` issues the update immediately and preserves the stored email, phone and active flag. For a tracked edit, load the row with `first_tracked()`, change the domain property, then await `save_changes()`.

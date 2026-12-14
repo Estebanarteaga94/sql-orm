@@ -178,6 +178,17 @@ async fn exercise(db: &CustomerDb, derived_db: &DerivedDb) -> Result<(), OrmErro
     assert!(!first.id.is_nil());
     assert!(first.active);
     assert_eq!(first.note.as_deref(), Some("default note"));
+    let explicit = db
+        .customers
+        .insert_input(CustomerFlags {
+            active: false,
+            note: None,
+        })
+        .await?;
+    assert_ne!(explicit.id, first.id);
+    assert!(!explicit.active);
+    assert_eq!(explicit.note, None);
+    assert!(explicit.created_at > NaiveDateTime::MIN);
     let second = db
         .customers
         .insert(&Customer {

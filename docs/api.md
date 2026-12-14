@@ -72,7 +72,7 @@ b.property(Customer::created_at)
 b.property(Customer::active).has_default(true);
 ```
 
-A derived entity can use `#[orm(primary_key, generated_on_insert = Sql::new_sequential_id)]` on its UUID and `#[orm(generated_on_insert = Sql::utc_now)]` on its timestamp. Both mapping styles export the default expression through column metadata. Apply the corresponding [context migration](migrations.md#recommended-flow) before writing. Use `Sql::new_id` for a random UUID. For an application-assigned UUID, declare an ordinary UUID key and supply its value, including a nil UUID if that is the intended key.
+A derived entity can use `#[orm(primary_key, generated_on_insert = Sql::new_sequential_id)]` on its UUID and `#[orm(generated_on_insert = Sql::utc_now)]` on its timestamp. Both mapping styles export the default expression through column metadata. Generate and apply the [default constraint migration](migrations.md#change-a-default-constraint-from-the-context) before writing. Use `Sql::new_id` for a random UUID. For an application-assigned UUID, declare an ordinary UUID key and supply its value, including a nil UUID if that is the intended key.
 
 An infrastructure-owned insert input lists the scalar values the caller supplies. Given the map above and a table where all other required columns have defaults, the empty input below lets the server choose every value.
 
@@ -86,7 +86,35 @@ assert!(!customer.id.is_nil());
 assert!(customer.active);
 ```
 
-Include an `active: bool` field in a payload to send an explicit `false`. Include a nullable field with value `None` to send SQL NULL. Omit that field entirely to use its database default. With a full model, `insert(&customer)` sends every insertable scalar, including false and NULL. Both calls omit generated columns and return the row read from `OUTPUT INSERTED.*`. [SQL Server example](../crates/sql-orm/tests/generated_defaults.rs)
+The SQL Server fixture uses the table `dbo.derived_customers`. Its defaults are `NEWSEQUENTIALID()` for `id`, `SYSUTCDATETIME()` for `created_at`, `1` for `active` and `N'default note'` for the nullable `note`. The last default is defined in the fixture's table DDL. With the empty input above, the compiler emits:
+
+```sql
+INSERT INTO [dbo].[derived_customers] OUTPUT INSERTED.* DEFAULT VALUES
+```
+
+The returned `Customer` contains the generated UUID and UTC timestamp, `active == true` and `note == Some("default note".into())`. To override the last two defaults, include those properties in the input:
+
+```rust
+#[derive(Insertable)]
+#[orm(mapping = CustomerMap)]
+struct CustomerFlags {
+    active: bool,
+    note: Option<String>,
+}
+
+let saved = db.customers.insert_input(CustomerFlags {
+    active: false,
+    note: None,
+}).await?;
+```
+
+```sql
+INSERT INTO [dbo].[derived_customers] ([active], [note]) OUTPUT INSERTED.* VALUES (@P1, @P2)
+```
+
+Here `@P1` is `false` and `@P2` is a typed SQL NULL. The returned model has `active == false`, `note == None` and fresh server-generated values for `id` and `created_at`. A full-model `insert(&customer)` on this map sends the same two insertable scalar columns, even if the Rust model already contains an ID and timestamp. [Compiler and SQL Server regression](../crates/sql-orm/tests/generated_defaults.rs)
+
+For an **application-assigned UUID**, an ordinary key sends the supplied value. An explicit `Uuid::nil()` is the all-zero UUID and participates in primary-key uniqueness. To support both ownership choices on one column, the [runnable Customer workflow](customer-workflow.md) uses `.has_default(Sql::new_sequential_id)`: a full insert sends the application's UUID, while an input omitting the key requests a database-generated value. For a parent and child written together, see [generated keys in graphs](relaciones-y-escritura-de-grafos.md#server-generated-uuids).
 
 ## Choose an entry point on main
 

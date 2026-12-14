@@ -632,8 +632,12 @@ Update the English chapters alongside each verified implementation. MAP-016 supp
 
 **Acceptance.** Show the actual INSERT columns, returned model and generated parent key in a child's FK. Verify immediate and tracked writes, including rollback and retry. Explain the behavior of an explicit nil UUID on an application-assigned column.
 
+**Documented and verified after rc.3.** The [CRUD guide](api.md#database-generated-values-on-insert) shows the SQL for omitted and explicit values. The [graph](relaciones-y-escritura-de-grafos.md#server-generated-uuids) and [tracking](tracking-unit-of-work.md#retry-a-tracked-insert-with-a-generated-key) guides follow the generated UUID through commit, rollback and retry.
+
 ### DOC-027
 
 **P2 · Publish the versioned Customer walkthrough and verify its links.** Use the runnable fixture from MAP-016 and the chapters from DOC-023 through DOC-026. Add a reader entry to the [guide menu](README.md), link the [version matrix](version-compatibility.md) to the rc.3 workaround and the new examples, and update the [chapter inventory](inventario-guia.md) with the supporting fixtures.
 
 **Acceptance.** Follow links from the menu through mapping, migration, querying and writes. Run the documented consumer on an empty SQL Server database, compile snippets with the dependencies they advertise and build MkDocs in strict mode. Identify the first shipped version per capability when published.
+
+**Verified in the development guide.** The [Customer walkthrough](customer-workflow.md) is reachable from the menu and version matrix. Both the published rc.3 mapping and development consumer ran against a freshly migrated SQL Server database. The rendered links and anchors were checked locally.
