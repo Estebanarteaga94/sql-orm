@@ -109,6 +109,7 @@ jobs:
           done
           "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_ci'
           "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_directory'
+          "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_defaults'
           echo "DIRECTORY_DATABASE_URL=server=tcp:127.0.0.1,1433;database=orm_directory;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
           echo "SQL_ORM_TEST_CONNECTION_STRING=server=tcp:127.0.0.1,1433;database=orm_ci;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
       - name: Verify the published quickstart on the empty database
@@ -125,6 +126,11 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DIRECTORY_DATABASE_URL }}
         run: bash .github/scripts/test-external-mapping.sh
+      - name: Verify context default migrations and downgrade
+        run: |
+          export SQL_ORM_TEST_CONNECTION_STRING="${SQL_ORM_TEST_CONNECTION_STRING/database=orm_ci/database=orm_defaults}"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          cargo test --locked -p sql-orm-cli --bin sql-orm-cli tests::default_migrations::mixed_context_default_migrations_on_sql_server -- --ignored --exact
       - name: Run SQL Server fixtures
         run: bash .github/scripts/test-sqlserver.sh
       - name: Remove SQL Server

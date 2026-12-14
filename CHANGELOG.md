@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Context-generated SQL Server migrations can add, change and remove default constraints on existing columns. Downgrades restore the previous default. [Migration walkthrough](docs/migrations.md#change-a-default-constraint-from-the-context)
+
 - Derived entities and external maps accept typed literal defaults, including exact decimals, Unicode text and binary values. The macros check the SQL storage range, scale and length during compilation. [Default compatibility matrix](docs/code-first.md#literal-defaults-and-storage-limits)
 
 - Writable mapped sets accept partial changesets with domain value objects, nullable edits, composite keys and rowversion checks. [Mapped write inputs](docs/api.md#insert-and-partially-update-an-externally-mapped-model)

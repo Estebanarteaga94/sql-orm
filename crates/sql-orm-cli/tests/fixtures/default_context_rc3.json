@@ -1,0 +1,97 @@
+{
+  "schemas": [
+    {
+      "name": "defaults_test",
+      "tables": [
+        {
+          "name": "accounts",
+          "renamed_from": null,
+          "columns": [
+            {
+              "name": "id",
+              "renamed_from": null,
+              "sql_type": "bigint",
+              "nullable": false,
+              "primary_key": true,
+              "identity": null,
+              "default_sql": null,
+              "computed_sql": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": false,
+              "max_length": null,
+              "precision": null,
+              "scale": null
+            },
+            {
+              "name": "active",
+              "renamed_from": null,
+              "sql_type": "bit",
+              "nullable": false,
+              "primary_key": false,
+              "identity": null,
+              "default_sql": "1",
+              "computed_sql": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": true,
+              "max_length": null,
+              "precision": null,
+              "scale": null
+            }
+          ],
+          "primary_key_name": null,
+          "primary_key_columns": [
+            "id"
+          ],
+          "indexes": [],
+          "foreign_keys": []
+        },
+        {
+          "name": "profiles",
+          "renamed_from": null,
+          "columns": [
+            {
+              "name": "id",
+              "renamed_from": null,
+              "sql_type": "bigint",
+              "nullable": false,
+              "primary_key": true,
+              "identity": null,
+              "default_sql": null,
+              "computed_sql": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": false,
+              "max_length": null,
+              "precision": null,
+              "scale": null
+            },
+            {
+              "name": "active",
+              "renamed_from": null,
+              "sql_type": "bit",
+              "nullable": false,
+              "primary_key": false,
+              "identity": null,
+              "default_sql": "1",
+              "computed_sql": null,
+              "rowversion": false,
+              "insertable": true,
+              "updatable": true,
+              "max_length": null,
+              "precision": null,
+              "scale": null
+            }
+          ],
+          "primary_key_name": null,
+          "primary_key_columns": [
+            "id"
+          ],
+          "indexes": [],
+          "foreign_keys": []
+        }
+      ]
+    }
+  ]
+}

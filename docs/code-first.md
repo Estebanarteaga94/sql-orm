@@ -187,3 +187,5 @@ On the development branch, use the same value in either mapping style. For examp
 | Explicit custom SQL type | `unsafe_default_sql` on a derive | Register the physical type with `unsafe_sql_type` and supply its SQL default explicitly. The application owns compatibility with that type. |
 
 A converted value object's default uses its storage representation. For example, an email mapped to `String` accepts a Unicode string default and its configured length limit. The domain decoder still validates the value when reading a row. [Value object configuration](configuracion.md)
+
+See how these values appear in the snapshot, forward SQL and rollback for a [context-generated default constraint migration](migrations.md#change-a-default-constraint-from-the-context).

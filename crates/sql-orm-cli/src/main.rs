@@ -1181,9 +1181,7 @@ mod tests {
         assert_eq!(down_sql, "DROP SCHEMA [sales];\n");
     }
 
-    #[test]
-    fn run_migration_add_uses_snapshot_exporter_binary_when_provided() {
-        let root = temp_project_root();
+    fn exporter_fixture(root: &Path) -> PathBuf {
         let fixture = root.join("fixture_app");
         let fixture_src = fixture.join("src");
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1204,8 +1202,15 @@ mod tests {
             ),
         )
         .unwrap();
+        fixture
+    }
+
+    #[test]
+    fn run_migration_add_uses_snapshot_exporter_binary_when_provided() {
+        let root = temp_project_root();
+        let fixture = exporter_fixture(&root);
         fs::write(
-            fixture_src.join("main.rs"),
+            fixture.join("src/main.rs"),
             "use sql_orm::prelude::*;\n\n#[derive(Entity, Debug, Clone)]\n#[orm(schema = \"sales\", table = \"customers\")]\nstruct Customer {\n    #[orm(primary_key)]\n    id: i64,\n}\n\n#[derive(DbContext, Debug, Clone)]\nstruct AppDbContext {\n    customers: DbSet<Customer>,\n}\n\nfn main() {\n    print!(\"{}\", sql_orm::model_snapshot_json_from_source::<AppDbContext>().unwrap());\n}\n",
         )
         .unwrap();
@@ -1249,6 +1254,8 @@ mod tests {
         assert!(up_sql.contains("IF SCHEMA_ID(N'sales') IS NULL EXEC(N'CREATE SCHEMA [sales]')"));
         assert!(up_sql.contains("CREATE TABLE [sales].[customers]"));
     }
+
+    mod default_migrations;
 
     #[test]
     fn run_migration_add_loads_previous_snapshot_from_latest_local_migration() {

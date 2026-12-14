@@ -1,8 +1,14 @@
 ---
 source: crates/sql-orm-sqlserver/tests/migration_snapshots.rs
-assertion_line: 64
 expression: render_statements(&sql)
 ---
 ALTER TABLE [sales].[order_lines] ADD [line_total] AS ([unit_price] * [quantity])
 GO
+EXEC sys.sp_executesql N'DECLARE @ddl nvarchar(max);
+SELECT @ddl = N''ALTER TABLE '' + @tbl + N'' DROP CONSTRAINT '' + QUOTENAME(dc.name)
+FROM sys.default_constraints AS dc
+JOIN sys.columns AS c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+WHERE dc.parent_object_id = OBJECT_ID(@tbl) AND c.name = @col;
+IF @ddl IS NOT NULL EXEC sys.sp_executesql @ddl',
+N'@tbl nvarchar(517), @col sysname', @tbl = N'[sales].[order_lines]', @col = N'line_total';
 ALTER TABLE [sales].[order_lines] DROP COLUMN [line_total]

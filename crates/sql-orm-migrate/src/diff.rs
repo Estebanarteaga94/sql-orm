@@ -223,7 +223,12 @@ fn renamed_previous_column(previous: &ColumnSnapshot, current: &ColumnSnapshot) 
 
 fn columns_equal_for_diff(previous: &ColumnSnapshot, current: &ColumnSnapshot) -> bool {
     let mut normalized_current = current.clone();
-    normalized_current.renamed_from = None;
+    // Write behavior and rename hints do not change the physical column.
+    normalized_current.insertable = previous.insertable;
+    normalized_current.updatable = previous.updatable;
+    normalized_current
+        .renamed_from
+        .clone_from(&previous.renamed_from);
     *previous == normalized_current
 }
 

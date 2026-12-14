@@ -137,36 +137,75 @@ fn compile_rename_column(operation: &RenameColumn) -> Result<String, OrmError> {
 }
 
 fn compile_drop_column(operation: &DropColumn) -> Result<String, OrmError> {
+    let table = quote_qualified_identifier(&operation.schema_name, &operation.table_name)?;
+    let column = quote_identifier(&operation.column_name)?;
+    let drop_default = drop_default_constraint(&table, &operation.column_name);
     Ok(format!(
-        "ALTER TABLE {} DROP COLUMN {}",
-        quote_qualified_identifier(&operation.schema_name, &operation.table_name)?,
-        crate::quote_identifier(&operation.column_name)?,
+        "{drop_default};\nALTER TABLE {table} DROP COLUMN {column}"
     ))
 }
 
+// SQL Server chooses the name for inline defaults. Resolve the binding by
+// object and column so migrations also work with explicitly named constraints.
+// sp_executesql scopes the variable to one operation in a multi-column batch.
+fn drop_default_constraint(quoted_table: &str, column: &str) -> String {
+    let table = quote_sql_string_literal(quoted_table);
+    let column = quote_sql_string_literal(column);
+    format!(
+        "EXEC sys.sp_executesql N'DECLARE @ddl nvarchar(max);\n\
+         SELECT @ddl = N''ALTER TABLE '' + @tbl + N'' DROP CONSTRAINT '' + QUOTENAME(dc.name)\n\
+         FROM sys.default_constraints AS dc\n\
+         JOIN sys.columns AS c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id\n\
+         WHERE dc.parent_object_id = OBJECT_ID(@tbl) AND c.name = @col;\n\
+         IF @ddl IS NOT NULL EXEC sys.sp_executesql @ddl',\n\
+         N'@tbl nvarchar(517), @col sysname', @tbl = {table}, @col = {column}"
+    )
+}
+
 fn compile_alter_column(operation: &AlterColumn) -> Result<String, OrmError> {
-    if operation.previous.name != operation.next.name {
+    let previous = &operation.previous;
+    let next = &operation.next;
+    if previous.name != next.name {
         return Err(OrmError::migration(
             "SQL Server alter column compilation does not support renaming columns",
         ));
     }
-
-    if operation.previous.default_sql != operation.next.default_sql
-        || operation.previous.computed_sql != operation.next.computed_sql
-        || operation.previous.identity != operation.next.identity
-        || operation.previous.primary_key != operation.next.primary_key
-        || operation.previous.rowversion != operation.next.rowversion
+    if previous.computed_sql != next.computed_sql
+        || previous.identity != next.identity
+        || previous.primary_key != next.primary_key
+        || previous.rowversion != next.rowversion
     {
         return Err(OrmError::migration(
-            "SQL Server alter column compilation only supports type and nullability changes in this stage",
+            "SQL Server ALTER COLUMN supports changes to storage, nullability and default constraints",
         ));
     }
 
-    Ok(format!(
-        "ALTER TABLE {} ALTER COLUMN {}",
-        quote_qualified_identifier(&operation.schema_name, &operation.table_name)?,
-        compile_alter_column_definition(&operation.next)?,
-    ))
+    let table = quote_qualified_identifier(&operation.schema_name, &operation.table_name)?;
+    let definition = compile_alter_column_definition(next)?;
+    let storage_changed =
+        render_sql_type(previous) != render_sql_type(next) || previous.nullable != next.nullable;
+    let rebind_default = storage_changed || previous.default_sql != next.default_sql;
+    let mut statements = Vec::new();
+    if previous.default_sql.is_some() && rebind_default {
+        statements.push(drop_default_constraint(&table, &next.name));
+    }
+    if storage_changed {
+        statements.push(format!("ALTER TABLE {table} ALTER COLUMN {definition}"));
+    }
+    if let Some(default) = &next.default_sql
+        && rebind_default
+    {
+        if next.identity.is_some() {
+            return Err(OrmError::migration(
+                "an identity column cannot have a default constraint",
+            ));
+        }
+        let column = quote_identifier(&next.name)?;
+        statements.push(format!(
+            "ALTER TABLE {table} ADD DEFAULT {default} FOR {column}"
+        ));
+    }
+    Ok(statements.join(";\n"))
 }
 
 fn compile_create_index(operation: &CreateIndex) -> Result<String, OrmError> {
@@ -372,7 +411,7 @@ fn render_sql_type(column: &ColumnSnapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::SqlServerCompiler;
-    use sql_orm_core::{IdentityMetadata, OrmErrorKind, ReferentialAction, SqlServerType};
+    use sql_orm_core::{IdentityMetadata, ReferentialAction, SqlServerType};
     use sql_orm_migrate::{
         AddColumn, AddForeignKey, AlterColumn, ColumnSnapshot, CreateIndex, CreateSchema,
         CreateTable, DropColumn, DropForeignKey, DropIndex, DropSchema, DropTable,
@@ -479,10 +518,7 @@ mod tests {
             sql[2],
             "ALTER TABLE [sales].[customers] ADD [version] rowversion"
         );
-        assert_eq!(
-            sql[3],
-            "ALTER TABLE [sales].[customers] DROP COLUMN [phone]"
-        );
+        assert!(sql[3].ends_with("ALTER TABLE [sales].[customers] DROP COLUMN [phone]"));
         assert_eq!(sql[4], "DROP TABLE [sales].[customers_archive]");
         assert_eq!(sql[5], "DROP SCHEMA [legacy]");
     }
@@ -498,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unsupported_alter_column_default_changes() {
+    fn adds_default_to_existing_column() {
         let operation = MigrationOperation::AlterColumn(AlterColumn::new(
             "sales",
             "customers",
@@ -534,13 +570,37 @@ mod tests {
             ),
         ));
 
-        let error = SqlServerCompiler::compile_migration_operations(&[operation]).unwrap_err();
-
-        assert_eq!(error.kind(), OrmErrorKind::Migration);
+        let sql = SqlServerCompiler::compile_migration_operations(&[operation]).unwrap();
         assert_eq!(
-            error.message(),
-            "SQL Server alter column compilation only supports type and nullability changes in this stage"
+            sql,
+            ["ALTER TABLE [sales].[customers] ADD DEFAULT 'unknown' FOR [email]"]
         );
+    }
+
+    #[test]
+    fn rebinds_an_unchanged_default_around_a_storage_change() {
+        let previous = ColumnSnapshot::new(
+            "owner's]code",
+            SqlServerType::NVarChar,
+            true,
+            false,
+            None,
+            Some("N'unknown'".into()),
+            None,
+            false,
+            true,
+            true,
+            Some(20),
+            None,
+            None,
+        );
+        let mut next = previous.clone();
+        next.max_length = Some(40);
+        let operation =
+            MigrationOperation::AlterColumn(AlterColumn::new("sales", "accounts", previous, next));
+        let sql = SqlServerCompiler::compile_migration_operations(&[operation]).unwrap();
+        assert!(sql[0].contains("@col = N'owner''s]code'"));
+        assert!(sql[0].ends_with("ALTER TABLE [sales].[accounts] ALTER COLUMN [owner's]]code] nvarchar(40) NULL;\nALTER TABLE [sales].[accounts] ADD DEFAULT N'unknown' FOR [owner's]]code]"));
     }
 
     #[test]
@@ -739,7 +799,7 @@ mod tests {
 
         assert_eq!(
             error.message(),
-            "SQL Server alter column compilation only supports type and nullability changes in this stage"
+            "SQL Server ALTER COLUMN supports changes to storage, nullability and default constraints"
         );
     }
 

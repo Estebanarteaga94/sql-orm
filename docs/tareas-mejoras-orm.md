@@ -572,13 +572,15 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Generate initial and incremental migrations from a mixed `DbContext`. Compare snapshots and DDL for equivalent derived and external columns. Exercise adding, changing and removing a default constraint and rolling back a reversible change. Read a pre-feature snapshot and verify that an equivalent existing default yields an empty diff.
 
+**Implemented after rc.3.** The mixed-context exporter regression generates initial, removal, addition and replacement migrations. The CLI applies them to SQL Server and restores the previous default on downgrade. An rc.3 snapshot with the same SQL produces an empty plan. [Migration walkthrough](migrations.md#change-a-default-constraint-from-the-context)
+
 ### DEF-003
 
 **P2 · Separate a default constraint from database generation on insert.** Depends on DEF-001, DEF-002 and MAP-015. With `has_default(true)`, preserve an explicit `false` and allow an omitted input to use the database default. With `generated_on_insert(Sql::new_sequential_id)`, omit the UUID from the INSERT and return SQL Server's generated key. Keep application-assigned UUIDs supported.
 
 **Acceptance.** Inspect SQL and returned values for application-assigned and database-generated UUIDs, an explicitly supplied nil UUID on an application-assigned column, a generated UTC timestamp, omitted values, explicit false and nullable values. Verify both mapping styles, immediate insert and tracked parent/child insertion. Propagate the returned key to child FKs and check rollback and retry.
 
-**Implemented after rc.3.** Both mapping styles support generated UUID and UTC timestamp columns. Writable external maps accept scalar insert payloads. The SQL Server regression covers parent and child keys, rollback and retry. DEF-001 and DEF-002 track the broader defaults catalog and migration diff coverage. MAP-015 covers converted payloads. [CRUD guide](api.md#database-generated-values-on-insert) · [Regression tests](../crates/sql-orm/tests/generated_defaults.rs)
+**Implemented after rc.3.** Both mapping styles support generated UUID and UTC timestamp columns. Writable external maps accept scalar insert payloads. The SQL Server regression covers parent and child keys, rollback and retry. DEF-001 and DEF-002 cover the defaults catalog and migration diff. MAP-015 covers converted payloads. [CRUD guide](api.md#database-generated-values-on-insert) · [Regression tests](../crates/sql-orm/tests/generated_defaults.rs)
 
 ### MAP-016
 
@@ -615,6 +617,8 @@ Update the English chapters alongside each verified implementation. MAP-016 supp
 **P1 · Document the defaults catalog and context-generated migrations.** For DEF-001 and DEF-002, put the type compatibility matrix in [code-first modeling](code-first.md) and link it from [configuration](configuracion.md). Show the derive and external-map forms with associated constants such as `Sql::utc_now`. In [migrations](migrations.md), generate initial and incremental migrations from the same context and show what happens to the default constraint when changed or removed.
 
 **Acceptance.** Compile a valid default and a type mismatch. Match the documented snapshot, forward SQL and rollback to generated artifacts. Cover old snapshots, converted storage types, nullability and conflicts with identity, computed and rowversion columns.
+
+**Documented after rc.3.** The [type matrix](code-first.md#literal-defaults-and-storage-limits) and [context migration walkthrough](migrations.md#change-a-default-constraint-from-the-context) cover storage validation, generated snapshots and reversible SQL.
 
 ### DOC-026
 

@@ -69,6 +69,38 @@ If the exporter belongs to another Cargo project, add `--manifest-path path/to/C
 
 You can inspect the exact model before creating any migration. From the consumer project run `cargo run --quiet --bin model_snapshot` to print it, or use `sql_orm::model_snapshot_from_source::<AppDb>()` in a Rust test to inspect the typed snapshot. The CLI invokes the exporter itself during `migration add`. An unchanged model produces no schema operations even if you give the migration a new name. [Snapshot API](../crates/sql-orm/src/lib.rs)
 
+## Change a default constraint from the context
+
+On the development branch, the same exporter handles defaults on a derived entity and on an external map. In the following example, `AppDb` registers `DbSet<Account>` and `MappedDbSet<ProfileMap>`. Both tables start with a required `active` column that defaults to true. The domain type of `Profile.active` is `Enabled`. Its converter stores a SQL Server `bit`. [Complete context and converter](../crates/sql-orm-cli/tests/fixtures/default_context.rs) · [Compatible defaults by storage type](code-first.md#literal-defaults-and-storage-limits)
+
+```rust
+// On Account.active
+#[orm(has_default = true)]
+active: bool,
+
+// In ProfileMap::configure
+b.property(Profile::active)
+    .has_conversion(encode, decode)
+    .has_default(true);
+```
+
+1. Run `sql-orm-cli migration add CreateAccounts --snapshot-bin model_snapshot`. The generated snapshot records `"sql_type": "bit"`, `"nullable": false` and `"default_sql": "1"` for both columns. Each `CREATE TABLE` includes `[active] bit NOT NULL DEFAULT 1`.
+2. Remove the field attribute and the map's `.has_default(true)` call. Run `sql-orm-cli migration add RemoveActiveDefault --snapshot-bin model_snapshot`. The new snapshot records `"default_sql": null`. For each column, `up.sql` looks up its constraint in `sys.default_constraints` and drops it by its actual name. Existing values stay in place. Future inserts must supply the required column.
+3. Restore the two defaults and run `sql-orm-cli migration add AddActiveDefault --snapshot-bin model_snapshot`. Each table gets an `ADD DEFAULT 1 FOR [active]` statement.
+4. Change both defaults to `false` and run `sql-orm-cli migration add ChangeActiveDefault --snapshot-bin model_snapshot`. The snapshot now records `"default_sql": "0"`. For each table, the compiler drops the previous constraint before adding the replacement. For `profiles`, the final statement in each direction is shown below.
+
+```sql
+-- up.sql, after dropping the previous constraint
+ALTER TABLE [defaults_test].[profiles] ADD DEFAULT 0 FOR [active];
+
+-- down.sql, after dropping the replacement constraint
+ALTER TABLE [defaults_test].[profiles] ADD DEFAULT 1 FOR [active];
+```
+
+Applying the last migration changes the default for subsequent inserts that omit the column. Downgrading to the `AddActiveDefault` migration ID restores the previous default for subsequent inserts. Rows inserted during either version retain their stored values. Nullable columns also accept an explicit SQL `NULL`.
+
+A snapshot produced by rc.3 with `unsafe_default_sql = "1"` compares equal to the typed `has_default = true` on the same column. The snapshot stores the SQL text, so this also works when an externally mapped bool becomes a domain value object with identical storage. Arbitrary SQL fragments with different spellings are compared as text. [Snapshot exported with rc.3](../crates/sql-orm-cli/tests/fixtures/default_context_rc3.json)
+
 ## Which workflow applies to my version?
 
 | Source | Migration generation and rollback |
