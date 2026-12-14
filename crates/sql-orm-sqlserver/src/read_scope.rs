@@ -20,15 +20,14 @@ impl ReadScope {
                     "SQL Server join compilation requires aliases for repeated table sources",
                 ));
             }
-            if let Some(alias) = join.table.alias {
-                if scope.0[start..]
+            if let Some(alias) = join.table.alias
+                && scope.0[start..]
                     .iter()
                     .any(|source| source.alias.is_some_and(|a| a.eq_ignore_ascii_case(alias)))
-                {
-                    return Err(OrmError::compile(format!(
-                        "duplicate source alias `{alias}`"
-                    )));
-                }
+            {
+                return Err(OrmError::compile(format!(
+                    "duplicate source alias `{alias}`"
+                )));
             }
             scope.0.push(join.table);
             scope.predicate(&join.on)?;

@@ -440,10 +440,9 @@ impl RelationshipReconciliationPlan {
             if let Some(field) = values
                 .iter_mut()
                 .find(|field| field.column_name == assignment.column_name)
+                && (field.value == assignment.value || field.value.is_null())
             {
-                if field.value == assignment.value || field.value.is_null() {
-                    field.value = key.clone();
-                }
+                field.value = key.clone();
             }
             assignment.value = key.clone();
         }

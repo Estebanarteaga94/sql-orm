@@ -188,13 +188,13 @@ impl Link {
                 }
             }
         }
-        if let Some((_, many)) = &inverse {
-            if unique == *many {
-                return Err(Error::new_spanned(
-                    root,
-                    "inverse_one requires unique(), inverse_many requires a non-unique link",
-                ));
-            }
+        if let Some((_, many)) = &inverse
+            && unique == *many
+        {
+            return Err(Error::new_spanned(
+                root,
+                "inverse_one requires unique(), inverse_many requires a non-unique link",
+            ));
         }
         Ok(Self {
             target,

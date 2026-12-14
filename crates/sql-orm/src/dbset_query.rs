@@ -1244,11 +1244,11 @@ fn materialize_prefixed_entity<J: sql_orm_core::GraphEntity>(
 
     for column in J::metadata().columns {
         let projected = prefixed_column_name(&prefix, column.column_name);
-        if let Some(value) = row.try_get(&projected)? {
-            if !value.is_null() {
-                saw_value = true;
-                break;
-            }
+        if let Some(value) = row.try_get(&projected)?
+            && !value.is_null()
+        {
+            saw_value = true;
+            break;
         }
     }
 

@@ -887,18 +887,16 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
     for navigation in &mut navigations {
         if matches!(navigation.wrapper, NavigationWrapperConfig::Native)
             && matches!(navigation.kind, NavigationKindConfig::BelongsTo)
-        {
-            if let Some(principal) = field_foreign_keys
+            && let Some(principal) = field_foreign_keys
                 .get(&navigation.foreign_key_field_name)
                 .and_then(|fk| fk.structured_target.as_ref())
-            {
-                // Let Rust resolve imported and qualified paths. Group setters by the FK target.
-                let target = &navigation.target;
-                target_type_checks.push(quote_spanned! {navigation.foreign_key_field.span()=>
+        {
+            // Let Rust resolve imported and qualified paths. Group setters by the FK target.
+            let target = &navigation.target;
+            target_type_checks.push(quote_spanned! {navigation.foreign_key_field.span()=>
                     const _: ::core::marker::PhantomData<#target> = ::core::marker::PhantomData::<#principal>;
                 });
-                navigation.target = principal.clone();
-            }
+            navigation.target = principal.clone();
         }
         let field = &navigation.field;
         let name = &navigation.symbol;

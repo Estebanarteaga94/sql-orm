@@ -286,9 +286,7 @@ mod function_pairs {
     }
     struct LabelMap;
 
-    fn trim(value: &String) -> String {
-        value.trim().to_owned()
-    }
+    const TRIM: fn(&String) -> String = |value| value.trim().to_owned();
     fn restore(text: String) -> Result<String, InvalidEmail> {
         Ok(text)
     }
@@ -297,7 +295,7 @@ mod function_pairs {
     impl EntityConfiguration<Label> for LabelMap {
         fn configure(b: &mut EntityBuilder<Label>) {
             b.property::<Option<String>>(Label::name)
-                .has_conversion(trim, restore);
+                .has_conversion(TRIM, restore);
         }
     }
 

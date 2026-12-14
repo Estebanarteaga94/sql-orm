@@ -264,22 +264,21 @@ impl<'a> AddedGraph<'a> {
         let nav = P::metadata().navigation(field).expect("derived reference");
         let assignments = if nav.kind == NavigationKind::HasOne {
             let assignments = self.dependent_assignments(parent, id, field)?;
-            if let Some(old) = prior.first() {
-                if Some(old.primary_key_value()?)
+            if let Some(old) = prior.first()
+                && Some(old.primary_key_value()?)
                     != current.first().map(C::primary_key_value).transpose()?
-                {
-                    let unlink = self
-                        .handlers
-                        .get(&TypeId::of::<C>())
-                        .ok_or_else(|| OrmError::compile("missing DbSet for inverse reference"))?
-                        .unlink;
-                    unlink(
-                        self,
-                        id,
-                        ColumnValue::new(assignments[0].column_name, SqlValue::Null),
-                        old,
-                    )?;
-                }
+            {
+                let unlink = self
+                    .handlers
+                    .get(&TypeId::of::<C>())
+                    .ok_or_else(|| OrmError::compile("missing DbSet for inverse reference"))?
+                    .unlink;
+                unlink(
+                    self,
+                    id,
+                    ColumnValue::new(assignments[0].column_name, SqlValue::Null),
+                    old,
+                )?;
             }
             Some(assignments)
         } else {
