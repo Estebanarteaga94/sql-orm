@@ -312,3 +312,5 @@ Each map configures its own table. Existence queries apply target policies insid
 - **Relationships and unit of work.** External descriptors preserve source, target and cardinality. Use `include` and `then` in directions with a materializable field. Derived and external sets share the context's transaction and write ordering. [Graph writes](relaciones-y-escritura-de-grafos.md)
 
 Separate application crates verify domain independence and `Vec<Employee>` results. Tests compare parameterized SQL and rows with a derived equivalent and exercise scalar writes, policies and snapshots. MAP-008 covers incremental adoption. [Implementation tasks](tareas-mejoras-orm.md#map-001)
+
+For proposed field type inference, value converters, mapped write inputs and database-generated UUIDs, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).

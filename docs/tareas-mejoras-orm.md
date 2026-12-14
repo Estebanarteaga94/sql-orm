@@ -503,3 +503,79 @@ The `map010_query_parity` test compares both modes on SQL Server. The `query_onl
 - **Acceptance.** Compile all four direction combinations. Reject query-only links, missing fields and invalid then hops. Verify inverse empty collections, nested paths and visible roots with hidden targets in SQL Server.
 
 Compile fixtures cover all four domain shapes. The `map011_loads_external_navigations` test verifies both directions, nested loads, an empty collection and a hidden target.
+
+## Customer mapping, value objects and typed SQL defaults
+
+**Proposed after 0.2.0-rc.3.** The release supports explicit `property::<T>` and `has_key::<T>`, getters and whole-model factories. A writable map accepts a domain model for scalar CRUD. Its direct update writes the updatable columns. Existing tracked graph writes and the derived `Insertable` and `Changeset` paths provide regression baselines. [Released mapping API](https://github.com/Estebanarteaga94/sql-orm/blob/v0.2.0-rc.3/docs/mapeo-externo-de-entidades.md)
+
+The following is the target syntax. Each task below identifies the part it delivers.
+
+```rust
+#[entity_mapping(Customer, writable)]
+impl EntityConfiguration<Customer> for CustomerMap {
+    fn configure(b: &mut EntityBuilder<Customer>) {
+        b.to_table("customers");
+        b.has_key(Customer::id).generated_on_insert(Sql::new_sequential_id);
+        b.property(Customer::name).has_max_length(100);
+        b.property(Customer::email)
+            .has_conversion(Email::value, Email::new)
+            .has_max_length(100);
+        b.property(Customer::phone).has_max_length(20);
+        b.property(Customer::is_active).has_default(true);
+    }
+}
+```
+
+### MAP-012
+
+**P1 · Infer property and key types from the external model.** Extend MAP-002 and MAP-003 so the consumer can use `Customer::id` and `Customer::name` without repeating their Rust types. Prototype how the generated selector obtains its type across crate boundaries on supported stable Rust. Preserve explicit generic calls and getters for private state.
+
+**Acceptance.** Compile a separate dependency-free domain crate with UUID, string, Boolean, alias and nullable fields. Check that inferred and explicit configurations produce identical metadata, selectors and snapshots. Reject unknown fields, selectors from another model and incompatible options at the configuration call.
+
+### MAP-013
+
+**P1 · Map a single-column value object in both directions.** Build on MAP-012. Accept a borrowed model-value encoder and fallible storage-value decoder through `has_conversion(Email::value, Email::new)`. Allow infrastructure to register a reusable converter, for example `has_converter(EmailConverter)`. Infer the storage type from the conversion signatures. Keep length, column name and nullability specific to each property.
+
+**Acceptance.** Map the same domain `Email` on two entities without adding ORM traits to the domain. Construct public-field models with a converted property automatically. Preserve explicit factories for private state or cross-field invariants. On invalid stored text, return a mapping error identifying the column and carrying the domain error. Cover optional value objects, SQL NULL and incompatible converter signatures.
+
+### MAP-014
+
+**P2 · Use conversions consistently in queries, writes and tracking.** Depends on MAP-013. Bind `Customer::email.eq(email)` through the same converter used for persistence. Use the storage representation in schema metadata and convert returned rows back into the domain representation.
+
+**Acceptance.** On SQL Server, insert, filter, update directly and edit through tracking using an `Email`. Check the bound text, column length and decoded result. Reload an inactive customer and preserve its stored status. Verify that rejecting returned data rolls back the write, including inside an existing transaction.
+
+### MAP-015
+
+**P2 · Accept insert inputs and partial update inputs on mapped sets.** Extend MAP-005 using the existing insert and changeset validation rules. Support an infrastructure-owned `NewCustomer` that omits a server-generated key and an `UpdateCustomer` that supplies only the requested edits. Keep direct full-model CRUD and tracked writes available. Apply conversions from MAP-013 to payload fields.
+
+**Acceptance.** A name-only update preserves the stored phone, email and active flag. Distinguish an omitted nullable field from an explicit NULL. Reject writes to protected fields and verify tenant, audit and rowversion behavior. Compare returned domain values with full-model writes. Document when each call sends SQL.
+
+### DEF-001
+
+**P1 · Define the shared catalog of typed defaults.** Represent constants and supported SQL Server expressions as structured metadata shared by derive and external configurations. Expose parameterless expressions as associated constants such as `Sql::utc_now`, `Sql::new_id` and `Sql::new_sequential_id`. Reserve parentheses for operations that take arguments.
+
+**Acceptance.** Document and test the compatibility matrix for every current SQL Server type: integer widths, bit, decimal, money, float, UUID, date, time, datetime2, datetimeoffset, Unicode text, binary, rowversion and custom types. Include nullable columns, numeric bounds and precision, and the policy for explicitly registered custom types. Reject incompatible expression/column pairs and conflicts with identity, computed or rowversion columns. Preserve existing literal defaults and explicitly marked SQL fragments.
+
+### DEF-002
+
+**P1 · Compile typed defaults into context-generated migrations.** Depends on DEF-001. Accept the catalog in entity derives and external maps. Lower both to the same SQL Server DDL. Validate default constants for converted properties against their storage type with MAP-013.
+
+**Acceptance.** Generate initial and incremental migrations from a mixed `DbContext`. Compare snapshots and DDL for equivalent derived and external columns. Exercise adding, changing and removing a default constraint and rolling back a reversible change. Read a pre-feature snapshot and verify that an equivalent existing default yields an empty diff.
+
+### DEF-003
+
+**P2 · Separate a default constraint from database generation on insert.** Depends on DEF-001, DEF-002 and MAP-015. With `has_default(true)`, preserve an explicit `false` and allow an omitted input to use the database default. With `generated_on_insert(Sql::new_sequential_id)`, omit the UUID from the INSERT and return SQL Server's generated key. Keep application-assigned UUIDs supported.
+
+**Acceptance.** Inspect SQL and returned values for application-assigned and database-generated UUIDs, an explicitly supplied nil UUID on an application-assigned column, a generated UTC timestamp, omitted values, explicit false and nullable values. Verify both mapping styles, immediate insert and tracked parent/child insertion. Propagate the returned key to child FKs and check rollback and retry.
+
+### MAP-016
+
+**P2 · Document and validate the complete Customer workflow.** Depends on MAP-014, MAP-015 and DEF-003. Use a runnable consumer with separate domain and infrastructure crates. Show creation with `Email::new`, both UUID ownership choices, persistence, querying by email, partial editing and rehydration. Show the rc.3 getter/factory equivalent for readers on that release.
+
+**Acceptance.** Build the consumer, generate migrations from its context and execute it against an empty SQL Server database. Add English examples to the modeling, external mapping, writes, migrations and upgrade chapters. Verify strict site navigation, compile the advertised snippets and identify the first release that ships each API.
+
+### MAP-017
+
+**P3 · Evaluate multi-column value objects separately.** Follow MAP-013 with a design for `Money { amount, currency }`. Define column ownership, all-null and partially-null rows, constructor validation, comparison semantics and atomic updates before scheduling implementation.
+
+**Acceptance.** Record a worked two-column example, its migration and query implications, and an explicit implementation or deferral decision. This evaluation can proceed independently of shipping the single-column Customer workflow.
