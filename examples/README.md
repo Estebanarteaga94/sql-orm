@@ -6,6 +6,8 @@ This directory contains runnable examples for `sql-orm`.
 
 - [Published quickstart](../docs/quickstart.md) walks through the [rc.2 consumer](quickstart/src/main.rs), its first migration and CRUD operations.
 
+- [Customer workflow](../docs/customer-workflow.md) runs a domain value object through inserts, a partial update and a query, with a separate mapping for published rc.3.
+
 - [External mapping](external-mapping/README.md) maps a dependency-free domain crate, migrates a mixed context and edits a tracked department with its employees.
 
 - [Order graph](../crates/sql-orm/examples/order_graph.rs) creates an order with its lines through both write APIs, edits a filtered collection and explicitly deletes a line. [Run the example](../docs/relaciones-y-escritura-de-grafos.md#run-the-example)

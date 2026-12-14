@@ -16,6 +16,8 @@ Check the dependency source in your application's `Cargo.lock` before copying a 
 
 For older applications, `0.1.0` was the experimental baseline. The `0.2.0-rc.1` release documented navigation support, typed aggregation and single-key tracking. The `rc.2` release hardened generated SQL, raw parameters, transactions and migration parsing. The changelog records the package source revisions and detailed changes for those cuts. [Changelog](../CHANGELOG.md)
 
+For a domain-defined email, compare the [published rc.3 getter and factory](customer-workflow.md#map-the-same-domain-on-published-rc3) with the [development converter and typed defaults](customer-workflow.md#map-the-storage-on-the-development-branch). Both examples compile against their respective dependencies.
+
 ## Upgrade a collection read from rc.2
 
 Both examples use the same derived `User` with a `posts: Collection<Post>` navigation. They fetch users with their posts and bound the number of joined rows. The model and terminal can stay as they are.

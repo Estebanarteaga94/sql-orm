@@ -588,6 +588,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Build the consumer, generate migrations from its context and execute it against an empty SQL Server database. Use this fixture as the source for [DOC-023 through DOC-027](#documentation-tasks-for-customer-mapping-and-sql-defaults), which own the chapter updates and version checks.
 
+**Implemented after rc.3.** The [Customer workflow](customer-workflow.md) builds one domain crate against two infrastructure mappings and exercises both UUID insert paths on SQL Server.
+
 ### MAP-017
 
 **P3 · Evaluate multi-column value objects separately.** Follow MAP-013 with a design for `Money { amount, currency }`. Define column ownership, all-null and partially-null rows, constructor validation, comparison semantics and atomic updates before scheduling implementation.

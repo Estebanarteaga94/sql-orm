@@ -110,6 +110,7 @@ jobs:
           "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_ci'
           "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_directory'
           "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_defaults'
+          "${sqlcmd[@]}" -Q 'CREATE DATABASE orm_customer'
           echo "DIRECTORY_DATABASE_URL=server=tcp:127.0.0.1,1433;database=orm_directory;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
           echo "SQL_ORM_TEST_CONNECTION_STRING=server=tcp:127.0.0.1,1433;database=orm_ci;user=sa;password=$MSSQL_SA_PASSWORD;TrustServerCertificate=true" >> "$GITHUB_ENV"
       - name: Verify the published quickstart on the empty database
@@ -126,6 +127,10 @@ jobs:
         env:
           DATABASE_URL: ${{ env.DIRECTORY_DATABASE_URL }}
         run: bash .github/scripts/test-external-mapping.sh
+      - name: Run the Customer workflow against both ORM versions
+        run: |
+          export DATABASE_URL="${SQL_ORM_TEST_CONNECTION_STRING/database=orm_ci/database=orm_customer}"
+          bash .github/scripts/test-customer-workflow.sh
       - name: Verify context default migrations and downgrade
         run: |
           export SQL_ORM_TEST_CONNECTION_STRING="${SQL_ORM_TEST_CONNECTION_STRING/database=orm_ci/database=orm_defaults}"

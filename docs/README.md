@@ -30,6 +30,7 @@ The published quickstart uses `0.2.0-rc.2`. Pages marked `main` describe the dev
 - [Entity and context configuration](configuracion.md)
 - [Code-first models and schema](code-first.md)
 - [External domain mapping](mapeo-externo-de-entidades.md)
+- [Persist a Customer with an Email value object](customer-workflow.md)
 - [Foreign keys and relationship directions](relationships.md)
 
 <a id="consultar"></a>

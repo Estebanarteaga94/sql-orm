@@ -1,0 +1,16 @@
+[package]
+name = "customer-rc3"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+pool-bb8 = ["sql-orm/pool-bb8"]
+
+[dependencies]
+customer-domain.workspace = true
+sql-orm = "=0.2.0-rc.3"
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

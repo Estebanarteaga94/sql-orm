@@ -50,7 +50,7 @@ impl EntityConfiguration<Employee> for EmployeeMap {
 }
 ```
 
-For a value object such as `Customer::email`, use `b.property(Customer::email).has_conversion(Email::value, Email::new)`. The domain constructor validates text read from SQL Server. A named `ValueConverter` can serve multiple maps. [Configuration and rc.3 equivalent](mapeo-externo-de-entidades.md#map-a-single-column-value-object)
+For a value object such as `Customer::email`, use `b.property(Customer::email).has_conversion(Email::value, Email::new)`. The domain constructor validates text read from SQL Server. A named `ValueConverter` can serve multiple maps. [Configuration and rc.3 equivalent](mapeo-externo-de-entidades.md#map-a-single-column-value-object) · [Run the full Customer workflow](customer-workflow.md)
 
 The mapping produces the following schema.
 

@@ -361,4 +361,4 @@ Each map configures its own table. Existence queries apply target policies insid
 
 Separate application crates verify domain independence and `Vec<Employee>` results. Tests compare parameterized SQL and rows with a derived equivalent and exercise scalar writes, policies and snapshots. MAP-008 covers incremental adoption. [Implementation tasks](tareas-mejoras-orm.md#map-001)
 
-For remaining work on the typed-default catalog and the end-to-end Customer example, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).
+Run the [Customer workflow](customer-workflow.md) to compare the published rc.3 getter and factory with the development converter on the same domain model.
