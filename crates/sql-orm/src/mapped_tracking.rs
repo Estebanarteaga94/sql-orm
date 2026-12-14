@@ -167,11 +167,13 @@ impl<M: TrackingMapping> EntityPersist for MappedRecord<M> {
             ));
         };
         let value = M::column_value(&self.0, key)?;
-        if M::metadata()
-            .column(key)
-            .is_some_and(|c| c.identity.is_some())
-        {
-            if matches!(value, SqlValue::I64(0) | SqlValue::I32(0)) {
+        if M::metadata().column(key).is_some_and(|c| {
+            c.identity.is_some()
+                || (!c.insertable && c.default_sql.is_some() && matches!(value, SqlValue::Uuid(_)))
+        }) {
+            if matches!(value, SqlValue::I64(0) | SqlValue::I32(0))
+                || matches!(value, SqlValue::Uuid(id) if id.is_nil())
+            {
                 Ok(EntityPersistMode::Insert)
             } else {
                 Ok(EntityPersistMode::Update(value))

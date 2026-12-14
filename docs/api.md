@@ -13,6 +13,34 @@ The root crate concentrates the user API and reexports selected internals for te
 See also [Core concepts](core-concepts.md) and
 [Navigation properties](navigation.md).
 
+## Database-generated values on insert
+
+In the development version after rc.3, an external map can give SQL Server ownership of a UUID or creation timestamp. Import `sql_orm::prelude::*` and configure the fields on your writable map.
+
+```rust
+b.has_key::<Uuid>(Customer::id)
+    .generated_on_insert(Sql::new_sequential_id);
+b.property::<NaiveDateTime>(Customer::created_at)
+    .generated_on_insert(Sql::utc_now);
+b.property::<bool>(Customer::active).has_default(true);
+```
+
+A derived entity can use `#[orm(primary_key, generated_on_insert = Sql::new_sequential_id)]` on its UUID and `#[orm(generated_on_insert = Sql::utc_now)]` on its timestamp. Both mapping styles export the default expression through column metadata. Apply the corresponding [context migration](migrations.md#recommended-flow) before writing. Use `Sql::new_id` for a random UUID. For an application-assigned UUID, declare an ordinary UUID key and supply its value, including a nil UUID if that is the intended key.
+
+An infrastructure-owned insert input lists the scalar values the caller supplies. Given the map above and a table where all other required columns have defaults, the empty input below lets the server choose every value.
+
+```rust
+#[derive(Insertable)]
+#[orm(mapping = CustomerMap)]
+struct NewCustomer {}
+
+let customer = db.customers.insert_input(NewCustomer {}).await?;
+assert!(!customer.id.is_nil());
+assert!(customer.active);
+```
+
+Include an `active: bool` field in a payload to send an explicit `false`. Include a nullable field with value `None` to send SQL NULL. Omit that field entirely to use its database default. With a full model, `insert(&customer)` sends every insertable scalar, including false and NULL. Both calls omit generated columns and return the row read from `OUTPUT INSERTED.*`. [SQL Server example](../crates/sql-orm/tests/generated_defaults.rs)
+
 ## Choose an entry point on main
 
 | Application task | Public API | Result |

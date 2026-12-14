@@ -123,6 +123,18 @@ impl<M: WritableMapping> MappedDbSet<M> {
     /// Insert the mapped writable columns and return the server-generated values.
     pub async fn insert(&self, model: &M::Model) -> Result<M::Model, OrmError> {
         let values = Self::values(model, |c| c.insertable)?;
+        self.insert_values(values).await
+    }
+
+    /// Insert only the columns declared by a scalar payload and return the materialized model.
+    pub async fn insert_input<I: sql_orm_core::Insertable<MappingSource<M>>>(
+        &self,
+        input: I,
+    ) -> Result<M::Model, OrmError> {
+        self.insert_values(input.values()).await
+    }
+
+    async fn insert_values(&self, values: Vec<ColumnValue>) -> Result<M::Model, OrmError> {
         let compiled = self.0.compile_insert_values(values)?;
         self.shared_connection()
             .atomic_write(async move |_, connection| {

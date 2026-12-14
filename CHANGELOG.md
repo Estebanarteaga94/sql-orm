@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Derived entities and writable external maps support SQL Server-generated UUIDs and UTC timestamps. Mapped sets accept scalar insert inputs that omit defaulted columns. [Insert examples](docs/api.md#database-generated-values-on-insert)
+
 ## [0.2.0-rc.3] - 2026-12-11
 
 - The workspace requires Rust 1.88 or later. The CLI uses Rust 2024 let chains.

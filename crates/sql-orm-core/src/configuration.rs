@@ -4,6 +4,27 @@ use super::{
 };
 use core::marker::PhantomData;
 
+/// SQL Server expressions that can supply a column value during an insert.
+pub struct Sql;
+
+/// A database default for a particular Rust storage type.
+pub struct SqlDefault<T>(&'static str, PhantomData<fn() -> T>);
+
+impl<T> SqlDefault<T> {
+    pub const fn as_sql(self) -> &'static str {
+        self.0
+    }
+}
+
+#[allow(non_upper_case_globals)]
+impl Sql {
+    pub const new_id: SqlDefault<uuid::Uuid> = SqlDefault("NEWID()", PhantomData);
+    pub const new_sequential_id: SqlDefault<uuid::Uuid> =
+        SqlDefault("NEWSEQUENTIALID()", PhantomData);
+    pub const utc_now: SqlDefault<chrono::NaiveDateTime> =
+        SqlDefault("SYSUTCDATETIME()", PhantomData);
+}
+
 /// Infrastructure's fluent configuration for a domain model.
 pub trait EntityConfiguration<Model> {
     fn configure(builder: &mut EntityBuilder<Model>);
@@ -147,7 +168,7 @@ impl<Model> EntityBuilder<Model> {
             .into_iter()
             .zip(defaults)
             .map(|(property, default)| ColumnMetadata {
-                default_sql: *default,
+                default_sql: default.or(property.column.default_sql),
                 ..property.column
             })
             .collect();
@@ -231,6 +252,13 @@ pub struct PropertyBuilder<'a, T> {
 }
 
 impl<T: SqlTypeMapping> PropertyBuilder<'_, T> {
+    /// Omit the column from inserts and use the database expression to generate it.
+    pub fn generated_on_insert(&mut self, expression: SqlDefault<T>) -> &mut Self {
+        self.property.column.default_sql = Some(expression.as_sql());
+        self.property.column.insertable = false;
+        self
+    }
+
     pub fn has_default(&mut self, value: T) -> &mut Self {
         self.property.default_value = Some(value.to_sql_value());
         self

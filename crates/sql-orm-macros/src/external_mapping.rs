@@ -150,6 +150,9 @@ fn configure_field(
                 Some(Expr::Path(path)) if args.len() == 1 => field.getter = Some(path.path.clone()),
                 _ => return Err(Error::new_spanned(call, "expected getter(path)")),
             },
+            "generated_on_insert" if args.len() == 1 => {
+                expr = quote!(#expr.generated_on_insert(#args));
+            }
             "has_default" => {
                 let lit = literal(call)?;
                 let sql = match lit {
@@ -191,6 +194,16 @@ fn configure_field(
                 ));
             }
         }
+    }
+    if seen.contains("generated_on_insert")
+        && ["has_default", "is_identity", "is_rowversion"]
+            .iter()
+            .any(|option| seen.contains(*option))
+    {
+        return Err(Error::new_spanned(
+            &field.name,
+            "generated_on_insert conflicts with another default, identity or rowversion",
+        ));
     }
     if field.rowversion
         && (field.key || seen.contains("has_max_length") || seen.contains("has_default"))

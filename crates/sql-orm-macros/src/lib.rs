@@ -587,7 +587,17 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             }
 
             if persist_mode_expr.is_none() {
-                let identity_strategy = if config.identity {
+                let identity_strategy = if config.generated_on_insert.is_some()
+                    && matches!(type_info.kind, TypeKind::Uuid)
+                {
+                    Some(quote! {
+                        if self.#field_ident.is_nil() {
+                            Ok(::sql_orm::EntityPersistMode::Insert)
+                        } else {
+                            Ok(::sql_orm::EntityPersistMode::Update(::sql_orm::core::SqlTypeMapping::to_sql_value(self.#field_ident)))
+                        }
+                    })
+                } else if config.identity {
                     match type_info.kind {
                         TypeKind::I64 | TypeKind::I32 | TypeKind::I16 | TypeKind::U8 => {
                             Some(quote! {
@@ -659,7 +669,12 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
             .or_else(|| type_info.default_max_length.filter(|_| !config.rowversion));
         let precision = config.precision.or(type_info.default_precision);
         let scale = config.scale.or(type_info.default_scale);
-        let default_sql = option_lit_str(config.default_sql);
+        let field_ty = &field.ty;
+        let generated = config.generated_on_insert.is_some();
+        let default_sql = match config.generated_on_insert {
+            Some(path) => quote! { Some(::sql_orm::core::SqlDefault::<#field_ty>::as_sql(#path)) },
+            None => option_lit_str(config.default_sql),
+        };
         let renamed_from = option_lit_str(config.renamed_from);
         let has_computed_sql = config.computed_sql.is_some();
         let computed_sql = option_lit_str(config.computed_sql);
@@ -667,7 +682,7 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         let precision = option_number(precision);
         let scale = option_number(scale);
         let rowversion = config.rowversion;
-        let insertable = !config.identity && !rowversion && !has_computed_sql;
+        let insertable = !generated && !config.identity && !rowversion && !has_computed_sql;
         let updatable = !primary_key && !rowversion && !has_computed_sql;
 
         columns.push(quote! {
@@ -2297,8 +2312,16 @@ fn parse_persistence_model_config(
         }
 
         attr.parse_nested_meta(|meta| {
+            if (meta.path.is_ident("entity") || meta.path.is_ident("mapping"))
+                && config.entity.is_some()
+            {
+                return Err(meta.error("specify a single persistence target"));
+            }
             if meta.path.is_ident("entity") {
                 config.entity = Some(meta.value()?.parse()?);
+            } else if meta.path.is_ident("mapping") && derive_name == "Insertable" {
+                let mapping: Type = meta.value()?.parse()?;
+                config.entity = Some(syn::parse_quote!(::sql_orm::core::MappingSource<#mapping>));
             } else {
                 return Err(meta.error(format!(
                     "atributo orm no soportado a nivel de {derive_name}"
@@ -2462,6 +2485,11 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
                 config.length = Some(parse_u32_expr(meta.value()?.parse()?)?);
             } else if meta.path.is_ident("nullable") {
                 config.nullable = true;
+            } else if meta.path.is_ident("generated_on_insert") {
+                if config.generated_on_insert.is_some() {
+                    return Err(meta.error("duplicate generated_on_insert"));
+                }
+                config.generated_on_insert = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("default_sql") {
                 return Err(meta.error(
                     "default_sql es un fragmento SQL unsafe; usa unsafe_default_sql = \"...\" para reconocer explícitamente el riesgo",
@@ -2545,6 +2573,21 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
 
             Ok(())
         })?;
+    }
+
+    if config.generated_on_insert.is_some()
+        && (config.navigation.is_some()
+            || config.identity
+            || config.rowversion
+            || config.default_sql.is_some()
+            || config.computed_sql.is_some()
+            || config.sql_type.is_some()
+            || config.unsafe_sql_type.is_some())
+    {
+        return Err(Error::new_spanned(
+            field,
+            "generated_on_insert requires an inferred scalar column without another generation strategy",
+        ));
     }
 
     if config.navigation.is_some()
@@ -3505,6 +3548,7 @@ struct TenantContextFieldConfig {
 
 #[derive(Default)]
 struct FieldConfig {
+    generated_on_insert: Option<syn::Path>,
     column: Option<LitStr>,
     renamed_from: Option<LitStr>,
     primary_key: bool,

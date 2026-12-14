@@ -568,6 +568,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Inspect SQL and returned values for application-assigned and database-generated UUIDs, an explicitly supplied nil UUID on an application-assigned column, a generated UTC timestamp, omitted values, explicit false and nullable values. Verify both mapping styles, immediate insert and tracked parent/child insertion. Propagate the returned key to child FKs and check rollback and retry.
 
+**Implemented after rc.3.** Both mapping styles support generated UUID and UTC timestamp columns. Writable external maps accept scalar insert payloads. The SQL Server regression covers parent and child keys, rollback and retry. The broader defaults catalog, migration diff coverage and converted payloads remain tracked under DEF-001, DEF-002 and MAP-015. [CRUD guide](api.md#database-generated-values-on-insert) · [Regression tests](../crates/sql-orm/tests/generated_defaults.rs)
+
 ### MAP-016
 
 **P2 · Document and validate the complete Customer workflow.** Depends on MAP-014, MAP-015 and DEF-003. Use a runnable consumer with separate domain and infrastructure crates. Show creation with `Email::new`, both UUID ownership choices, persistence, querying by email, partial editing and rehydration. Show the rc.3 getter/factory equivalent for readers on that release.

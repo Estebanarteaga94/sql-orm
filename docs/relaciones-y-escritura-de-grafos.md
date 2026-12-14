@@ -6,6 +6,10 @@ This walkthrough uses the development API on main. Choose [direct CRUD or a trac
 
 <a id="ejemplo-ejecutable"></a>
 
+## Server-generated UUIDs
+
+In the development version after rc.3, a tracked parent with a server-generated UUID can start with `Uuid::nil()`. Configure its key with `generated_on_insert(Sql::new_sequential_id)` or the equivalent derive attribute. Register the parent with its children using `add_tracked`. On `save_changes().await?`, the ORM reads the inserted parent, assigns its UUID to the child foreign keys and persists the children. After a confirmed transaction rollback, the pending graph can be saved again. Use the key returned by the successful save. [Insert configuration](api.md#database-generated-values-on-insert) · [SQL Server graph test](../crates/sql-orm/tests/generated_defaults.rs)
+
 ## Run the example
 
 Set `SQL_ORM_TEST_CONNECTION_STRING` to a SQL Server test database. From the repository root, run the example.

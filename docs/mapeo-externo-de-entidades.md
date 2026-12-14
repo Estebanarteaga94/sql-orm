@@ -146,6 +146,7 @@ if let Some(updated) = db.badges.update(&badge).await? {
 }
 ```
 
+- After rc.3, `insert_input(input)` accepts a scalar `#[derive(Insertable)]` payload targeting `#[orm(mapping = YourMap)]`. Omit generated fields when constructing new records. [Generated values and defaults](api.md#database-generated-values-on-insert)
 - `insert(&model)` sends insertable columns and materializes the result from `OUTPUT INSERTED`, including the generated identity and version. Insertable fields with defaults receive the supplied model values.
 - `update(&model)` uses the model key and sends **all updatable columns**. With `is_rowversion()`, retain the version read or inserted and use the returned model for the next edit. A stale version on an existing row yields `OrmError::ConcurrencyConflict`. A missing row yields `Ok(None)`.
 - `delete(key)` reports whether a row was affected. It uses the single key without checking the version.
@@ -313,4 +314,4 @@ Each map configures its own table. Existence queries apply target policies insid
 
 Separate application crates verify domain independence and `Vec<Employee>` results. Tests compare parameterized SQL and rows with a derived equivalent and exercise scalar writes, policies and snapshots. MAP-008 covers incremental adoption. [Implementation tasks](tareas-mejoras-orm.md#map-001)
 
-For proposed field type inference, value converters, mapped write inputs and database-generated UUIDs, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).
+For proposed field type inference, value converters, partial update inputs and the full typed-default catalog, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).

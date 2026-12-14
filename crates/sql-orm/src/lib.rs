@@ -100,8 +100,8 @@ pub use soft_delete_runtime::{
 };
 pub use sql_orm_core::{
     DerivedMapping, EntityBuilder, EntityConfiguration, EntityFields, EntityMapping,
-    EntityMetadata, Field, MappedField, NavigationKind, NavigationMetadata, Relation, ToMany,
-    ToOne,
+    EntityMetadata, Field, MappedField, NavigationKind, NavigationMetadata, Relation, Sql,
+    SqlDefault, ToMany, ToOne,
 };
 pub use sql_orm_query::{
     AggregateExpr, AggregateOrderBy, AggregatePredicate, AggregateProjection, QueryExecution,
@@ -1053,7 +1053,7 @@ pub mod prelude {
     pub use crate::{
         DerivedMapping, EntityBuilder, EntityConfiguration, EntityFields, EntityMapping, Field,
         FieldPredicateExt, MappedField, NullableFieldExt, NumericFieldExt, Relation, ScalarExprExt,
-        TextFieldExt, ToMany, ToOne,
+        Sql, SqlDefault, TextFieldExt, ToMany, ToOne,
     };
     #[cfg(feature = "pool-bb8")]
     pub use crate::{MssqlPool, MssqlPoolBuilder, MssqlPooledConnection};
