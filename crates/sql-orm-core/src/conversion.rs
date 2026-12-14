@@ -69,3 +69,26 @@ impl<D, S> ConversionShape<D, S> for Option<D> {
         value.map(decode).transpose()
     }
 }
+
+/// Used in concrete macro expansions to distinguish a domain operand from an
+/// already accepted scalar operand. The inherent constant takes precedence
+/// over the fallback when the two Rust types (including aliases) are equal.
+#[doc(hidden)]
+pub struct OperandTypes<D, S>(std::marker::PhantomData<fn(D) -> S>);
+impl<D> OperandTypes<D, D> {
+    pub const SAME: bool = true;
+}
+#[doc(hidden)]
+pub trait DifferentOperandTypes {
+    const SAME: bool = false;
+}
+impl<D, S> DifferentOperandTypes for OperandTypes<D, S> {}
+
+#[doc(hidden)]
+pub struct QueryEncoder<D, const SHARED: bool>(pub fn(&D) -> super::SqlValue);
+impl<D, const SHARED: bool> Copy for QueryEncoder<D, SHARED> {}
+impl<D, const SHARED: bool> Clone for QueryEncoder<D, SHARED> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}

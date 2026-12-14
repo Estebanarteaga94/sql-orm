@@ -13,6 +13,10 @@ The root crate concentrates the user API and reexports selected internals for te
 See also [Core concepts](core-concepts.md) and
 [Navigation properties](navigation.md).
 
+## Write a model with converted properties
+
+Construct `Customer` using its domain types and pass the model to `db.customers.insert(&customer)` or `db.customers.update(&customer)`. Awaiting either call returns the materialized result with the configured decoder applied. For a loaded, tracked model, edit its `Email` property and call `save_changes()`. [Converted filters](query-builder.md#filter-by-a-converted-domain-value) · [Tracked writes](tracking-unit-of-work.md#edit-a-converted-scalar)
+
 ## Database-generated values on insert
 
 In the development version after rc.3, an external map can give SQL Server ownership of a UUID or creation timestamp. Import `sql_orm::prelude::*` and configure the fields on your writable map.

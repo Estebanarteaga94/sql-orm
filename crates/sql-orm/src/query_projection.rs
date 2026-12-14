@@ -70,7 +70,7 @@ impl SelectProjections for Expr {
     }
 }
 
-impl<E: Entity, T> SelectProjections for crate::Field<E, T> {
+impl<E: Entity, T, B: Copy> SelectProjections for crate::Field<E, T, B> {
     fn into_select_projections(self) -> Vec<SelectProjection> {
         vec![self.into()]
     }

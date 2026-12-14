@@ -8,6 +8,7 @@ fn inferred_fields_ui() {
     let tests = trybuild::TestCases::new();
     tests.compile_fail("tests/ui/inferred_fields_invalid.rs");
     tests.compile_fail("tests/ui/value_conversion_invalid.rs");
+    tests.compile_fail("tests/ui/converted_operand_invalid.rs");
 }
 
 #[test]

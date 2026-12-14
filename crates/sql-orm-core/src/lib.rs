@@ -454,14 +454,15 @@ pub trait EntityFields: Entity {
 }
 
 /// A mapped column with its declared Rust type and optional query alias.
-pub struct Field<E: Entity, T> {
+pub struct Field<E: Entity, T, B = ()> {
+    binding: B,
     column: &'static EntityColumn<E>,
     alias: Option<&'static str>,
     marker: PhantomData<fn() -> T>,
 }
 
-impl<E: Entity, T> Copy for Field<E, T> {}
-impl<E: Entity, T> Clone for Field<E, T> {
+impl<E: Entity, T, B: Copy> Copy for Field<E, T, B> {}
+impl<E: Entity, T, B: Copy> Clone for Field<E, T, B> {
     fn clone(&self) -> Self {
         *self
     }
@@ -471,10 +472,41 @@ impl<E: Entity, T> Field<E, T> {
     #[doc(hidden)]
     pub const fn new(column: &'static EntityColumn<E>) -> Self {
         Self {
+            binding: (),
             column,
             alias: None,
             marker: PhantomData,
         }
+    }
+
+    #[doc(hidden)]
+    pub const fn with_encoder<D, const SHARED: bool>(
+        self,
+        encode: fn(&D) -> SqlValue,
+    ) -> Field<E, T, conversion::QueryEncoder<D, SHARED>> {
+        Field {
+            column: self.column,
+            alias: self.alias,
+            binding: conversion::QueryEncoder(encode),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<E: Entity, T, B: Copy> Field<E, T, B> {
+    /// Select the underlying SQL storage type and retain the current table alias.
+    pub const fn storage(self) -> Field<E, T> {
+        Field {
+            column: self.column,
+            alias: self.alias,
+            binding: (),
+            marker: PhantomData,
+        }
+    }
+
+    #[doc(hidden)]
+    pub const fn binding(self) -> B {
+        self.binding
     }
 
     pub const fn column(self) -> &'static EntityColumn<E> {

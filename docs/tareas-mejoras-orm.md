@@ -548,6 +548,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** On SQL Server, insert, filter, update directly and edit through tracking using an `Email`. Check the bound text, column length and decoded result. Reload an inactive customer and preserve its stored status. Verify that rejecting returned data rolls back the write, including inside an existing transaction.
 
+**Implemented after rc.3.** Named converters and explicitly typed function pairs bind domain operands in comparisons and membership predicates. SQL Server coverage verifies parameter type, inactive status, direct updates, tracked edits, rollback and savepoint recovery. Fully inferred function pairs currently expose storage operands. [Query examples](query-builder.md#filter-by-a-converted-domain-value) · [Runtime checks](../crates/sql-orm/tests/value_conversion.rs)
+
 ### MAP-015
 
 **P2 · Accept insert inputs and partial update inputs on mapped sets.** Extend MAP-005 using the existing insert and changeset validation rules. Support an infrastructure-owned `NewCustomer` that omits a server-generated key and an `UpdateCustomer` that supplies only the requested edits. Keep direct full-model CRUD and tracked writes available. Apply conversions from MAP-013 to payload fields.

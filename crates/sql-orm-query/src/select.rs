@@ -44,8 +44,8 @@ impl<E: Entity> From<EntityColumn<E>> for SelectProjection {
     }
 }
 
-impl<E: Entity, T> From<sql_orm_core::Field<E, T>> for SelectProjection {
-    fn from(field: sql_orm_core::Field<E, T>) -> Self {
+impl<E: Entity, T, B: Copy> From<sql_orm_core::Field<E, T, B>> for SelectProjection {
+    fn from(field: sql_orm_core::Field<E, T, B>) -> Self {
         Self::expr(field.into())
     }
 }

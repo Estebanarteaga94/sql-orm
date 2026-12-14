@@ -103,8 +103,8 @@ impl ColumnRef {
     }
 }
 
-impl<E: Entity, T> From<Field<E, T>> for ColumnRef {
-    fn from(field: Field<E, T>) -> Self {
+impl<E: Entity, T, B: Copy> From<Field<E, T, B>> for ColumnRef {
+    fn from(field: Field<E, T, B>) -> Self {
         let table = match field.alias() {
             Some(alias) => TableRef::for_entity_as::<E>(alias),
             None => TableRef::for_entity::<E>(),
@@ -117,8 +117,8 @@ impl<E: Entity, T> From<Field<E, T>> for ColumnRef {
     }
 }
 
-impl<E: Entity, T> From<Field<E, T>> for Expr {
-    fn from(field: Field<E, T>) -> Self {
+impl<E: Entity, T, B: Copy> From<Field<E, T, B>> for Expr {
+    fn from(field: Field<E, T, B>) -> Self {
         Self::Column(field.into())
     }
 }

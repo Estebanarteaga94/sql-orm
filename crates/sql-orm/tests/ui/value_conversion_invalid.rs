@@ -12,6 +12,7 @@ impl EntityConfiguration<Customer> for CustomerMap {
         b.has_key(Customer::id);
         b.property(Customer::email)
             .has_conversion(Email::value, wrong_decoder);
+        b.property(Customer::active);
     }
 }
 

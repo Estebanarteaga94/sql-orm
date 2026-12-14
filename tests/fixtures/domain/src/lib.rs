@@ -110,6 +110,7 @@ impl Email {
 pub struct Customer {
     pub id: i64,
     pub email: Email,
+    pub active: bool,
 }
 
 pub struct Contact {

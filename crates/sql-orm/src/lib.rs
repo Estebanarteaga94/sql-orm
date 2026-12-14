@@ -122,7 +122,8 @@ pub use tracking::{
     save_changes_operation_plan,
 };
 pub use typed_fields::{
-    FieldOperand, FieldPredicateExt, NullableFieldExt, NumericFieldExt, TextFieldExt,
+    ConvertedFieldPredicateExt, FieldOperand, FieldPredicateExt, NullableFieldExt, NumericFieldExt,
+    TextFieldExt,
 };
 
 /// Provides entity metadata for code-first migration snapshot generation.
@@ -1051,9 +1052,10 @@ pub mod prelude {
         resolve_audit_values,
     };
     pub use crate::{
-        DerivedMapping, EntityBuilder, EntityConfiguration, EntityFields, EntityMapping, Field,
-        FieldPredicateExt, MappedField, NullableFieldExt, NumericFieldExt, Relation, ScalarExprExt,
-        Sql, SqlDefault, TextFieldExt, ToMany, ToOne, ValueConverter,
+        ConvertedFieldPredicateExt, DerivedMapping, EntityBuilder, EntityConfiguration,
+        EntityFields, EntityMapping, Field, FieldPredicateExt, MappedField, NullableFieldExt,
+        NumericFieldExt, Relation, ScalarExprExt, Sql, SqlDefault, TextFieldExt, ToMany, ToOne,
+        ValueConverter,
     };
     #[cfg(feature = "pool-bb8")]
     pub use crate::{MssqlPool, MssqlPoolBuilder, MssqlPooledConnection};

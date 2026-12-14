@@ -486,6 +486,18 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
         let (name, ty, col) = (&f.name, &f.ty, &f.column);
         let rust_name = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
         let column = quote!(&::sql_orm::core::EntityColumn::new(#rust_name, #col));
+        if let Some((domain, encode)) = f.conversion.as_ref().and_then(conversion::Conversion::query_binding) {
+            let conversion = quote!(::sql_orm::core::conversion);
+            let binding = quote!(#conversion::QueryEncoder<#domain, {
+                use #conversion::DifferentOperandTypes as _;
+                #conversion::OperandTypes::<#domain, #ty>::SAME ||
+                    #conversion::OperandTypes::<::core::option::Option<#domain>, #ty>::SAME
+            }>);
+            return quote! {
+                const #name: ::sql_orm::core::Field<::sql_orm::core::MappingSource<#map>, #ty, #binding> =
+                    ::sql_orm::MappedField::<#map, #ty>::new(#column).with_encoder(#encode);
+            };
+        }
         let init = if f.conversion.is_some() {
             quote!(::sql_orm::MappedField::new(#column))
         } else if let Some(getter) = &f.getter {

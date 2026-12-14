@@ -114,7 +114,7 @@ let customer = Customer { id: 1, email: Email::new("ana@example.org".into())? };
 let saved: Customer = db.customers.insert(&customer).await?;
 ```
 
-The encoder's return type determines the SQL storage type. Here the column is `nvarchar(100)`. A full-model write calls the encoder. Reading a row or the result of an insert calls the decoder before constructing the model. A decoder failure returns a mapping error naming the physical column and exposes the domain error through `Error::source`. Decoder errors implement `std::error::Error + Send + Sync + 'static`. Predicates currently accept the storage representation, for example `Customer::email.eq("ana@example.org")`.
+The encoder's return type determines the SQL storage type. Here the column is `nvarchar(100)`. A full-model write calls the encoder. Reading a row or the result of an insert calls the decoder before constructing the model. A decoder failure returns a mapping error naming the physical column and exposes the domain error through `Error::source`. Decoder errors implement `std::error::Error + Send + Sync + 'static`. A function pair with inferred field type accepts storage operands such as `Customer::email.eq("ana@example.org")`. To pass an `Email` directly, register a named converter or declare the function pair on `property::<Email>(Customer::email)`. [Filtering by a domain value](query-builder.md#filter-by-a-converted-domain-value)
 
 To share a named conversion, implement `ValueConverter` in infrastructure with `Model = Email`, `Storage = String`, and `Error = InvalidEmail`. Implement `encode` and `decode` by delegating to the same domain methods. A second map can register it on a private, optional field.
 
@@ -360,4 +360,4 @@ Each map configures its own table. Existence queries apply target policies insid
 
 Separate application crates verify domain independence and `Vec<Employee>` results. Tests compare parameterized SQL and rows with a derived equivalent and exercise scalar writes, policies and snapshots. MAP-008 covers incremental adoption. [Implementation tasks](tareas-mejoras-orm.md#map-001)
 
-For proposed domain-value query operands, partial update inputs and the full typed-default catalog, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).
+For remaining work on partial update inputs and the full typed-default catalog, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).

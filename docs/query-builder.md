@@ -7,6 +7,28 @@ See also [Core concepts](core-concepts.md) and
 
 This guide describes the public builder on `main`. The version comparison below identifies behavior specific to the published rc.2 package. Start with `.query()`, compose filters, ordering and navigation paths, then execute a terminal such as `.all().await?`. Use an include to populate an entity graph, a projection for a DTO and an existence predicate to select parents by their children. [Complete order example](../crates/sql-orm/examples/order_graph.rs)
 
+## Filter by a converted domain value
+
+In the development version after rc.3, a named converter supplies its domain type to the selector. With this registration in a writable external map, queries and writes share the encoder.
+
+```rust
+b.property(Customer::email)
+    .has_converter(EmailConverter)
+    .column_name("email_address")
+    .has_max_length(100);
+```
+
+```rust
+let email = Email::new("ana@example.org".into())?;
+let customer = db.customers.query()
+    .filter(Customer::email.eq(&email))
+    .first().await?;
+```
+
+The query binds the encoder's text as an `nvarchar` parameter. Comparisons and `is_in` also accept owned domain values. Aliased selectors retain the encoder. Use `is_null()` for a nullable column. To compare an already encoded value explicitly, use `Customer::email.storage().eq("ana@example.org")`. This also allows a raw comparison when a converter normalizes one string into another.
+
+Function pairs support domain operands with `b.property::<Email>(Customer::email).has_conversion(Email::value, Email::new)`. With an inferred function pair, the selector still accepts storage values. Each map binds its own encoder, so two maps of the same model can apply different conversions. [Configuration and domain types](mapeo-externo-de-entidades.md#map-a-single-column-value-object) · [Parameter and SQL Server tests](../crates/sql-orm/tests/value_conversion.rs)
+
 ## Choose what one result represents
 
 | One result represents | Build the query | Read the result |

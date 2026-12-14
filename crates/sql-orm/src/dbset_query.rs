@@ -742,7 +742,7 @@ impl GroupByExpressions for Expr {
     }
 }
 
-impl<E: Entity, T> GroupByExpressions for crate::Field<E, T> {
+impl<E: Entity, T, B: Copy> GroupByExpressions for crate::Field<E, T, B> {
     fn into_group_by_expressions(self) -> Vec<Expr> {
         vec![self.into()]
     }
@@ -824,7 +824,7 @@ impl AggregateProjections for AggregateProjection {
     }
 }
 
-impl<E: Entity, T> AggregateProjections for crate::Field<E, T> {
+impl<E: Entity, T, B: Copy> AggregateProjections for crate::Field<E, T, B> {
     fn into_aggregate_projections(self) -> Vec<AggregateProjection> {
         vec![self.into()]
     }

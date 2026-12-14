@@ -25,6 +25,20 @@ let updated = db.users.update(saved.id, UpdateUser {
 
 **Transaction boundary.** Immediate writes issue SQL inside the current transaction. A result can contain generated keys before the outer transaction commits. For tracked writes, a confirmed rollback restores pending work. See the [order example and rollback results](relaciones-y-escritura-de-grafos.md#what-survives-a-rollback).
 
+## Edit a converted scalar
+
+With a writable external map, `db.customers.update(&customer).await?` sends the current updatable columns and returns the decoded row. For a tracked edit, load the row with `first_tracked()`, change the domain property, then await `save_changes()`.
+
+```rust
+let mut customer = db.customers.query()
+    .filter(Customer::email.eq(&old_email))
+    .first_tracked().await?.unwrap();
+customer.email = new_email;
+db.save_changes().await?;
+```
+
+Both write paths use the property's configured encoder. The SQL Server test reloads an inactive customer after each email edit. It also inserts an invalid stored email through a scalar input and verifies that the failed materialization rolls back that insert. Inside an outer transaction a subsequent valid insert can still commit. [SQL Server regression](../crates/sql-orm/tests/value_conversion.rs)
+
 ## Editing included entities
 
 Use `query().include(...).first_tracked().await?` to register a root with the navigation paths actually read. The original values of the loaded rows are the baseline for `save_changes()`. A filtered collection can be edited or extended without loading its remaining rows. Reordering it produces zero writes. To delete a row, mark its tracked entry for deletion. A confirmed rollback restores pending edits for retry. [Usage and SQL Server coverage](relaciones-y-escritura-de-grafos.md#create-or-edit-with-save_changes)

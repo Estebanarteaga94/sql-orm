@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct Conversion {
     codec: TokenStream,
     explicit_model_type: Option<Type>,
+    operand: Option<Type>,
 }
 
 impl Conversion {
@@ -12,7 +13,7 @@ impl Conversion {
     ) -> Result<Option<Self>> {
         let mut conversion = None;
         for call in options {
-            let (encode, decode) = match call.method.to_string().as_str() {
+            let (encode, decode, operand) = match call.method.to_string().as_str() {
                 "has_conversion" => {
                     let mut args = call.args.iter();
                     let (Some(Expr::Path(encode)), Some(Expr::Path(decode)), None) =
@@ -23,7 +24,11 @@ impl Conversion {
                             "expected has_conversion(encode, decode)",
                         ));
                     };
-                    (quote!(#encode), quote!(#decode))
+                    (
+                        quote!(#encode),
+                        quote!(#decode),
+                        explicit_model_type.clone(),
+                    )
                 }
                 "has_converter" => {
                     let Some(Expr::Path(path)) = call.args.first().filter(|_| call.args.len() == 1)
@@ -34,7 +39,11 @@ impl Conversion {
                         ));
                     };
                     let converter = quote!(<#path as ::sql_orm::core::ValueConverter>);
-                    (quote!(#converter::encode), quote!(#converter::decode))
+                    (
+                        quote!(#converter::encode),
+                        quote!(#converter::decode),
+                        Some(syn::parse_quote!(#converter::Model)),
+                    )
                 }
                 _ => continue,
             };
@@ -47,6 +56,7 @@ impl Conversion {
             conversion = Some(Self {
                 codec: quote!(::sql_orm::core::conversion::Conversion::new(#encode, #decode)),
                 explicit_model_type: explicit_model_type.clone(),
+                operand,
             });
         }
         Ok(conversion)
@@ -61,6 +71,15 @@ impl Conversion {
         let annotation = ty.as_ref().map(|t| quote!(: &#t));
         let codec = &self.codec;
         quote!({ let value #annotation = #value; #codec.encode(value) })
+    }
+
+    pub(super) fn query_binding(&self) -> Option<(&Type, TokenStream)> {
+        let domain = self.operand.as_ref()?;
+        let codec = &self.codec;
+        Some((
+            domain,
+            quote!(|value: &#domain| ::sql_orm::core::SqlTypeMapping::to_sql_value(#codec.encode(value))),
+        ))
     }
 
     pub(super) fn decode(&self, value: TokenStream, column: &LitStr) -> TokenStream {

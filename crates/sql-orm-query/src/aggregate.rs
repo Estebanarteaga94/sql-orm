@@ -199,8 +199,8 @@ impl AggregateProjection {
     }
 }
 
-impl<E: Entity, T> From<sql_orm_core::Field<E, T>> for AggregateProjection {
-    fn from(field: sql_orm_core::Field<E, T>) -> Self {
+impl<E: Entity, T, B: Copy> From<sql_orm_core::Field<E, T, B>> for AggregateProjection {
+    fn from(field: sql_orm_core::Field<E, T, B>) -> Self {
         Self::group_key_as(field, field.column().column_name())
     }
 }

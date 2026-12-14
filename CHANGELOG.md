@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- External selectors with a named converter or an explicitly typed function pair accept domain values in parameterized comparisons and membership predicates. [Converted fields](docs/query-builder.md#filter-by-a-converted-domain-value)
+
 - External maps can store domain value objects in scalar columns using a pair of conversion functions or a reusable converter. [Value objects](docs/mapeo-externo-de-entidades.md#map-a-single-column-value-object)
 
 - External maps infer built-in scalar types in `property(Model::field)` and `has_key(Model::id)`, including private fields exposed by getters. [External mapping guide](docs/mapeo-externo-de-entidades.md#generate-the-mapping)

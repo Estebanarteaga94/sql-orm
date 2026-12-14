@@ -199,7 +199,7 @@ impl<Model> EntityBuilder<Model> {
 
     pub fn property<M: EntityMapping<Model = Model>, T: SqlTypeMapping>(
         &mut self,
-        field: MappedField<M, T>,
+        field: Field<MappingSource<M>, T, impl Copy>,
     ) -> PropertyBuilder<'_, T> {
         let symbol = field.column();
         let index = self
@@ -237,7 +237,7 @@ impl<Model> EntityBuilder<Model> {
 
     pub fn has_key<M: EntityMapping<Model = Model>, T: SqlTypeMapping>(
         &mut self,
-        field: MappedField<M, T>,
+        field: Field<MappingSource<M>, T, impl Copy>,
     ) -> PropertyBuilder<'_, T> {
         let builder = self.property(field);
         builder.property.column.primary_key = true;

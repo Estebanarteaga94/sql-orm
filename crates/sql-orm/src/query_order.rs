@@ -33,7 +33,7 @@ impl<E: Entity> EntityColumnOrderExt<E> for EntityColumn<E> {
     }
 }
 
-impl<E: Entity, T> EntityColumnOrderExt<E> for crate::Field<E, T> {
+impl<E: Entity, T, B: Copy> EntityColumnOrderExt<E> for crate::Field<E, T, B> {
     fn asc(self) -> OrderBy {
         let column = sql_orm_query::ColumnRef::from(self);
         OrderBy::new(column.table, column.column_name, SortDirection::Asc)
