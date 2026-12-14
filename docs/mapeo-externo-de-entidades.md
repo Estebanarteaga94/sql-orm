@@ -68,10 +68,10 @@ An application can isolate its domain by converting a derived `EmployeeRow` to `
 
 ## Generate the mapping
 
-Apply `#[entity_mapping(Employee)]` to the infrastructure implementation. The type argument to `has_key` or `property` lets the macro generate and check the associated constant against the field. A type alias works. Here the selector and the materializer both use `display_name`.
+Apply `#[entity_mapping(Employee)]` to the infrastructure implementation. After rc.3, `has_key` and `property` infer the Rust type from a public field or the return type of an owned-value getter. This works across crates for built-in scalar mappings, aliases of those types, and their nullable `Option<T>` forms. On rc.3, supply the type explicitly, for example `has_key::<EmployeeId>(Employee::id)`. The explicit form also supports types with custom `SqlTypeMapping` implementations. Here the selector and the materializer both use `display_name`.
 
 ```rust,ignore
-use domain::{Employee, EmployeeId};
+use domain::Employee;
 use sql_orm::prelude::*;
 
 pub struct EmployeeMap;
@@ -80,16 +80,16 @@ pub struct EmployeeMap;
 impl EntityConfiguration<Employee> for EmployeeMap {
     fn configure(builder: &mut EntityBuilder<Employee>) {
         builder.to_table("employees").has_schema("hr");
-        builder.has_key::<EmployeeId>(Employee::id).column_name("employee_id").is_identity();
-        builder.property::<Option<String>>(Employee::name).column_name("display_name").has_max_length(180);
-        builder.property::<bool>(Employee::active).has_default(true);
+        builder.has_key(Employee::id).column_name("employee_id").is_identity();
+        builder.property(Employee::name).column_name("display_name").has_max_length(180);
+        builder.property(Employee::active).has_default(true);
     }
 }
 ```
 
-Import `EmployeeFields` to write `Employee::id.eq(7_i64)`. For two maps of the same model, disambiguate with `<Employee as EmployeeFields>::id` or `<Employee as DirectoryFields>::id`. The macro drops the map type's `Map` suffix and appends `Fields` to name the trait. [Compiled example](../crates/sql-orm/tests/ui/support/employee_config.rs)
+Import `EmployeeFields` to write `Employee::id.eq(7_i64)`. For two maps of the same model, disambiguate with `<Employee as EmployeeFields>::id` or `<Employee as DirectoryFields>::id`. The macro drops the map type's `Map` suffix and appends `Fields` to name the trait. [Employee selectors](../crates/sql-orm/tests/ui/support/employee_config.rs) · [Inferred and explicit maps](../crates/sql-orm/tests/external_configuration.rs)
 
-By default the materializer initializes public struct fields. For domain invariants, specify `#[entity_mapping(Employee, factory = restore)]` and a getter such as `b.has_key::<i64>(Employee::id).getter(Employee::id)`. Here the getter is `fn(&Employee) -> i64`. The factory receives values in registration order and returns `Result<Employee, OrmError>`. It can translate domain errors into materialization errors. [Private-field and factory tests](../crates/sql-orm/tests/external_configuration.rs)
+By default the materializer initializes public struct fields. For domain invariants, specify `#[entity_mapping(Employee, factory = restore)]` and a getter such as `b.has_key(Employee::id).getter(Employee::id)`. Here the getter is `fn(&Employee) -> i64`. The factory receives values in registration order and returns `Result<Employee, OrmError>`. It can translate domain errors into materialization errors. [Private-field and factory tests](../crates/sql-orm/tests/external_configuration.rs)
 
 Register each field and physical column once using direct builder calls. Property options include `column_name`, `getter`, `is_identity`, `has_max_length`, `has_default` and `is_rowversion`. Supported default literals include booleans, integers and strings. Metadata is evaluated once per map.
 
@@ -314,4 +314,4 @@ Each map configures its own table. Existence queries apply target policies insid
 
 Separate application crates verify domain independence and `Vec<Employee>` results. Tests compare parameterized SQL and rows with a derived equivalent and exercise scalar writes, policies and snapshots. MAP-008 covers incremental adoption. [Implementation tasks](tareas-mejoras-orm.md#map-001)
 
-For proposed field type inference, value converters, partial update inputs and the full typed-default catalog, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).
+For proposed value converters, partial update inputs and the full typed-default catalog, see the [post-rc.3 implementation tasks](tareas-mejoras-orm.md#customer-mapping-value-objects-and-typed-sql-defaults).

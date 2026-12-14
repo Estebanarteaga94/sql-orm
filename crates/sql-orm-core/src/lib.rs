@@ -1,6 +1,8 @@
 //! Core contracts and shared types for the ORM.
 
 mod configuration;
+#[doc(hidden)]
+pub mod field_inference;
 pub use configuration::*;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};

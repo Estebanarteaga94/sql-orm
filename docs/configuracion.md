@@ -27,7 +27,7 @@ The domain crate can have an empty `[dependencies]` section. Infrastructure depe
 
 ## 2. Configure the entity in infrastructure
 
-Define the mapping in `src/employee_map.rs`.
+Define the mapping in `src/employee_map.rs`. The development version after rc.3 infers built-in scalar types from the domain fields. On rc.3, write the type explicitly, for example `b.has_key::<i64>(Employee::id)`.
 
 ```rust
 use directory_domain::Employee;
@@ -39,13 +39,13 @@ pub struct EmployeeMap;
 impl EntityConfiguration<Employee> for EmployeeMap {
     fn configure(b: &mut EntityBuilder<Employee>) {
         b.to_table("employees").has_schema("hr");
-        b.has_key::<i64>(Employee::id)
+        b.has_key(Employee::id)
             .column_name("employee_id")
             .is_identity();
-        b.property::<Option<String>>(Employee::name)
+        b.property(Employee::name)
             .column_name("display_name")
             .has_max_length(180);
-        b.property::<bool>(Employee::active).has_default(true);
+        b.property(Employee::active).has_default(true);
     }
 }
 ```
@@ -55,9 +55,9 @@ The mapping produces the following schema.
 | Rust configuration | SQL Server effect |
 | --- | --- |
 | `to_table("employees").has_schema("hr")` | Maps to `[hr].[employees]`. The default schema is `dbo`. |
-| `has_key::<i64>(Employee::id)…is_identity()` | SQL Server generates the `bigint` primary key, `employee_id`. |
-| `property::<Option<String>>(Employee::name)` | `display_name` allows `NULL` and maps to `nvarchar(180)` with the configured length. |
-| `property::<bool>(Employee::active).has_default(true)` | The schema has a default. When calling `insert(&employee)`, the ORM sends the supplied value, including `false`. |
+| `has_key(Employee::id)…is_identity()` | SQL Server generates the `bigint` primary key, `employee_id`. |
+| `property(Employee::name)` | `display_name` allows `NULL` and maps to `nvarchar(180)` with the configured length. |
+| `property(Employee::active).has_default(true)` | The schema has a default. When calling `insert(&employee)`, the ORM sends the supplied value, including `false`. |
 
 The macro generates column selectors, row materialization and, with `writable`, value extraction for writes. Use `#[entity_mapping(Employee)]` for read-only access. For a private field, register a getter and a factory that reconstructs a valid entity. [Private key example](../examples/external-mapping/src/lib.rs)
 

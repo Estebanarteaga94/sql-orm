@@ -95,28 +95,38 @@ fn calls<'a>(expr: &'a Expr, builder: &Ident) -> Result<Vec<&'a ExprMethodCall>>
     Ok(chain)
 }
 
-fn property(call: &ExprMethodCall, model: &Ident) -> Result<Property> {
+fn property(
+    call: &ExprMethodCall,
+    model_path: &Path,
+    options: &[&ExprMethodCall],
+) -> Result<Property> {
     let Some(Expr::Path(selector)) = call.args.first() else {
         return Err(Error::new_spanned(call, "expected Model::field"));
     };
     let segments = &selector.path.segments;
-    if call.args.len() != 1 || segments.len() != 2 || segments[0].ident != *model {
+    if call.args.len() != 1
+        || segments.len() != 2
+        || segments[0].ident != model_path.segments.last().unwrap().ident
+    {
         return Err(Error::new_spanned(selector, "expected Model::field"));
     }
-    let ty = call
-        .turbofish
-        .as_ref()
-        .and_then(|args| match args.args.first() {
-            Some(GenericArgument::Type(ty)) if args.args.len() == 1 => Some(ty.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| {
-            Error::new_spanned(
-                call,
-                "declare the external field type with property::<Type> or has_key::<Type>",
-            )
-        })?;
     let name = segments[1].ident.clone();
+    let ty = match &call.turbofish {
+        Some(args) => match args.args.first() {
+            Some(GenericArgument::Type(ty)) if args.args.len() == 1 => ty.clone(),
+            _ => return Err(Error::new_spanned(args, "expected a single field type")),
+        },
+        None => {
+            let inference = quote!(::sql_orm::core::field_inference);
+            let witness = if let Some(call) = options.iter().find(|call| call.method == "getter") {
+                let args = &call.args;
+                quote!(#inference::getter::<#model_path, _>(#args))
+            } else {
+                quote!(#inference::field::<#model_path, _>(|record| &record.#name))
+            };
+            syn::parse_quote!(<#inference::Witness<{ #witness }> as #inference::Resolve>::Value)
+        }
+    };
     let column = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
     Ok(Property {
         name,
@@ -151,7 +161,7 @@ fn configure_field(
                 _ => return Err(Error::new_spanned(call, "expected getter(path)")),
             },
             "generated_on_insert" if args.len() == 1 => {
-                expr = quote!(#expr.generated_on_insert(#args));
+                expr = quote!(#expr.#method(#args));
             }
             "has_default" => {
                 let lit = literal(call)?;
@@ -174,18 +184,18 @@ fn configure_field(
                 };
                 field.default = Some(LitStr::new(&sql, method.span()));
                 expr = if matches!(lit, Lit::Str(_)) {
-                    quote!(#expr.has_default(#lit.to_owned().into()))
+                    quote!(#expr.#method(#lit.to_owned().into()))
                 } else {
-                    quote!(#expr.has_default(#lit))
+                    quote!(#expr.#method(#lit))
                 };
             }
             "is_rowversion" if args.is_empty() => {
                 field.rowversion = true;
-                expr = quote!(#expr.is_rowversion());
+                expr = quote!(#expr.#method());
             }
-            "is_identity" if args.is_empty() => expr = quote!(#expr.is_identity()),
+            "is_identity" if args.is_empty() => expr = quote!(#expr.#method()),
             "has_max_length" if matches!(literal(call)?, Lit::Int(_)) => {
-                expr = quote!(#expr.has_max_length(#args))
+                expr = quote!(#expr.#method(#args))
             }
             _ => {
                 return Err(Error::new_spanned(
@@ -322,7 +332,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
             config.block.stmts.push(stmt);
             continue;
         }
-        let mut field = property(first, model_name)?;
+        let mut field = property(first, &model, &chain[1..])?;
         let name = &field.name;
         let method = &first.method;
         let base = quote!(#builder.#method(<#model as #fields_trait>::#name));

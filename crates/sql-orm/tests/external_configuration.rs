@@ -124,7 +124,7 @@ mod private {
     #[entity_mapping(Employee, factory = restore)]
     impl EntityConfiguration<Employee> for PayrollMap {
         fn configure(b: &mut EntityBuilder<Employee>) {
-            b.has_key::<i64>(Employee::id).getter(Employee::id);
+            b.has_key(Employee::id).getter(Employee::id);
         }
     }
 
@@ -212,4 +212,60 @@ async fn map004_mapped_and_derived_queries_return_the_same_rows() -> Result<(), 
     }).await;
     assert_eq!(result.unwrap_err().message(), "rollback MAP-004 fixture");
     Ok(())
+}
+
+mod inferred {
+    use sql_orm::migrate::ModelSnapshot;
+    use sql_orm::prelude::*;
+    use uuid::Uuid;
+
+    type CustomerId = Uuid;
+    type Customer = sql_orm_test_domain::CustomerRecord<CustomerId>;
+    struct CustomerMap;
+
+    #[entity_mapping(Customer, writable)]
+    impl EntityConfiguration<Customer> for CustomerMap {
+        fn configure(b: &mut EntityBuilder<Customer>) {
+            b.has_key(Customer::id).generated_on_insert(Sql::new_id);
+            b.property(Customer::name).has_max_length(100);
+            b.property(Customer::active).has_default(true);
+            b.property(Customer::phone).column_name("phone_number");
+        }
+    }
+
+    mod explicit {
+        use super::{Customer, CustomerId};
+        use sql_orm::prelude::*;
+        pub(super) struct ExplicitMap;
+
+        #[entity_mapping(Customer, writable)]
+        impl EntityConfiguration<Customer> for ExplicitMap {
+            fn configure(b: &mut EntityBuilder<Customer>) {
+                b.has_key::<CustomerId>(Customer::id)
+                    .generated_on_insert(Sql::new_id);
+                b.property::<String>(Customer::name).has_max_length(100);
+                b.property::<bool>(Customer::active).has_default(true);
+                b.property::<Option<String>>(Customer::phone)
+                    .column_name("phone_number");
+            }
+        }
+    }
+
+    #[test]
+    fn selector_types_metadata_and_snapshots_match_explicit_configuration() {
+        use explicit::ExplicitMap;
+        let _: MappedField<CustomerMap, CustomerId> = Customer::id;
+        let _: MappedField<CustomerMap, Option<String>> = Customer::phone;
+        let reference = ExplicitMap::metadata();
+        let inferred = CustomerMap::metadata();
+        assert_eq!(inferred, reference);
+        assert_eq!(
+            ModelSnapshot::from_entities(&[inferred]),
+            ModelSnapshot::from_entities(&[reference])
+        );
+        assert_eq!(
+            Customer::name.eq("Ada"),
+            <Customer as explicit::ExplicitFields>::name.eq("Ada")
+        );
+    }
 }

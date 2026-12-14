@@ -71,3 +71,10 @@ directory!(scalar, {}, {});
 directory!(forward, {pub department: Option<Department>}, {});
 directory!(inverse, {}, {pub employees: Vec<Employee>});
 directory!(bidirectional, {pub department: Option<Department>}, {pub employees: Vec<Employee>});
+
+pub struct CustomerRecord<Key> {
+    pub id: Key,
+    pub name: String,
+    pub active: bool,
+    pub phone: Option<String>,
+}

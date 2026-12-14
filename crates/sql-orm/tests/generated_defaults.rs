@@ -55,8 +55,8 @@ struct NoteMap;
 impl EntityConfiguration<CustomerNote> for NoteMap {
     fn configure(b: &mut EntityBuilder<CustomerNote>) {
         b.to_table("customer_notes");
-        b.has_key::<Uuid>(CustomerNote::id);
-        b.property::<Uuid>(CustomerNote::customer_id);
+        b.has_key(CustomerNote::id);
+        b.property(CustomerNote::customer_id);
         b.belongs_to::<CustomerMap>()
             .foreign_key(CustomerNote::customer_id)
             .inverse_many(Customer::Notes);
@@ -69,12 +69,12 @@ struct CustomerMap;
 impl EntityConfiguration<Customer> for CustomerMap {
     fn configure(b: &mut EntityBuilder<Customer>) {
         b.to_table("derived_customers");
-        b.has_key::<Uuid>(Customer::id)
+        b.has_key(Customer::id)
             .generated_on_insert(Sql::new_sequential_id);
-        b.property::<NaiveDateTime>(Customer::created_at)
+        b.property(Customer::created_at)
             .generated_on_insert(Sql::utc_now);
-        b.property::<bool>(Customer::active).has_default(true);
-        b.property::<Option<String>>(Customer::note);
+        b.property(Customer::active).has_default(true);
+        b.property(Customer::note);
     }
 }
 

@@ -18,11 +18,11 @@ See also [Core concepts](core-concepts.md) and
 In the development version after rc.3, an external map can give SQL Server ownership of a UUID or creation timestamp. Import `sql_orm::prelude::*` and configure the fields on your writable map.
 
 ```rust
-b.has_key::<Uuid>(Customer::id)
+b.has_key(Customer::id)
     .generated_on_insert(Sql::new_sequential_id);
-b.property::<NaiveDateTime>(Customer::created_at)
+b.property(Customer::created_at)
     .generated_on_insert(Sql::utc_now);
-b.property::<bool>(Customer::active).has_default(true);
+b.property(Customer::active).has_default(true);
 ```
 
 A derived entity can use `#[orm(primary_key, generated_on_insert = Sql::new_sequential_id)]` on its UUID and `#[orm(generated_on_insert = Sql::utc_now)]` on its timestamp. Both mapping styles export the default expression through column metadata. Apply the corresponding [context migration](migrations.md#recommended-flow) before writing. Use `Sql::new_id` for a random UUID. For an application-assigned UUID, declare an ordinary UUID key and supply its value, including a nil UUID if that is the intended key.

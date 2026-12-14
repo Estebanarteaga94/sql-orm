@@ -532,6 +532,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Compile a separate dependency-free domain crate with UUID, string, Boolean, alias and nullable fields. Check that inferred and explicit configurations produce identical metadata, selectors and snapshots. Reject unknown fields, selectors from another model and incompatible options at the configuration call.
 
+**Implemented after rc.3.** External maps infer built-in scalar types, aliases and nullable fields across crate boundaries. Owned-value getters support private state. Explicit selectors remain available for custom scalar types. [Configuration examples](mapeo-externo-de-entidades.md#generate-the-mapping) · [Metadata and snapshot checks](../crates/sql-orm/tests/external_configuration.rs)
+
 ### MAP-013
 
 **P1 · Map a single-column value object in both directions.** Build on MAP-012. Accept a borrowed model-value encoder and fallible storage-value decoder through `has_conversion(Email::value, Email::new)`. Allow infrastructure to register a reusable converter, for example `has_converter(EmailConverter)`. Infer the storage type from the conversion signatures. Keep length, column name and nullability specific to each property.

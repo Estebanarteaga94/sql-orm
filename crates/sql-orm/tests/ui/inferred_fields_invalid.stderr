@@ -1,0 +1,33 @@
+error: expected Model::field
+  --> tests/ui/inferred_fields_invalid.rs:16:20
+   |
+16 |         b.property(Customer::id);
+   |                    ^^^^^^^^^^^^
+
+error[E0609]: no field `missing` on type `&EmployeeProfile`
+ --> tests/ui/inferred_fields_invalid.rs:8:30
+  |
+8 |         b.property(Employee::missing);
+  |                              ^^^^^^^ unknown field
+  |
+  = note: available fields are: `id`, `name`, `active`
+
+error[E0560]: struct `EmployeeProfile` has no field named `missing`
+ --> tests/ui/inferred_fields_invalid.rs:8:30
+  |
+8 |         b.property(Employee::missing);
+  |                              ^^^^^^^ `EmployeeProfile` does not have this field
+  |
+  = note: all struct fields are already assigned
+
+error[E0599]: no method named `has_max_length` found for struct `PropertyBuilder<'_, i64>` in the current scope
+  --> tests/ui/inferred_fields_invalid.rs:24:33
+   |
+24 |         b.has_key(Employee::id).has_max_length(80);
+   |                                 ^^^^^^^^^^^^^^ method not found in `PropertyBuilder<'_, i64>`
+   |
+   = note: the method was found for
+           - `PropertyBuilder<'_, Option<Vec<u8>>>`
+           - `PropertyBuilder<'_, Option<std::string::String>>`
+           - `PropertyBuilder<'_, Vec<u8>>`
+           - `PropertyBuilder<'_, std::string::String>`
