@@ -8,21 +8,62 @@ use core::marker::PhantomData;
 pub struct Sql;
 
 /// A database default for a particular Rust storage type.
-pub struct SqlDefault<T>(&'static str, PhantomData<fn() -> T>);
+///
+/// ```compile_fail
+/// use sql_orm_core::Sql;
+/// const INVALID: &str = Sql::utc_now.sql_for::<Option<String>>();
+/// ```
+pub struct SqlDefault<T>(DefaultExpression, PhantomData<fn() -> T>);
+
+enum DefaultExpression {
+    NewId,
+    NewSequentialId,
+    UtcDate,
+    UtcTime,
+    UtcNow,
+    NowWithOffset,
+}
+
+mod default_target {
+    pub trait Compatible<S> {}
+    impl<S> Compatible<S> for S {}
+    impl<S> Compatible<S> for Option<S> {}
+}
+
+/// Storage columns that accept the expression, including nullable columns.
+pub trait DefaultTarget<S>: default_target::Compatible<S> {}
+impl<S, T: default_target::Compatible<S>> DefaultTarget<S> for T {}
 
 impl<T> SqlDefault<T> {
+    pub const fn sql_for<Column: DefaultTarget<T>>(self) -> &'static str {
+        self.as_sql()
+    }
+
     pub const fn as_sql(self) -> &'static str {
-        self.0
+        match self.0 {
+            DefaultExpression::NewId => "NEWID()",
+            DefaultExpression::NewSequentialId => "NEWSEQUENTIALID()",
+            DefaultExpression::UtcDate => "CONVERT(date, SYSUTCDATETIME())",
+            DefaultExpression::UtcTime => "CONVERT(time, SYSUTCDATETIME())",
+            DefaultExpression::UtcNow => "SYSUTCDATETIME()",
+            DefaultExpression::NowWithOffset => "SYSDATETIMEOFFSET()",
+        }
     }
 }
 
 #[allow(non_upper_case_globals)]
 impl Sql {
-    pub const new_id: SqlDefault<uuid::Uuid> = SqlDefault("NEWID()", PhantomData);
+    pub const new_id: SqlDefault<uuid::Uuid> = SqlDefault(DefaultExpression::NewId, PhantomData);
     pub const new_sequential_id: SqlDefault<uuid::Uuid> =
-        SqlDefault("NEWSEQUENTIALID()", PhantomData);
+        SqlDefault(DefaultExpression::NewSequentialId, PhantomData);
+    pub const utc_date: SqlDefault<chrono::NaiveDate> =
+        SqlDefault(DefaultExpression::UtcDate, PhantomData);
+    pub const utc_time: SqlDefault<chrono::NaiveTime> =
+        SqlDefault(DefaultExpression::UtcTime, PhantomData);
+    pub const now_with_offset: SqlDefault<chrono::DateTime<chrono::FixedOffset>> =
+        SqlDefault(DefaultExpression::NowWithOffset, PhantomData);
     pub const utc_now: SqlDefault<chrono::NaiveDateTime> =
-        SqlDefault("SYSUTCDATETIME()", PhantomData);
+        SqlDefault(DefaultExpression::UtcNow, PhantomData);
 }
 
 /// Infrastructure's fluent configuration for a domain model.
@@ -253,9 +294,21 @@ pub struct PropertyBuilder<'a, T> {
 
 impl<T: SqlTypeMapping> PropertyBuilder<'_, T> {
     /// Omit the column from inserts and use the database expression to generate it.
-    pub fn generated_on_insert(&mut self, expression: SqlDefault<T>) -> &mut Self {
-        self.property.column.default_sql = Some(expression.as_sql());
+    pub fn generated_on_insert<S>(&mut self, expression: SqlDefault<S>) -> &mut Self
+    where
+        T: DefaultTarget<S>,
+    {
+        self.set_default_expression(expression);
         self.property.column.insertable = false;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn set_default_expression<S>(&mut self, expression: SqlDefault<S>) -> &mut Self
+    where
+        T: DefaultTarget<S>,
+    {
+        self.property.column.default_sql = Some(expression.sql_for::<T>());
         self
     }
 

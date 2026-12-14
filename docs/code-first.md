@@ -144,3 +144,27 @@ cargo test --locked -p sql-orm --test external_policies policy_columns_match_the
 ```
 
 The first test compares employee columns and selectors. The second compares policy-enabled snapshots, including keys, and checks for schema, column and relationship differences. After reviewing the snapshot, [generate and apply the migration](migrations.md).
+
+## Named SQL Server defaults
+
+On the development branch, an external configuration and an entity derive accept the same associated constants. The storage type determines which expressions compile. Each expression also works with the corresponding `Option<T>`.
+
+| Rust storage type | SQL Server type | Associated constant | Default expression |
+| --- | --- | --- | --- |
+| `Uuid` | `uniqueidentifier` | `Sql::new_id` | `NEWID()` |
+| `Uuid` | `uniqueidentifier` | `Sql::new_sequential_id` | `NEWSEQUENTIALID()` |
+| `NaiveDate` | `date` | `Sql::utc_date` | `CONVERT(date, SYSUTCDATETIME())` |
+| `NaiveTime` | `time` | `Sql::utc_time` | `CONVERT(time, SYSUTCDATETIME())` |
+| `NaiveDateTime` | `datetime2` | `Sql::utc_now` | `SYSUTCDATETIME()` |
+| `DateTime<FixedOffset>` | `datetimeoffset` | `Sql::now_with_offset` | `SYSDATETIMEOFFSET()` (server-local time and offset) |
+
+For an externally mapped `Order` with an application-overridable date and a database-generated creation timestamp, configure the two properties independently.
+
+```rust
+builder.property(Order::business_date).has_default(Sql::utc_date);
+builder.property(Order::created_at).generated_on_insert(Sql::utc_now);
+```
+
+On a derived entity, use `#[orm(has_default = Sql::utc_date)]` and `#[orm(generated_on_insert = Sql::utc_now)]` on the corresponding fields. With `has_default`, an insert payload can omit the column to use the database default or provide a specific value. Sending `None` explicitly writes SQL `NULL` to a nullable column. With `generated_on_insert`, the ORM omits the column from a model insert. [Insert behavior and payload examples](api.md#database-generated-values-on-insert)
+
+Named expressions require inferred scalar storage in a derive. Identity, computed and rowversion columns have their own generation rules. External maps also accept literal defaults such as `.has_default(true)`. A derive can express an explicit SQL fragment with `#[orm(unsafe_default_sql = "...")]`.

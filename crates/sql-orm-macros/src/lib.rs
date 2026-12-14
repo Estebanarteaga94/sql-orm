@@ -671,8 +671,8 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         let scale = config.scale.or(type_info.default_scale);
         let field_ty = &field.ty;
         let generated = config.generated_on_insert.is_some();
-        let default_sql = match config.generated_on_insert {
-            Some(path) => quote! { Some(::sql_orm::core::SqlDefault::<#field_ty>::as_sql(#path)) },
+        let default_sql = match config.generated_on_insert.or(config.default_expression) {
+            Some(path) => quote! { Some(::sql_orm::core::SqlDefault::sql_for::<#field_ty>(#path)) },
             None => option_lit_str(config.default_sql),
         };
         let renamed_from = option_lit_str(config.renamed_from);
@@ -2472,6 +2472,11 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
                 config.length = Some(parse_u32_expr(meta.value()?.parse()?)?);
             } else if meta.path.is_ident("nullable") {
                 config.nullable = true;
+            } else if meta.path.is_ident("has_default") {
+                if config.default_expression.is_some() {
+                    return Err(meta.error("duplicate has_default"));
+                }
+                config.default_expression = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("generated_on_insert") {
                 if config.generated_on_insert.is_some() {
                     return Err(meta.error("duplicate generated_on_insert"));
@@ -2562,7 +2567,13 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
         })?;
     }
 
-    if config.generated_on_insert.is_some()
+    if config.default_expression.is_some() && config.generated_on_insert.is_some() {
+        return Err(Error::new_spanned(
+            field,
+            "choose has_default or generated_on_insert",
+        ));
+    }
+    if (config.generated_on_insert.is_some() || config.default_expression.is_some())
         && (config.navigation.is_some()
             || config.identity
             || config.rowversion
@@ -2573,7 +2584,7 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
     {
         return Err(Error::new_spanned(
             field,
-            "generated_on_insert requires an inferred scalar column without another generation strategy",
+            "a typed default requires an inferred scalar column without another generation strategy",
         ));
     }
 
@@ -3581,6 +3592,7 @@ struct TenantContextFieldConfig {
 
 #[derive(Default)]
 struct FieldConfig {
+    default_expression: Option<syn::Path>,
     generated_on_insert: Option<syn::Path>,
     column: Option<LitStr>,
     renamed_from: Option<LitStr>,

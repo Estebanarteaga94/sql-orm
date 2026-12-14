@@ -1,4 +1,4 @@
-use chrono::NaiveDateTime;
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
 use sql_orm::prelude::*;
 use uuid::Uuid;
 
@@ -247,5 +247,81 @@ async fn exercise(db: &CustomerDb, derived_db: &DerivedDb) -> Result<(), OrmErro
             .customer_id,
         derived.id
     );
+    Ok(())
+}
+
+#[derive(Entity, Debug, Clone)]
+struct DefaultCatalog {
+    #[orm(primary_key, has_default = Sql::new_id)]
+    id: Uuid,
+    #[orm(has_default = Sql::utc_date)]
+    day: Option<NaiveDate>,
+    #[orm(generated_on_insert = Sql::utc_time)]
+    clock: Option<NaiveTime>,
+    #[orm(has_default = Sql::now_with_offset)]
+    timestamp: DateTime<FixedOffset>,
+}
+
+struct DefaultCatalogMap;
+
+#[entity_mapping(DefaultCatalog)]
+impl EntityConfiguration<DefaultCatalog> for DefaultCatalogMap {
+    fn configure(b: &mut EntityBuilder<DefaultCatalog>) {
+        b.to_table("default_catalog");
+        b.has_key(DefaultCatalog::id).has_default(Sql::new_id);
+        b.property(DefaultCatalog::day).has_default(Sql::utc_date);
+        b.property(DefaultCatalog::clock)
+            .generated_on_insert(Sql::utc_time);
+        b.property(DefaultCatalog::timestamp)
+            .has_default(Sql::now_with_offset);
+    }
+}
+
+#[test]
+fn named_defaults_check_storage_type_and_preserve_insert_behavior() {
+    for metadata in [
+        <DefaultCatalog as sql_orm::core::Entity>::metadata(),
+        DefaultCatalogMap::metadata(),
+    ] {
+        for (name, sql, nullable, insertable) in [
+            ("id", "NEWID()", false, true),
+            ("day", "CONVERT(date, SYSUTCDATETIME())", true, true),
+            ("clock", "CONVERT(time, SYSUTCDATETIME())", true, false),
+            ("timestamp", "SYSDATETIMEOFFSET()", false, true),
+        ] {
+            let column = metadata.column(name).unwrap();
+            assert_eq!(column.default_sql, Some(sql));
+            assert_eq!(column.nullable, nullable);
+            assert_eq!(column.insertable, insertable);
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn sql_server_applies_temporal_defaults_only_to_omitted_inputs() -> Result<(), OrmError> {
+    let db = CustomerDb::connect(&std::env::var("SQL_ORM_TEST_CONNECTION_STRING").unwrap()).await?;
+    let meta = DefaultCatalogMap::metadata();
+    let expression = |name| meta.column(name).unwrap().default_sql.unwrap();
+    let batch = format!(
+        "DECLARE @events TABLE (
+             id uniqueidentifier DEFAULT {id},
+             day date NULL DEFAULT {day},
+             clock time DEFAULT {clock},
+             stamp datetimeoffset DEFAULT {stamp}
+         );
+         INSERT INTO @events DEFAULT VALUES;
+         IF NOT EXISTS (SELECT 1 FROM @events WHERE id IS NOT NULL AND day IS NOT NULL
+                        AND clock IS NOT NULL AND stamp IS NOT NULL)
+             THROW 51000, 'Expected all four database defaults', 1;
+         INSERT INTO @events (day) VALUES (NULL);
+         IF NOT EXISTS (SELECT 1 FROM @events WHERE day IS NULL)
+             THROW 51001, 'Expected explicit NULL', 1;",
+        id = expression("id"),
+        day = expression("day"),
+        clock = expression("clock"),
+        stamp = expression("timestamp"),
+    );
+    db.raw_exec(&batch).execute().await?;
     Ok(())
 }

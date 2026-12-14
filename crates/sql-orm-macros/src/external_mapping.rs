@@ -187,6 +187,9 @@ fn configure_field(
             "generated_on_insert" if args.len() == 1 => {
                 expr = quote!(#expr.#method(#args));
             }
+            "has_default" if args.len() == 1 && matches!(args.first(), Some(Expr::Path(_))) => {
+                expr = quote!(#expr.set_default_expression(#args));
+            }
             "has_default" => {
                 let lit = literal(call)?;
                 let sql = match lit {
@@ -237,6 +240,12 @@ fn configure_field(
         return Err(Error::new_spanned(
             &field.name,
             "generated_on_insert conflicts with another default, identity or rowversion",
+        ));
+    }
+    if seen.contains("is_identity") && seen.contains("has_default") {
+        return Err(Error::new_spanned(
+            &field.name,
+            "an identity column cannot have a default",
         ));
     }
     if field.rowversion

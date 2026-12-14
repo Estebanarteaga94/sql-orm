@@ -564,6 +564,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Document and test the compatibility matrix for every current SQL Server type: integer widths, bit, decimal, money, float, UUID, date, time, datetime2, datetimeoffset, Unicode text, binary, rowversion and custom types. Include nullable columns, numeric bounds and precision, and the policy for explicitly registered custom types. Reject incompatible expression/column pairs and conflicts with identity, computed or rowversion columns. Preserve existing literal defaults and explicitly marked SQL fragments.
 
+**In progress after rc.3.** Both mapping styles support named UUID, date, time and timestamp defaults on required and nullable columns. The remaining work covers the typed literal catalog, numeric range and precision checks, and custom storage. [Named SQL Server defaults](code-first.md#named-sql-server-defaults)
+
 ### DEF-002
 
 **P1 · Compile typed defaults into context-generated migrations.** Depends on DEF-001. Accept the catalog in entity derives and external maps. Lower both to the same SQL Server DDL. Validate default constants for converted properties against their storage type with MAP-013.
