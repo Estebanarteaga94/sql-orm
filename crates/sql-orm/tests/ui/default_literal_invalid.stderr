@@ -1,0 +1,83 @@
+error: typed defaults require compatible built-in storage and cannot be combined with navigation, identity, computed, rowversion or another default
+  --> tests/ui/default_literal_invalid.rs:40:5
+   |
+40 | /     #[orm(unsafe_sql_type = "dbo.AccountCode", has_default = "abc")]
+41 | |     code: String,
+   | |________________^
+
+error: typed defaults require compatible built-in storage and cannot be combined with navigation, identity, computed, rowversion or another default
+  --> tests/ui/default_literal_invalid.rs:46:5
+   |
+46 | /     #[orm(primary_key, identity, has_default = 1)]
+47 | |     id: i64,
+   | |___________^
+
+error: typed defaults require compatible built-in storage and cannot be combined with navigation, identity, computed, rowversion or another default
+  --> tests/ui/default_literal_invalid.rs:53:5
+   |
+53 | /     #[orm(unsafe_computed_sql = "[id] + 1", has_default = 1)]
+54 | |     next: i64,
+   | |_____________^
+
+error: typed defaults require compatible built-in storage and cannot be combined with navigation, identity, computed, rowversion or another default
+  --> tests/ui/default_literal_invalid.rs:60:5
+   |
+60 | /     #[orm(rowversion, has_default = b"")]
+61 | |     version: Vec<u8>,
+   | |____________________^
+
+error[E0080]: evaluation panicked: default literal is incompatible with the SQL column type, range or length
+ --> tests/ui/default_literal_invalid.rs:6:47
+  |
+6 |     #[orm(sql_type = "tinyint", has_default = 256)]
+  |                                               ^^^ evaluation of `TooWide::__SQL_ORM_COLUMNS::{constant#0}` failed here
+
+note: erroneous constant encountered
+ --> tests/ui/default_literal_invalid.rs:3:10
+  |
+3 | #[derive(Entity, Clone)]
+  |          ^^^^^^
+  |
+  = note: this note originates in the derive macro `Entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: default literal is incompatible with the SQL column type, range or length
+  --> tests/ui/default_literal_invalid.rs:13:64
+   |
+13 |     #[orm(precision = 4, scale = 2, has_default = Sql::decimal("1.001"))]
+   |                                                                ^^^^^^^ evaluation of `ExcessScale::__SQL_ORM_COLUMNS::{constant#0}` failed here
+
+note: erroneous constant encountered
+  --> tests/ui/default_literal_invalid.rs:10:10
+   |
+10 | #[derive(Entity, Clone)]
+   |          ^^^^^^
+   |
+   = note: this note originates in the derive macro `Entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: default literal is incompatible with the SQL column type, range or length
+  --> tests/ui/default_literal_invalid.rs:20:58
+   |
+20 |     #[orm(sql_type = "money", has_default = Sql::decimal("922337203685477.5808"))]
+   |                                                          ^^^^^^^^^^^^^^^^^^^^^^ evaluation of `MoneyOverflow::__SQL_ORM_COLUMNS::{constant#0}` failed here
+
+note: erroneous constant encountered
+  --> tests/ui/default_literal_invalid.rs:17:10
+   |
+17 | #[derive(Entity, Clone)]
+   |          ^^^^^^
+   |
+   = note: this note originates in the derive macro `Entity` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: default literal is incompatible with the SQL column type, range or length
+  --> tests/ui/default_literal_invalid.rs:31:45
+   |
+31 |         b.property(Label::text).has_default("😀").has_max_length(1);
+   |                                             ^^^^ evaluation of `<LabelMap as sql_orm::EntityMapping>::metadata::{closure#0}::DEFAULTS::{constant#0}` failed here
+
+note: erroneous constant encountered
+  --> tests/ui/default_literal_invalid.rs:26:1
+   |
+26 | #[entity_mapping(Label)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `entity_mapping` (in Nightly builds, run with -Z macro-backtrace for more info)

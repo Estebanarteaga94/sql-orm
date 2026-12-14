@@ -120,3 +120,8 @@ fn entity_derive_ui() {
 fn query_macro_ui() {
     trybuild::TestCases::new().compile_fail("tests/ui/query_macro_*.rs");
 }
+
+#[test]
+fn incompatible_default_literals() {
+    trybuild::TestCases::new().compile_fail("tests/ui/default_literal_invalid.rs");
+}

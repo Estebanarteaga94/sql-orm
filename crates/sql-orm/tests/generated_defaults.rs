@@ -325,3 +325,120 @@ async fn sql_server_applies_temporal_defaults_only_to_omitted_inputs() -> Result
     db.raw_exec(&batch).execute().await?;
     Ok(())
 }
+
+#[derive(Entity, Clone)]
+struct LiteralDefaults {
+    id: i64,
+    #[orm(has_default = -123)]
+    adjustment: Option<i64>,
+    #[orm(has_default = false)]
+    active: bool,
+    #[orm(has_default = -0.125)]
+    ratio: f64,
+    #[orm(length = 4, has_default = "O'😀")]
+    label: String,
+    #[orm(length = 2, has_default = b"\0\xff")]
+    bytes: Option<Vec<u8>>,
+    #[orm(has_default = Sql::decimal("-001.2500"))]
+    amount: Option<rust_decimal::Decimal>,
+}
+
+struct LiteralMap;
+
+#[entity_mapping(LiteralDefaults)]
+impl EntityConfiguration<LiteralDefaults> for LiteralMap {
+    fn configure(b: &mut EntityBuilder<LiteralDefaults>) {
+        b.to_table("literal_defaults");
+        b.has_key(LiteralDefaults::id);
+        b.property(LiteralDefaults::adjustment).has_default(-123);
+        b.property(LiteralDefaults::active).has_default(false);
+        b.property(LiteralDefaults::ratio).has_default(-0.125);
+        b.property(LiteralDefaults::label)
+            .has_default("O'😀")
+            .has_max_length(4);
+        b.property(LiteralDefaults::bytes)
+            .has_max_length(2)
+            .has_default(b"\0\xff");
+        b.property(LiteralDefaults::amount)
+            .has_default(Sql::decimal("-001.2500"));
+    }
+}
+
+#[derive(Entity, Clone)]
+struct NumericLimits {
+    id: i64,
+    #[orm(unsafe_sql_type = "dbo.AccountCode", unsafe_default_sql = "N'initial'")]
+    code: String,
+    #[orm(sql_type = "tinyint", has_default = 255)]
+    tiny: i32,
+    #[orm(sql_type = "smallint", has_default = -32768)]
+    small: i32,
+    #[orm(precision = 4, scale = 4, has_default = Sql::decimal("0.9999"))]
+    fractional: rust_decimal::Decimal,
+    #[orm(sql_type = "money", has_default = Sql::decimal("-922337203685477.5808"))]
+    money: rust_decimal::Decimal,
+}
+
+#[test]
+fn literal_defaults_respect_the_storage_facets_in_both_mappings() {
+    for meta in [
+        <LiteralDefaults as sql_orm::core::Entity>::metadata(),
+        LiteralMap::metadata(),
+    ] {
+        for (column, sql) in [
+            ("adjustment", "-123"),
+            ("active", "0"),
+            ("ratio", "-0.125E0"),
+            ("label", "N'O''😀'"),
+            ("bytes", "0x00FF"),
+            ("amount", "-1.25"),
+        ] {
+            assert_eq!(meta.column(column).unwrap().default_sql, Some(sql));
+        }
+    }
+    let meta = NumericLimits::metadata();
+    let custom = meta.column("code").unwrap();
+    assert_eq!(custom.sql_type, SqlServerType::Custom("dbo.AccountCode"));
+    assert_eq!(custom.default_sql, Some("N'initial'"));
+    for (name, sql) in [
+        ("tiny", "255"),
+        ("small", "-32768"),
+        ("fractional", "0.9999"),
+        ("money", "-922337203685477.5808"),
+    ] {
+        assert_eq!(meta.column(name).unwrap().default_sql, Some(sql));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires SQL_ORM_TEST_CONNECTION_STRING"]
+async fn sql_server_uses_checked_literal_defaults() -> Result<(), OrmError> {
+    let db = CustomerDb::connect(&std::env::var("SQL_ORM_TEST_CONNECTION_STRING").unwrap()).await?;
+    let meta = LiteralMap::metadata();
+    let sql = |name| meta.column(name).unwrap().default_sql.unwrap();
+    let money = NumericLimits::metadata()
+        .column("money")
+        .unwrap()
+        .default_sql
+        .unwrap();
+    let batch = format!(
+        "DECLARE @v TABLE (
+             label nvarchar(4) DEFAULT {label}, bytes varbinary(2) DEFAULT {bytes},
+             amount decimal(18,2) DEFAULT {amount}, adjustment bigint DEFAULT {adjustment},
+             active bit DEFAULT {active}, ratio float DEFAULT {ratio}, minimum money DEFAULT {money}
+         );
+         INSERT INTO @v DEFAULT VALUES;
+         IF NOT EXISTS (SELECT 1 FROM @v WHERE label = N'O''😀' AND bytes = 0x00FF
+                        AND amount = -1.25 AND adjustment = -123 AND active = 0
+                        AND ratio = -0.125 AND minimum = -922337203685477.5808)
+             THROW 51002, 'Literal defaults produced unexpected values', 1;",
+        label = sql("label"),
+        bytes = sql("bytes"),
+        amount = sql("amount"),
+        adjustment = sql("adjustment"),
+        active = sql("active"),
+        ratio = sql("ratio")
+    );
+    db.raw_exec(&batch).execute().await?;
+    Ok(())
+}

@@ -168,3 +168,22 @@ builder.property(Order::created_at).generated_on_insert(Sql::utc_now);
 On a derived entity, use `#[orm(has_default = Sql::utc_date)]` and `#[orm(generated_on_insert = Sql::utc_now)]` on the corresponding fields. With `has_default`, an insert payload can omit the column to use the database default or provide a specific value. Sending `None` explicitly writes SQL `NULL` to a nullable column. With `generated_on_insert`, the ORM omits the column from a model insert. [Insert behavior and payload examples](api.md#database-generated-values-on-insert)
 
 Named expressions require inferred scalar storage in a derive. Identity, computed and rowversion columns have their own generation rules. External maps also accept literal defaults such as `.has_default(true)`. A derive can express an explicit SQL fragment with `#[orm(unsafe_default_sql = "...")]`.
+
+## Literal defaults and storage limits
+
+On the development branch, use the same value in either mapping style. For example, `#[orm(has_default = Sql::decimal("-1.25"))]` and `builder.property(Invoice::adjustment).has_default(Sql::decimal("-1.25"))` produce the same default constraint. A nullable property accepts the same literal as its required counterpart. The column remains insertable.
+
+| SQL Server storage | Default in Rust | Validation |
+| --- | --- | --- |
+| `tinyint`, `smallint`, `int`, `bigint` | `255`, `-12`, `0` | The integer must fit the Rust field and the SQL column. For example, an `i32` with `sql_type = "tinyint"` accepts 255 and rejects 256. |
+| `bit` | `true` or `false` | Compiles to 1 or 0. |
+| `decimal(p,s)` | `Sql::decimal("123.45")` | The value must fit Rust `Decimal`, with at most `p - s` digits before the point and `s` significant fractional places after trimming trailing zeros. The default mapping uses `decimal(18,2)`. |
+| `money` | `Sql::decimal("-1.2500")` | Up to four fractional places, from −922337203685477.5808 through 922337203685477.5807. Select `sql_type = "money"` on a derived `Decimal` field. |
+| `float` | `-0.125` | Supply a finite Rust floating-point literal. |
+| `nvarchar(n)` | `"O'Brien"` | Counts UTF-16 code units against the column length and escapes embedded quotes. |
+| `varbinary(n)`, `varbinary(max)` | `b"\x00\xff"` | Counts bytes for bounded columns and emits a hexadecimal SQL constant. |
+| `uniqueidentifier`, `date`, `time`, `datetime2`, `datetimeoffset` | [Named defaults](#named-sql-server-defaults) | Select an expression with matching storage. |
+| `rowversion`, identity or computed columns | Database-generated | Combining a typed default with these generation strategies is a compile error. |
+| Explicit custom SQL type | `unsafe_default_sql` on a derive | Register the physical type with `unsafe_sql_type` and supply its SQL default explicitly. The application owns compatibility with that type. |
+
+A converted value object's default uses its storage representation. For example, an email mapped to `String` accepts a Unicode string default and its configured length limit. The domain decoder still validates the value when reading a row. [Value object configuration](configuracion.md)

@@ -52,7 +52,7 @@ struct Property {
     conversion: Option<conversion::Conversion>,
     column: LitStr,
     getter: Option<Path>,
-    default: Option<LitStr>,
+    default: Option<TokenStream>,
     key: bool,
     rowversion: bool,
 }
@@ -191,30 +191,34 @@ fn configure_field(
                 expr = quote!(#expr.set_default_expression(#args));
             }
             "has_default" => {
-                let lit = literal(call)?;
-                let sql = match lit {
-                    Lit::Bool(b) => {
-                        if b.value {
-                            "1".into()
-                        } else {
-                            "0".into()
-                        }
+                let argument = args
+                    .first()
+                    .filter(|_| args.len() == 1)
+                    .ok_or_else(|| Error::new_spanned(call, "expected one default value"))?;
+                let parsed = super::default_literal::DefaultLiteral::parse(argument)?;
+                let ty = &field.ty;
+                let storage = quote!(<#ty as ::sql_orm::core::SqlTypeMapping>);
+                let length = match chain
+                    .iter()
+                    .find(|option| option.method == "has_max_length")
+                {
+                    Some(option) => {
+                        let n = literal(option)?;
+                        quote!(Some(#n))
                     }
-                    Lit::Int(i) => i.base10_digits().to_owned(),
-                    Lit::Str(s) => format!("N'{}'", s.value().replace('\'', "''")),
-                    _ => {
-                        return Err(Error::new_spanned(
-                            lit,
-                            "expected a boolean, integer or string default",
-                        ));
-                    }
+                    None => quote!(#storage::DEFAULT_MAX_LENGTH),
                 };
-                field.default = Some(LitStr::new(&sql, method.span()));
-                expr = if matches!(lit, Lit::Str(_)) {
-                    quote!(#expr.#method(#lit.to_owned().into()))
-                } else {
-                    quote!(#expr.#method(#lit))
-                };
+                field.default = Some(parsed.checked_sql(
+                    quote!(#storage::SQL_SERVER_TYPE),
+                    length,
+                    quote!(#storage::DEFAULT_PRECISION),
+                    quote!(#storage::DEFAULT_SCALE),
+                ));
+                let value = parsed.value;
+                expr = quote!(#expr.#method({
+                    let value: <#ty as ::sql_orm::core::LiteralColumn>::Scalar = #value;
+                    value.into()
+                }));
             }
             "is_rowversion" if args.is_empty() => {
                 field.rowversion = true;
@@ -599,10 +603,10 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
                        static COLUMNS: ::std::sync::OnceLock<::std::boxed::Box<[::sql_orm::core::ColumnMetadata]>> = ::std::sync::OnceLock::new();
                        let mut config = ::sql_orm::EntityBuilder::new(stringify!(#model_name));
                        <Self as ::sql_orm::EntityConfiguration<#model>>::configure(&mut config);
-                       let defaults = [#(#defaults),*];
+                       const DEFAULTS: &[Option<&str>] = &[#(#defaults),*];
                        let schema = config.schema();
                        let table = config.table();
-                       let columns = COLUMNS.get_or_init(|| config.into_columns(&defaults));
+                       let columns = COLUMNS.get_or_init(|| config.into_columns(DEFAULTS));
                        ::sql_orm::EntityMetadata { rust_name: stringify!(#model_name), table, schema,
                            renamed_from: None, columns, primary_key: ::sql_orm::core::PrimaryKeyMetadata::new(None, &[#(#keys),*]),
                            indexes: const { &[#(#indexes),*] },

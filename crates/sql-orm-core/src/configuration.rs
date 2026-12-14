@@ -53,6 +53,13 @@ impl<T> SqlDefault<T> {
 
 #[allow(non_upper_case_globals)]
 impl Sql {
+    /// Exact decimal constant for use in a mapped default.
+    /// Mapping macros validate the argument against the column precision and scale.
+    /// Panics when called directly with a value outside the Rust Decimal range.
+    pub fn decimal(value: &str) -> rust_decimal::Decimal {
+        rust_decimal::Decimal::from_str_exact(value).expect("invalid decimal default")
+    }
+
     pub const new_id: SqlDefault<uuid::Uuid> = SqlDefault(DefaultExpression::NewId, PhantomData);
     pub const new_sequential_id: SqlDefault<uuid::Uuid> =
         SqlDefault(DefaultExpression::NewSequentialId, PhantomData);
@@ -286,6 +293,21 @@ impl<Model> EntityBuilder<Model> {
         builder
     }
 }
+
+/// Scalar value accepted by a literal default on required and nullable storage.
+#[doc(hidden)]
+pub trait LiteralColumn: From<Self::Scalar> {
+    type Scalar;
+}
+
+macro_rules! literal_columns {
+    ($($ty:ty),+) => {$(
+        impl LiteralColumn for $ty { type Scalar = $ty; }
+        impl LiteralColumn for Option<$ty> { type Scalar = $ty; }
+    )+};
+}
+
+literal_columns!(bool, i32, i64, f64, String, Vec<u8>, rust_decimal::Decimal);
 
 pub struct PropertyBuilder<'a, T> {
     property: &'a mut ConfiguredProperty,

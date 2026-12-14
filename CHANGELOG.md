@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Derived entities and external maps accept typed literal defaults, including exact decimals, Unicode text and binary values. The macros check the SQL storage range, scale and length during compilation. [Default compatibility matrix](docs/code-first.md#literal-defaults-and-storage-limits)
+
 - Writable mapped sets accept partial changesets with domain value objects, nullable edits, composite keys and rowversion checks. [Mapped write inputs](docs/api.md#insert-and-partially-update-an-externally-mapped-model)
 
 - External selectors with a named converter or an explicitly typed function pair accept domain values in parameterized comparisons and membership predicates. [Converted fields](docs/query-builder.md#filter-by-a-converted-domain-value)

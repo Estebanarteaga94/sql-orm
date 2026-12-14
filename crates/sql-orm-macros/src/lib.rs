@@ -8,6 +8,7 @@ use syn::{
     Token, Type, ext::IdentExt, parse_macro_input, punctuated::Punctuated,
 };
 
+mod default_literal;
 mod external_mapping;
 mod query_dsl;
 
@@ -671,9 +672,23 @@ fn derive_entity_impl(input: DeriveInput) -> Result<TokenStream2> {
         let scale = config.scale.or(type_info.default_scale);
         let field_ty = &field.ty;
         let generated = config.generated_on_insert.is_some();
-        let default_sql = match config.generated_on_insert.or(config.default_expression) {
-            Some(path) => quote! { Some(::sql_orm::core::SqlDefault::sql_for::<#field_ty>(#path)) },
-            None => option_lit_str(config.default_sql),
+        let default_sql = if let Some(literal) = config.default_literal {
+            let scalar = option_inner_type(field_ty).unwrap_or(field_ty);
+            let value = &literal.value;
+            let sql = literal.checked_sql(
+                sql_type.clone(),
+                option_number(max_length),
+                option_number(precision),
+                option_number(scale),
+            );
+            quote!({ let _: fn() -> #scalar = || #value; Some(#sql) })
+        } else {
+            match config.generated_on_insert.or(config.default_expression) {
+                Some(path) => {
+                    quote! { Some(::sql_orm::core::SqlDefault::sql_for::<#field_ty>(#path)) }
+                }
+                None => option_lit_str(config.default_sql),
+            }
         };
         let renamed_from = option_lit_str(config.renamed_from);
         let has_computed_sql = config.computed_sql.is_some();
@@ -2454,7 +2469,7 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
                 config.primary_key = true;
             } else if meta.path.is_ident("identity") {
                 config.identity = true;
-                if !meta.input.is_empty() {
+                if meta.input.peek(syn::token::Paren) {
                     meta.parse_nested_meta(|nested| {
                         if nested.path.is_ident("seed") {
                             config.identity_seed = Some(parse_i64_expr(nested.value()?.parse()?)?);
@@ -2473,10 +2488,15 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
             } else if meta.path.is_ident("nullable") {
                 config.nullable = true;
             } else if meta.path.is_ident("has_default") {
-                if config.default_expression.is_some() {
+                if config.default_expression.is_some() || config.default_literal.is_some() {
                     return Err(meta.error("duplicate has_default"));
                 }
-                config.default_expression = Some(meta.value()?.parse()?);
+                let expr: Expr = meta.value()?.parse()?;
+                if let Expr::Path(path) = expr {
+                    config.default_expression = Some(path.path);
+                } else {
+                    config.default_literal = Some(default_literal::DefaultLiteral::parse(&expr)?);
+                }
             } else if meta.path.is_ident("generated_on_insert") {
                 if config.generated_on_insert.is_some() {
                     return Err(meta.error("duplicate generated_on_insert"));
@@ -2567,24 +2587,28 @@ fn parse_field_config(field: &Field) -> Result<FieldConfig> {
         })?;
     }
 
-    if config.default_expression.is_some() && config.generated_on_insert.is_some() {
+    if (config.default_expression.is_some() || config.default_literal.is_some())
+        && config.generated_on_insert.is_some()
+    {
         return Err(Error::new_spanned(
             field,
             "choose has_default or generated_on_insert",
         ));
     }
-    if (config.generated_on_insert.is_some() || config.default_expression.is_some())
+    if (config.generated_on_insert.is_some()
+        || config.default_expression.is_some()
+        || config.default_literal.is_some())
         && (config.navigation.is_some()
             || config.identity
             || config.rowversion
             || config.default_sql.is_some()
             || config.computed_sql.is_some()
-            || config.sql_type.is_some()
+            || (config.sql_type.is_some() && config.default_literal.is_none())
             || config.unsafe_sql_type.is_some())
     {
         return Err(Error::new_spanned(
             field,
-            "a typed default requires an inferred scalar column without another generation strategy",
+            "typed defaults require compatible built-in storage and cannot be combined with navigation, identity, computed, rowversion or another default",
         ));
     }
 
@@ -3593,6 +3617,7 @@ struct TenantContextFieldConfig {
 #[derive(Default)]
 struct FieldConfig {
     default_expression: Option<syn::Path>,
+    default_literal: Option<default_literal::DefaultLiteral>,
     generated_on_insert: Option<syn::Path>,
     column: Option<LitStr>,
     renamed_from: Option<LitStr>,

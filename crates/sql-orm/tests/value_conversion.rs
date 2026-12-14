@@ -43,6 +43,7 @@ impl EntityConfiguration<Contact> for ContactMap {
         b.has_key(Contact::id);
         b.property(Contact::email)
             .has_max_length(180)
+            .has_default("contact@example.org")
             .has_converter(EmailConverter)
             .getter(Contact::email);
     }
@@ -97,6 +98,10 @@ fn domain_fields_use_their_storage_type_and_column_options() {
     let contact = ContactMap::from_row(&row).unwrap();
     assert_eq!(contact.email(), Some(email));
     assert_eq!(ContactMap::column_value(&contact, "email").unwrap(), text);
+    assert_eq!(
+        ContactMap::metadata().column("email").unwrap().default_sql,
+        Some("N'contact@example.org'")
+    );
     for (meta, column, length, nullable) in [
         (CustomerMap::metadata(), "email_address", 100, false),
         (ContactMap::metadata(), "email", 180, true),

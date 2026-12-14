@@ -133,3 +133,5 @@ For migration generation, have a `model_snapshot` binary print the result of `sq
 | Detect concurrent writes | Configure `property::<Vec<u8>>(...).is_rowversion()` and retain the version read from the row. Updating an existing row with a stale version returns `OrmError::ConcurrencyConflict`. [Writes and concurrency](mapeo-externo-de-entidades.md#write-externally-mapped-models) |
 
 For an overridable database default, use `.has_default(Sql::utc_now)` on a timestamp property. To generate it on every model insert, use `.generated_on_insert(Sql::utc_now)`. [Named SQL Server defaults and compatible storage types](code-first.md#named-sql-server-defaults)
+
+Use the storage value in a literal default, including when a domain field has a converter. See the [literal default compatibility matrix](code-first.md#literal-defaults-and-storage-limits) for integer ranges, decimal precision, text length and binary values.
