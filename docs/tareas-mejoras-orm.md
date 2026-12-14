@@ -572,10 +572,44 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **P2 · Document and validate the complete Customer workflow.** Depends on MAP-014, MAP-015 and DEF-003. Use a runnable consumer with separate domain and infrastructure crates. Show creation with `Email::new`, both UUID ownership choices, persistence, querying by email, partial editing and rehydration. Show the rc.3 getter/factory equivalent for readers on that release.
 
-**Acceptance.** Build the consumer, generate migrations from its context and execute it against an empty SQL Server database. Add English examples to the modeling, external mapping, writes, migrations and upgrade chapters. Verify strict site navigation, compile the advertised snippets and identify the first release that ships each API.
+**Acceptance.** Build the consumer, generate migrations from its context and execute it against an empty SQL Server database. Use this fixture as the source for [DOC-023 through DOC-027](#documentation-tasks-for-customer-mapping-and-sql-defaults), which own the chapter updates and version checks.
 
 ### MAP-017
 
 **P3 · Evaluate multi-column value objects separately.** Follow MAP-013 with a design for `Money { amount, currency }`. Define column ownership, all-null and partially-null rows, constructor validation, comparison semantics and atomic updates before scheduling implementation.
 
 **Acceptance.** Record a worked two-column example, its migration and query implications, and an explicit implementation or deferral decision. This evaluation can proceed independently of shipping the single-column Customer workflow.
+
+## Documentation tasks for Customer mapping and SQL defaults
+
+Update the English chapters alongside each verified implementation. MAP-016 supplies the shared runnable Customer example for these chapters. Keep examples labeled by dependency until a release contains the new API.
+
+### DOC-023
+
+**P1 · Document inferred selectors and value objects.** For MAP-012 and MAP-013, update the [configuration walkthrough](configuracion.md) and [external mapping guide](mapeo-externo-de-entidades.md). Show the same Customer with rc.3's explicit types, getter and factory, then with inferred selectors and a property converter. Explain storage type, nullability, reusable converters and when a whole-model factory still enforces cross-field invariants.
+
+**Acceptance.** Compile the examples against their advertised dependencies. Demonstrate creating an active customer through its domain constructor, reloading an inactive customer and surfacing invalid stored email. After MAP-017, link its multi-column design decision and label its implementation status.
+
+### DOC-024
+
+**P2 · Document converted queries, insert inputs and partial edits.** For MAP-014 and MAP-015, update the [query builder](query-builder.md), [public CRUD reference](api.md) and [tracking guide](tracking-unit-of-work.md). Show the bound storage value for an email predicate. Compare full-model update, a name-only changeset and a tracked edit. Link the [policy guide](entity-policies.md) where request values or protected columns affect a write.
+
+**Acceptance.** Cite compiled calls and SQL Server results showing that a name-only update preserves email and phone. Show how to leave a nullable field untouched or set it to NULL, when SQL executes and how a rowversion conflict reaches the caller.
+
+### DOC-025
+
+**P1 · Document the defaults catalog and context-generated migrations.** For DEF-001 and DEF-002, put the type compatibility matrix in [code-first modeling](code-first.md) and link it from [configuration](configuracion.md). Show the derive and external-map forms with associated constants such as `Sql::utc_now`. In [migrations](migrations.md), generate initial and incremental migrations from the same context and show what happens to the default constraint when changed or removed.
+
+**Acceptance.** Compile a valid default and a type mismatch. Match the documented snapshot, forward SQL and rollback to generated artifacts. Cover old snapshots, converted storage types, nullability and conflicts with identity, computed and rowversion columns.
+
+### DOC-026
+
+**P2 · Explain defaulted inputs and generated IDs on insert.** For DEF-003, update the [CRUD reference](api.md), [graph writes](relaciones-y-escritura-de-grafos.md) and [tracking guide](tracking-unit-of-work.md). Cross-link to the DEF-002 migration example. Show a Customer insert with omitted, false and nullable inputs. Compare an application-assigned UUID with a database-generated UUID and UTC creation time.
+
+**Acceptance.** Show the actual INSERT columns, returned model and generated parent key in a child's FK. Verify immediate and tracked writes, including rollback and retry. Explain the behavior of an explicit nil UUID on an application-assigned column.
+
+### DOC-027
+
+**P2 · Publish the versioned Customer walkthrough and verify its links.** Use the runnable fixture from MAP-016 and the chapters from DOC-023 through DOC-026. Add a reader entry to the [guide menu](README.md), link the [version matrix](version-compatibility.md) to the rc.3 workaround and the new examples, and update the [chapter inventory](inventario-guia.md) with the supporting fixtures.
+
+**Acceptance.** Follow links from the menu through mapping, migration, querying and writes. Run the documented consumer on an empty SQL Server database, compile snippets with the dependencies they advertise and build MkDocs in strict mode. Identify the first shipped version per capability when published.
