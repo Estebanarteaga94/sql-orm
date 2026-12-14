@@ -2126,6 +2126,7 @@ fn derive_insertable_impl(input: DeriveInput) -> Result<TokenStream2> {
 
     let mut values = Vec::new();
     let mut collections = Vec::new();
+    let mut members = Vec::new();
     for field in &fields {
         let field_ident = field.ident.as_ref().expect("named insert field");
         let config = parse_persistence_field_config(field, "Insertable")?;
@@ -2141,18 +2142,24 @@ fn derive_insertable_impl(input: DeriveInput) -> Result<TokenStream2> {
             });
         } else {
             let ty = &field.ty;
-            let column = persistence_column_name_expr(entity, field_ident, config.column.as_ref());
-            values.push(quote! {
-                ::sql_orm::core::ColumnValue::new(#column,
-                    <#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
-                        ::core::clone::Clone::clone(&self.#field_ident)
-                    ))
-            });
+            members.push(payload_member(field_ident, config.column.as_ref()));
+            let column =
+                persistence_column_name_expr(&model_config, field_ident, config.column.as_ref());
+            let value = payload_value(
+                &model_config,
+                field_ident,
+                config.column.as_ref(),
+                ty,
+                quote!(&self.#field_ident),
+            );
+            values.push(quote!(::sql_orm::core::ColumnValue::new(#column, #value)));
         }
     }
+    let validation = mapped_input_fields(&model_config, &members);
     if collections.is_empty() {
         Ok(quote! {
             impl ::sql_orm::core::Insertable<#entity> for #ident {
+                #validation
                 fn values(&self) -> ::std::vec::Vec<::sql_orm::core::ColumnValue> {
                     ::std::vec![#(#values),*]
                 }
@@ -2180,81 +2187,59 @@ fn derive_changeset_impl(input: DeriveInput) -> Result<TokenStream2> {
         .expect("validated persistence model must include entity");
     let fields = extract_named_fields(&ident, input.data, "Changeset")?;
 
-    let changes = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "Changeset requiere campos nombrados"))?;
-            let field_config = parse_persistence_field_config(field, "Changeset")?;
-            let inner_ty = option_inner_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "Changeset requiere Option<T> en cada campo para distinguir campos omitidos",
-                )
-            })?;
-            let column_name =
-                persistence_column_name_expr(entity, field_ident, field_config.column.as_ref());
-
-            Ok(quote! {
-                let column_name = #column_name;
-                let column = <#entity as ::sql_orm::core::Entity>::metadata()
-                    .column(column_name)
-                    .expect("generated Changeset field must reference existing entity metadata");
-
-                if let ::core::option::Option::Some(value) = &self.#field_ident {
-                    if column.updatable {
-                        changes.push(::sql_orm::core::ColumnValue::new(
-                            column_name,
-                            <#inner_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
-                                ::core::clone::Clone::clone(value)
-                            ),
-                        ));
-                    }
+    let mut changes = Vec::new();
+    let mut concurrency_tokens = Vec::new();
+    let mut members = Vec::new();
+    for field in &fields {
+        let name = field.ident.as_ref().expect("named changeset field");
+        let config = parse_persistence_field_config(field, "Changeset")?;
+        let ty = option_inner_type(&field.ty).ok_or_else(|| {
+            Error::new_spanned(
+                &field.ty,
+                "Changeset requiere Option<T> en cada campo para distinguir campos omitidos",
+            )
+        })?;
+        members.push(payload_member(name, config.column.as_ref()));
+        let column_name = persistence_column_name_expr(&model_config, name, config.column.as_ref());
+        let column = quote! {
+            let column_name = #column_name;
+            let column = <#entity as ::sql_orm::core::Entity>::metadata().column(column_name)
+                .expect("generated Changeset field must reference existing entity metadata");
+        };
+        let encoded = payload_value(
+            &model_config,
+            name,
+            config.column.as_ref(),
+            ty,
+            quote!(value),
+        );
+        // Mapped inputs submit protected fields to write validation. A rowversion
+        // is the original concurrency token and never belongs in the SET list.
+        let include = if model_config.mapping.is_some() {
+            quote!(!column.rowversion)
+        } else {
+            quote!(column.updatable)
+        };
+        changes.push(quote! {
+            if let Some(value) = &self.#name {
+                #column
+                if #include {
+                    changes.push(::sql_orm::core::ColumnValue::new(column_name, #encoded));
                 }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
+            }
+        });
+        concurrency_tokens.push(quote! {
+            if let Some(value) = &self.#name {
+                #column
+                if column.rowversion { return Ok(Some(#encoded)); }
+            }
+        });
+    }
 
-    let concurrency_tokens = fields
-        .iter()
-        .map(|field| {
-            let field_ident = field
-                .ident
-                .as_ref()
-                .ok_or_else(|| Error::new_spanned(field, "Changeset requiere campos nombrados"))?;
-            let field_config = parse_persistence_field_config(field, "Changeset")?;
-            let inner_ty = option_inner_type(&field.ty).ok_or_else(|| {
-                Error::new_spanned(
-                    &field.ty,
-                    "Changeset requiere Option<T> en cada campo para distinguir campos omitidos",
-                )
-            })?;
-            let column_name =
-                persistence_column_name_expr(entity, field_ident, field_config.column.as_ref());
-
-            Ok(quote! {
-                let column_name = #column_name;
-                let column = <#entity as ::sql_orm::core::Entity>::metadata()
-                    .column(column_name)
-                    .expect("generated Changeset field must reference existing entity metadata");
-
-                if column.rowversion {
-                    if let ::core::option::Option::Some(value) = &self.#field_ident {
-                        return Ok(Some(
-                            <#inner_ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(
-                                ::core::clone::Clone::clone(value)
-                            )
-                        ));
-                    }
-                }
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
+    let validation = mapped_input_fields(&model_config, &members);
     Ok(quote! {
         impl ::sql_orm::core::Changeset<#entity> for #ident {
+            #validation
             fn changes(&self) -> ::std::vec::Vec<::sql_orm::core::ColumnValue> {
                 let mut changes = ::std::vec::Vec::new();
                 #(#changes)*
@@ -2319,9 +2304,10 @@ fn parse_persistence_model_config(
             }
             if meta.path.is_ident("entity") {
                 config.entity = Some(meta.value()?.parse()?);
-            } else if meta.path.is_ident("mapping") && derive_name == "Insertable" {
+            } else if meta.path.is_ident("mapping") {
                 let mapping: Type = meta.value()?.parse()?;
                 config.entity = Some(syn::parse_quote!(::sql_orm::core::MappingSource<#mapping>));
+                config.mapping = Some(mapping);
             } else {
                 return Err(meta.error(format!(
                     "atributo orm no soportado a nivel de {derive_name}"
@@ -2340,6 +2326,7 @@ fn parse_persistence_model_config(
     };
 
     Ok(PersistenceModelConfig {
+        mapping: config.mapping,
         entity: Some(entity),
     })
 }
@@ -2974,12 +2961,57 @@ fn option_lit_str(value: Option<LitStr>) -> TokenStream2 {
     }
 }
 
+fn mapped_input_fields(
+    config: &PersistenceModelConfig,
+    members: &[TokenStream2],
+) -> Option<TokenStream2> {
+    config.mapping.as_ref().map(|_| {
+        quote! {
+            fn mapped_input_fields(&self) -> &'static [(&'static str, bool)] { &[#(#members),*] }
+        }
+    })
+}
+
+fn payload_member(field: &Ident, column: Option<&LitStr>) -> TokenStream2 {
+    let physical = column.is_some();
+    let name = column
+        .map(LitStr::value)
+        .unwrap_or_else(|| field.unraw().to_string());
+    quote!((#name, #physical))
+}
+
+fn payload_value(
+    config: &PersistenceModelConfig,
+    field: &Ident,
+    column: Option<&LitStr>,
+    ty: &Type,
+    value: TokenStream2,
+) -> TokenStream2 {
+    let Some(map) = &config.mapping else {
+        return quote!(<#ty as ::sql_orm::core::SqlTypeMapping>::to_sql_value(::core::clone::Clone::clone(#value)));
+    };
+    let member = payload_member(field, column);
+    quote! {{
+        #[allow(unused_imports)]
+        use ::sql_orm::core::payload::ScalarPayloadValue as _;
+        const INDEX: usize = ::sql_orm::core::payload::column_index(
+            <#map as ::sql_orm::core::EntityMapping>::PAYLOAD_COLUMNS, #member);
+        ::sql_orm::core::payload::PayloadValue::<#map, #ty, INDEX>::new(#value).bind()
+    }}
+}
+
 fn persistence_column_name_expr(
-    entity: &Type,
+    config: &PersistenceModelConfig,
     field_ident: &Ident,
     explicit_column: Option<&LitStr>,
 ) -> TokenStream2 {
-    let field_name = LitStr::new(&field_ident.to_string(), field_ident.span());
+    let entity = &config.entity;
+    let rust_name = if config.mapping.is_some() {
+        field_ident.unraw().to_string()
+    } else {
+        field_ident.to_string()
+    };
+    let field_name = LitStr::new(&rust_name, field_ident.span());
 
     match explicit_column {
         Some(column_name) => {
@@ -3511,6 +3543,7 @@ struct EntityIndexConfig {
 
 #[derive(Default)]
 struct PersistenceModelConfig {
+    mapping: Option<Type>,
     entity: Option<Type>,
 }
 

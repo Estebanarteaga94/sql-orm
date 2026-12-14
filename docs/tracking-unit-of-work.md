@@ -7,7 +7,7 @@ On main, an ordinary read returns a model you can inspect or pass to an explicit
 | Intent | Derived set | Writable external map | When the write happens |
 | --- | --- | --- | --- |
 | Insert one row | `set.insert(input)` with an `Insertable` payload | `set.insert(&model)` writes insertable scalar columns. After rc.3, [`set.insert_input(input)`](api.md#database-generated-values-on-insert) sends the fields in a scalar payload | When you await `insert`. Use the returned model for generated values. |
-| Update one row | `set.update(key, changeset)` selects the changes to send | `set.update(&model)` sends all updatable columns, using the model's key and configured rowversion | When you await `update`. The return value is an optional updated model. |
+| Update one row | `set.update(key, changeset)` selects the changes to send | `set.update(&model)` sends all updatable columns. [`set.update_input(key, patch)`](api.md#insert-and-partially-update-an-externally-mapped-model) sends selected scalar edits. | When you await the update. The return value is an optional updated model. |
 | Delete by a simple key | `set.delete(key)` | `set.delete(key)` | When you await `delete`. The delete policy determines whether the row is physically or logically deleted. |
 | Create a parent and children together | Pass child inputs on a relation-marked `Insertable`, or register the populated entity with `add_tracked` | Register the populated domain model with `add_tracked` | The derived input graph executes at `insert().await`. Registration is synchronous and tracked writes execute at `save_changes().await`. |
 | Edit a loaded graph | Load the intended paths with `include(...).first_tracked()` | Use the same query on the originating mapped set with writable maps registered for the models being edited | The tracked terminal reads. Edits remain pending until `save_changes().await`. |
@@ -27,7 +27,7 @@ let updated = db.users.update(saved.id, UpdateUser {
 
 ## Edit a converted scalar
 
-With a writable external map, `db.customers.update(&customer).await?` sends the current updatable columns and returns the decoded row. For a tracked edit, load the row with `first_tracked()`, change the domain property, then await `save_changes()`.
+With a writable external map, `db.customers.update(&customer).await?` sends the current updatable columns and returns the decoded row. For a name-only edit, `update_input(id, UpdateCustomer { name: Some(name), ..Default::default() }).await?` issues the update immediately and preserves the stored email, phone and active flag. For a tracked edit, load the row with `first_tracked()`, change the domain property, then await `save_changes()`.
 
 ```rust
 let mut customer = db.customers.query()

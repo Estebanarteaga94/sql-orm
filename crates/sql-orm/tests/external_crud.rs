@@ -22,6 +22,13 @@ impl EntityConfiguration<EmployeeBadge> for BadgeMap {
     }
 }
 
+#[derive(Changeset)]
+#[orm(mapping = BadgeMap)]
+struct RenameBadge {
+    label: Option<String>,
+    version: Option<Vec<u8>>,
+}
+
 #[derive(DbContext)]
 struct BadgeDb {
     badges: MappedDbSet<BadgeMap>,
@@ -53,7 +60,31 @@ async fn exercise(db: &BadgeDb) -> Result<(), OrmError> {
     let created = db.badges.insert(&input).await?;
     assert!(created.id() > 0);
     assert_eq!(created.version.len(), 8);
-    let mut edited = created.clone();
+    let patch = |version| RenameBadge {
+        label: Some("partial".into()),
+        version,
+    };
+    assert!(
+        db.badges
+            .update_input(created.id(), patch(None))
+            .await
+            .is_err()
+    );
+    let updated = db
+        .badges
+        .update_input(created.id(), patch(Some(created.version.clone())))
+        .await?
+        .unwrap();
+    assert_eq!(updated.label, "partial");
+    assert_ne!(updated.version, created.version);
+    assert_eq!(
+        db.badges
+            .update_input(created.id(), patch(Some(created.version.clone())))
+            .await
+            .unwrap_err(),
+        OrmError::ConcurrencyConflict
+    );
+    let mut edited = updated;
     edited.label = "updated".into();
     let saved = db.badges.update(&edited).await?.unwrap();
     assert_eq!(saved.id(), created.id());

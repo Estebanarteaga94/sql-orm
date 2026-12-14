@@ -95,22 +95,11 @@ impl<M: WritableMapping> MappedDbSet<M> {
         model: &M::Model,
         include: impl Fn(&ColumnMetadata) -> bool,
     ) -> Result<Vec<ColumnValue>, OrmError> {
-        let policies = [
-            M::tenant_policy(),
-            M::audit_policy(),
-            M::soft_delete_policy(),
-        ];
+        let policies = Self::policy_columns();
         M::metadata()
             .columns
             .iter()
-            .filter(|c| {
-                include(c)
-                    && !policies.iter().flatten().any(|p| {
-                        p.columns
-                            .iter()
-                            .any(|owned| owned.column_name == c.column_name)
-                    })
-            })
+            .filter(|c| include(c) && !policies.clone().any(|p| p.column_name == c.column_name))
             .map(|c| {
                 Ok(ColumnValue::new(
                     c.column_name,
@@ -131,6 +120,7 @@ impl<M: WritableMapping> MappedDbSet<M> {
         &self,
         input: I,
     ) -> Result<M::Model, OrmError> {
+        sql_orm_core::payload::validate_fields(M::metadata(), input.mapped_input_fields())?;
         self.insert_values(input.values()).await
     }
 
@@ -155,12 +145,93 @@ impl<M: WritableMapping> MappedDbSet<M> {
             .rowversion_column()
             .map(|c| M::column_value(model, c.column_name))
             .transpose()?;
+        self.update_values(key, Self::values(model, |c| c.updatable)?, token)
+            .await
+    }
+
+    /// Apply the supplied scalar edits to a row identified by its simple key.
+    pub async fn update_input<K, C>(&self, key: K, input: C) -> Result<Option<M::Model>, OrmError>
+    where
+        K: SqlTypeMapping,
+        C: sql_orm_core::Changeset<MappingSource<M>>,
+    {
+        let [column] = M::metadata().primary_key.columns else {
+            return Err(OrmError::compile(
+                "update_input requires a single primary key; use update_input_by_key for a composite key",
+            ));
+        };
+        self.update_input_by_key([ColumnValue::new(column, key.to_sql_value())], input)
+            .await
+    }
+
+    /// Apply a partial update using every component of a named key.
+    pub async fn update_input_by_key<C: sql_orm_core::Changeset<MappingSource<M>>>(
+        &self,
+        key: impl IntoIterator<Item = ColumnValue>,
+        input: C,
+    ) -> Result<Option<M::Model>, OrmError> {
+        let key = self.0.named_key_predicate(key)?;
+        sql_orm_core::payload::validate_fields(M::metadata(), input.mapped_input_fields())?;
+        let changes = input.changes();
+        if changes.is_empty() {
+            return Err(OrmError::compile(
+                "a mapped update requires at least one field to change",
+            ));
+        }
+        let token = input.concurrency_token()?;
+        if M::metadata().rowversion_column().is_some()
+            && !matches!(&token, Some(SqlValue::Bytes(bytes)) if bytes.len() == 8)
+        {
+            return Err(OrmError::compile(
+                "a mapped update requires the original rowversion",
+            ));
+        }
+        self.validate_update_input(&changes)?;
+        self.update_values(key, changes, token).await
+    }
+
+    fn policy_columns() -> impl Iterator<Item = &'static ColumnMetadata> + Clone {
+        [
+            M::tenant_policy(),
+            M::audit_policy(),
+            M::soft_delete_policy(),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|policy| policy.columns)
+    }
+
+    fn validate_update_input(&self, values: &[ColumnValue]) -> Result<(), OrmError> {
+        let policies = Self::policy_columns();
+        for value in values {
+            if policies.clone().any(|p| p.column_name == value.column_name) {
+                return Err(OrmError::compile(format!(
+                    "column `{}` is managed by a policy",
+                    value.column_name
+                )));
+            }
+            if value.value.is_null()
+                && M::metadata()
+                    .column(value.column_name)
+                    .is_some_and(|c| !c.nullable)
+            {
+                return Err(OrmError::compile(format!(
+                    "column `{}` is not nullable",
+                    value.column_name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    async fn update_values(
+        &self,
+        key: sql_orm_query::Predicate,
+        changes: Vec<ColumnValue>,
+        token: Option<SqlValue>,
+    ) -> Result<Option<M::Model>, OrmError> {
         let versioned = token.is_some();
-        let compiled = self.0.compile_update_values(
-            key.clone(),
-            Self::values(model, |c| c.updatable)?,
-            token,
-        )?;
+        let compiled = self.0.compile_update_values(key.clone(), changes, token)?;
         let updated = self
             .shared_connection()
             .atomic_write(async move |_, connection| {

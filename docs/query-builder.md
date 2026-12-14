@@ -27,6 +27,8 @@ let customer = db.customers.query()
 
 The query binds the encoder's text as an `nvarchar` parameter. Comparisons and `is_in` also accept owned domain values. Aliased selectors retain the encoder. Use `is_null()` for a nullable column. To compare an already encoded value explicitly, use `Customer::email.storage().eq("ana@example.org")`. This also allows a raw comparison when a converter normalizes one string into another.
 
+In the SQL Server fixture, `Customer::email.eq(&email)` for `ana@example.org` filters `email_address` using `@P1`. The bound storage value is the text `ana@example.org`. The same named converter can encode an `Email` in a write payload. [Insert and partial update examples](api.md#insert-and-partially-update-an-externally-mapped-model)
+
 Function pairs support domain operands with `b.property::<Email>(Customer::email).has_conversion(Email::value, Email::new)`. With an inferred function pair, the selector still accepts storage values. Each map binds its own encoder, so two maps of the same model can apply different conversions. [Configuration and domain types](mapeo-externo-de-entidades.md#map-a-single-column-value-object) · [Parameter and SQL Server tests](../crates/sql-orm/tests/value_conversion.rs)
 
 ## Choose what one result represents

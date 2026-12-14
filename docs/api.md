@@ -17,6 +17,49 @@ See also [Core concepts](core-concepts.md) and
 
 Construct `Customer` using its domain types and pass the model to `db.customers.insert(&customer)` or `db.customers.update(&customer)`. Awaiting either call returns the materialized result with the configured decoder applied. For a loaded, tracked model, edit its `Email` property and call `save_changes()`. [Converted filters](query-builder.md#filter-by-a-converted-domain-value) · [Tracked writes](tracking-unit-of-work.md#edit-a-converted-scalar)
 
+## Insert and partially update an externally mapped model
+
+In the development version after rc.3, infrastructure can declare separate inputs for creating a row and editing selected fields. Register a writable `CustomerMap`. With `has_converter(EmailConverter)` or an explicitly typed function pair on the map, an input can carry the domain `Email` directly. A fully inferred function pair accepts its SQL storage type in the payload.
+
+```rust
+#[derive(Insertable)]
+#[orm(mapping = CustomerMap)]
+struct NewCustomer {
+    name: String,
+    email: Email,
+    phone: Option<String>,
+}
+
+#[derive(Changeset, Default)]
+#[orm(mapping = CustomerMap)]
+struct UpdateCustomer {
+    name: Option<String>,
+    email: Option<Email>,
+    phone: Option<Option<String>>,
+}
+
+let saved = db.customers.insert_input(NewCustomer {
+    name: "Ana".into(),
+    email: Email::new("ana@example.org".into())?,
+    phone: Some("555".into()),
+}).await?;
+
+let updated = db.customers.update_input(saved.id, UpdateCustomer {
+    name: Some("Ana Pérez".into()),
+    ..Default::default()
+}).await?;
+```
+
+Here SQL Server generates the ID and supplies the default for the omitted active flag. The partial update sends only the new name. The ORM reads the resulting row, including its unchanged phone, email and active flag. A missing or tenant-invisible key yields `Ok(None)`. Each awaited call sends its own write. [SQL Server test](../crates/sql-orm/tests/mapped_inputs.rs)
+
+| Update input for a nullable phone | Effect |
+| --- | --- |
+| `phone: None` | Preserve the stored phone. |
+| `phone: Some(None)` | Set the column to SQL NULL. |
+| `phone: Some(Some("555".into()))` | Store the supplied number. |
+
+For a composite primary key, use `update_input_by_key` with a `ColumnValue` for each key component using its physical column name. An empty changeset or an attempted edit to a key or policy-owned column returns an error. The context applies its tenant restriction and audit values. On a rowversion map, include the original token in an `Option<Vec<u8>>` field named for the mapped version. The token participates in the WHERE clause. A stale token on a visible row yields `OrmError::ConcurrencyConflict`. Use the version from the returned model for your next edit. [Concurrency tests](../crates/sql-orm/tests/external_crud.rs) · [Tenant and audit tests](../crates/sql-orm/tests/external_policies.rs) · [Entity policies](entity-policies.md)
+
 ## Database-generated values on insert
 
 In the development version after rc.3, an external map can give SQL Server ownership of a UUID or creation timestamp. Import `sql_orm::prelude::*` and configure the fields on your writable map.

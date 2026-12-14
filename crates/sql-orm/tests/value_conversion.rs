@@ -48,6 +48,27 @@ impl EntityConfiguration<Contact> for ContactMap {
     }
 }
 
+#[derive(Changeset)]
+#[orm(mapping = ContactMap)]
+struct ContactEdit {
+    email: Option<Option<Email>>,
+}
+
+#[test]
+fn nullable_payload_uses_the_named_converter() {
+    let email = Email::new("contact@example.org".into()).unwrap();
+    for (value, expected) in [
+        (Some(email.clone()), SqlValue::String(email.value())),
+        (None, SqlValue::TypedNull(SqlServerType::NVarChar)),
+    ] {
+        assert_eq!(
+            ContactEdit { email: Some(value) }.changes(),
+            vec![ColumnValue::new("email", expected)]
+        );
+    }
+    assert!(ContactEdit { email: None }.changes().is_empty());
+}
+
 struct Data(SqlValue);
 
 impl Row for Data {

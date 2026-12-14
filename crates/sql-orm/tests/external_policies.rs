@@ -38,6 +38,15 @@ fn policy_columns_match_the_derived_snapshot_and_diff() {
     assert!(diff_relational_operations(&reference, &mapped).is_empty());
 }
 
+#[derive(Changeset)]
+#[orm(mapping = EmployeeMap)]
+struct EmployeeEdit {
+    name: Option<Option<String>>,
+    active: Option<bool>,
+    tenant_id: Option<i64>,
+    updated_by: Option<String>,
+}
+
 #[derive(FromRow)]
 struct Stamp {
     tenant_id: i64,
@@ -100,6 +109,49 @@ async fn verify_policies(db: &Db) -> Result<(), OrmError> {
     assert_eq!(db.employees.query().all().await?.len(), 1);
     assert!(db.employees.update(&other_row).await?.is_none());
     assert!(!db.employees.delete(other_row.id).await?);
+    let edit = || EmployeeEdit {
+        name: Some(Some("name only".into())),
+        active: None,
+        tenant_id: None,
+        updated_by: None,
+    };
+    assert!(
+        db.employees
+            .update_input(other_row.id, edit())
+            .await?
+            .is_none()
+    );
+    for protected in [
+        EmployeeEdit {
+            tenant_id: Some(8),
+            ..edit()
+        },
+        EmployeeEdit {
+            updated_by: Some("override".into()),
+            ..edit()
+        },
+    ] {
+        assert!(
+            db.employees
+                .update_input(employee.id, protected)
+                .await
+                .err()
+                .unwrap()
+                .message()
+                .contains("managed by a policy")
+        );
+    }
+    employee = db
+        .employees
+        .update_input(employee.id, edit())
+        .await?
+        .unwrap();
+    assert_eq!(employee.name.as_deref(), Some("name only"));
+    assert!(employee.active);
+    let stamp = db.raw::<Stamp>("SELECT tenant_id, created_by, updated_by, deleted_by FROM dbo.sql_orm_map006_employees WHERE id = @P1")
+        .param(employee.id).first().await?.unwrap();
+    assert_eq!(stamp.updated_by.as_deref(), Some("editor"));
+
     employee.active = false;
     assert!(!db.employees.update(&employee).await?.unwrap().active);
     assert!(db.employees.delete(employee.id).await?);

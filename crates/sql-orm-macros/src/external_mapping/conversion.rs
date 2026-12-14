@@ -73,6 +73,26 @@ impl Conversion {
         quote!({ let value #annotation = #value; #codec.encode(value) })
     }
 
+    pub(super) fn payload_binding(
+        &self,
+        map: &Path,
+        index: usize,
+        storage: &Type,
+    ) -> Option<TokenStream> {
+        let (domain, encode) = self.query_binding()?;
+        Some(quote! {
+            impl ::sql_orm::core::payload::PayloadColumn<#index, #domain> for #map {
+                fn encode(value: &#domain) -> ::sql_orm::core::SqlValue { (#encode)(value) }
+            }
+            impl ::sql_orm::core::payload::PayloadColumn<#index, ::core::option::Option<#domain>> for #map {
+                fn encode(value: &::core::option::Option<#domain>) -> ::sql_orm::core::SqlValue {
+                    value.as_ref().map(#encode).unwrap_or(::sql_orm::core::SqlValue::TypedNull(
+                        <#storage as ::sql_orm::core::SqlTypeMapping>::SQL_SERVER_TYPE))
+                }
+            }
+        })
+    }
+
     pub(super) fn query_binding(&self) -> Option<(&Type, TokenStream)> {
         let domain = self.operand.as_ref()?;
         let codec = &self.codec;

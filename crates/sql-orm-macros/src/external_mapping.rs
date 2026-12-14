@@ -482,6 +482,16 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
             }
         }
     });
+    let payload_columns = fields.iter().map(|f| {
+        let name = f.name.to_string();
+        let field = name.trim_start_matches("r#");
+        let column = &f.column;
+        quote!((#field, #column))
+    });
+    let payload_bindings = fields
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| f.conversion.as_ref()?.payload_binding(map, i, &f.ty));
     let symbols = fields.iter().map(|f| {
         let (name, ty, col) = (&f.name, &f.ty, &f.column);
         let rust_name = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
@@ -551,6 +561,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
     };
     Ok(quote! {
            #item
+           #(#payload_bindings)*
            #write_impl
            #primary_target
            #(#checks)*
@@ -569,6 +580,7 @@ pub fn expand(args: Arguments, mut item: ItemImpl) -> Result<TokenStream> {
     fn register_added_edges(graph:&mut ::sql_orm::AddedGraph){#(#added_edges)*} }
            impl ::sql_orm::EntityMapping for #map {
                type Model = #model;
+               const PAYLOAD_COLUMNS: &'static [(&'static str, &'static str)] = &[#(#payload_columns),*];
                fn relationships() -> &'static [::sql_orm::core::MappedRelationship] {
                    Self::__SQL_ORM_RELATIONSHIPS
                }

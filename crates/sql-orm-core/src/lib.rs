@@ -5,6 +5,8 @@ pub mod conversion;
 pub use conversion::ValueConverter;
 #[doc(hidden)]
 pub mod field_inference;
+#[doc(hidden)]
+pub mod payload;
 pub use configuration::*;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
@@ -407,6 +409,8 @@ pub trait FromRow: Sized {
 
 /// Associates a persistence mapping with the model produced from each row.
 pub trait EntityMapping: Send + Sync + 'static {
+    #[doc(hidden)]
+    const PAYLOAD_COLUMNS: &'static [(&'static str, &'static str)] = &[];
     type Model: Send + Sync + 'static;
 
     fn metadata() -> &'static EntityMetadata;
@@ -435,11 +439,21 @@ impl<E: Entity + FromRow> EntityMapping for DerivedMapping<E> {
 
 /// Stable contract for extracting persisted values for inserts.
 pub trait Insertable<E: Entity> {
+    #[doc(hidden)]
+    fn mapped_input_fields(&self) -> &'static [(&'static str, bool)] {
+        &[]
+    }
+
     fn values(&self) -> Vec<ColumnValue>;
 }
 
 /// Stable contract for extracting changed values for updates.
 pub trait Changeset<E: Entity> {
+    #[doc(hidden)]
+    fn mapped_input_fields(&self) -> &'static [(&'static str, bool)] {
+        &[]
+    }
+
     fn changes(&self) -> Vec<ColumnValue>;
 
     fn concurrency_token(&self) -> Result<Option<SqlValue>, OrmError> {

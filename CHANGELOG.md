@@ -8,6 +8,8 @@ pre-release surfaces.
 
 ## Unreleased
 
+- Writable mapped sets accept partial changesets with domain value objects, nullable edits, composite keys and rowversion checks. [Mapped write inputs](docs/api.md#insert-and-partially-update-an-externally-mapped-model)
+
 - External selectors with a named converter or an explicitly typed function pair accept domain values in parameterized comparisons and membership predicates. [Converted fields](docs/query-builder.md#filter-by-a-converted-domain-value)
 
 - External maps can store domain value objects in scalar columns using a pair of conversion functions or a reusable converter. [Value objects](docs/mapeo-externo-de-entidades.md#map-a-single-column-value-object)

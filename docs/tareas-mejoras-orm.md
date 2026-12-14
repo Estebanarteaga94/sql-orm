@@ -556,6 +556,8 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** A name-only update preserves the stored phone, email and active flag. Distinguish an omitted nullable field from an explicit NULL. Reject writes to protected fields and verify tenant, audit and rowversion behavior. Compare returned domain values with full-model writes. Document when each call sends SQL.
 
+**Implemented after rc.3.** Mapped scalar insert and update inputs accept domain values for named converters and explicitly typed function pairs. SQL Server coverage checks omitted and cleared fields, named keys, protected columns, tenant scope, audit values and stale versions. [Mapped input tests](../crates/sql-orm/tests/mapped_inputs.rs) · [CRUD guide](api.md#insert-and-partially-update-an-externally-mapped-model)
+
 ### DEF-001
 
 **P1 · Define the shared catalog of typed defaults.** Represent constants and supported SQL Server expressions as structured metadata shared by derive and external configurations. Expose parameterless expressions as associated constants such as `Sql::utc_now`, `Sql::new_id` and `Sql::new_sequential_id`. Reserve parentheses for operations that take arguments.
@@ -574,7 +576,7 @@ impl EntityConfiguration<Customer> for CustomerMap {
 
 **Acceptance.** Inspect SQL and returned values for application-assigned and database-generated UUIDs, an explicitly supplied nil UUID on an application-assigned column, a generated UTC timestamp, omitted values, explicit false and nullable values. Verify both mapping styles, immediate insert and tracked parent/child insertion. Propagate the returned key to child FKs and check rollback and retry.
 
-**Implemented after rc.3.** Both mapping styles support generated UUID and UTC timestamp columns. Writable external maps accept scalar insert payloads. The SQL Server regression covers parent and child keys, rollback and retry. The broader defaults catalog, migration diff coverage and converted payloads remain tracked under DEF-001, DEF-002 and MAP-015. [CRUD guide](api.md#database-generated-values-on-insert) · [Regression tests](../crates/sql-orm/tests/generated_defaults.rs)
+**Implemented after rc.3.** Both mapping styles support generated UUID and UTC timestamp columns. Writable external maps accept scalar insert payloads. The SQL Server regression covers parent and child keys, rollback and retry. DEF-001 and DEF-002 track the broader defaults catalog and migration diff coverage. MAP-015 covers converted payloads. [CRUD guide](api.md#database-generated-values-on-insert) · [Regression tests](../crates/sql-orm/tests/generated_defaults.rs)
 
 ### MAP-016
 
@@ -603,6 +605,8 @@ Update the English chapters alongside each verified implementation. MAP-016 supp
 **P2 · Document converted queries, insert inputs and partial edits.** For MAP-014 and MAP-015, update the [query builder](query-builder.md), [public CRUD reference](api.md) and [tracking guide](tracking-unit-of-work.md). Show the bound storage value for an email predicate. Compare full-model update, a name-only changeset and a tracked edit. Link the [policy guide](entity-policies.md) where request values or protected columns affect a write.
 
 **Acceptance.** Cite compiled calls and SQL Server results showing that a name-only update preserves email and phone. Show how to leave a nullable field untouched or set it to NULL, when SQL executes and how a rowversion conflict reaches the caller.
+
+**Implemented after rc.3.** The query, CRUD and tracking chapters link the converted filter and partial-update examples to SQL Server coverage, including policy and concurrency behavior.
 
 ### DOC-025
 
